@@ -1413,8 +1413,7 @@ public class GenerationDockTests
 
     internal static void DrawCoffee(SKBitmap target, int variant = 0)
     {
-        var file = variant == 2 ? "coffee-portrait.jpg" : "coffee.jpg";
-        using var photo = SKBitmap.Decode(Path.Combine(Screenshots.Root, "docs", "design", "auto-layout-library", "assets", file));
+        using var photo = variant == 2 ? TestArtwork.Create(600, 900) : TestArtwork.Create();
         using var canvas = new SKCanvas(target);
         var zoom = Math.Max((float)target.Width / photo.Width, (float)target.Height / photo.Height) * (variant == 3 ? 1.55f : 1);
         canvas.Translate(target.Width / 2f, target.Height / 2f);

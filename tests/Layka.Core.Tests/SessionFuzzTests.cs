@@ -24,6 +24,7 @@ public class SessionFuzzTests
     {
         var random = new Random(seed);
         var session = EditorSession.NewCanvas(160, 120, SKColors.White);
+        session.History.MemoryBudget = 128L * 1024 * 1024;
         var log = new List<string>();
         SKPoint P() => new(random.Next(-20, 180), random.Next(-20, 140));
         SKRect R() { var a = P(); var b = P(); return new SKRect(a.X, a.Y, b.X, b.Y).Standardized; }
@@ -167,7 +168,17 @@ public class SessionFuzzTests
             ("via-copy", () => session.LayerViaCopy()),
             ("crop", () => { if (random.Next(6) == 0) { var r = R(); if (r.Width > 8 && r.Height > 8) session.Crop(Geometry.RoundOut(r)); } }),
             ("canvas-size", () => { if (random.Next(6) == 0) session.ResizeCanvas(random.Next(60, 220), random.Next(60, 180), (Anchor)random.Next(9)); }),
-            ("image-size", () => { if (random.Next(6) == 0) session.ResizeImage(random.Next(60, 220), random.Next(60, 180)); }),
+            ("image-size", () =>
+            {
+                if (random.Next(6) != 0) return;
+                var history = session.History.CurrentId;
+                try { session.ResizeImage(random.Next(60, 220), random.Next(60, 180)); }
+                catch (InvalidOperationException error) when (error.Message == EditorSession.ResampleSizeError)
+                {
+                    Assert.Equal(history, session.History.CurrentId);
+                    Assert.False(session.IsInteracting);
+                }
+            }),
             ("trim", () => { if (random.Next(8) == 0) session.TrimCanvas(); }),
             ("rasterize", () => { if (session.ActiveLayer is { IsLive: true } l) session.RasterizeShape(l); }),
             ("solo", () => session.SoloLayerId = random.Next(3) == 0 ? Any()?.Id : null),
