@@ -46,8 +46,11 @@ public sealed partial class MainWindow
     private ImageModelChoice? PanelChoice(AiTaskKind task)
     {
         task = ImageOperationModels.ModelTask(task);
-        var explicitChoice = modelDrafts.ContainsKey(task) || settings.HasExplicitImageModel(task);
         var current = ConfiguredPanelChoice(task);
+        // Object Selection has its own route selector. An unavailable route must stay visible
+        // so the user can reconnect or explicitly choose the local option.
+        if (task == AiTaskKind.ObjectSelection) return current;
+        var explicitChoice = modelDrafts.ContainsKey(task) || settings.HasExplicitImageModel(task);
         return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, explicitChoice) ?? current;
     }
 

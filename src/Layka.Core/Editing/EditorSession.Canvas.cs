@@ -161,13 +161,15 @@ public sealed partial class EditorSession
                         // Stretching a turned layer unevenly shears it, which a layer's placement cannot express, so
                         // the layer is drawn out at its current placement and those pixels are resampled instead.
                         var bounds = Geometry.RoundOut(layer.Bounds);
+                        int w = Math.Max(1, (int)Math.Round(bounds.Width * sx)), h = Math.Max(1, (int)Math.Round(bounds.Height * sy));
+                        CheckResampleSize(bounds.Width, bounds.Height, pixels.Info.BytesPerPixel);
+                        CheckResampleSize(w, h, pixels.Info.BytesPerPixel);
                         var plain = layer.Clone();
                         plain.Visible = true; plain.Opacity = 1; plain.Blend = BlendMode.Normal; plain.Clipped = false; plain.Mask = null;
                         plain.BlendIf = new();
                         plain.Effects = null;
                         plain.FillOpacity = 1;
                         using var drawn = DocumentRenderer.RenderLayers(document, [plain], bounds);
-                        int w = Math.Max(1, (int)Math.Round(bounds.Width * sx)), h = Math.Max(1, (int)Math.Round(bounds.Height * sy));
                         if (!explicitMask && layer.Mask != null)
                         {
                             using var maskDrawn = Pixels.NewMask(bounds.Width, bounds.Height);
@@ -213,12 +215,21 @@ public sealed partial class EditorSession
 
     public static SKBitmap Resample(SKBitmap source, int width, int height)
     {
+        CheckResampleSize(width, height, source.Info.BytesPerPixel);
         var result = Pixels.NewLike(source, width, height);
         var sampling = width < source.Width || height < source.Height
             ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
             : new SKSamplingOptions(SKCubicResampler.CatmullRom);
         if (!source.ScalePixels(result, sampling)) { result.Dispose(); throw new InvalidOperationException("The image could not be resampled."); }
         return result;
+    }
+
+    internal const string ResampleSizeError = "Resizing this image would make a layer exceed the supported dimensions or memory.";
+
+    private static void CheckResampleSize(int width, int height, int bytesPerPixel)
+    {
+        if (!DocumentLimits.FitsSurface(width, height, bytesPerPixel))
+            throw new InvalidOperationException(ResampleSizeError);
     }
 
     internal static SKBitmap RemapDocumentMask(SKBitmap mask, int width, int height, SKMatrix matrix, byte fill)
