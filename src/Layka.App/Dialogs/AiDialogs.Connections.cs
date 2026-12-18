@@ -498,14 +498,18 @@ public static partial class AiDialogs
             var connectionProfile = StudioSettingsLayout.SetupColumns(
                 StudioSettingsLayout.SetupField("API provider", StudioSettingsLayout.SetupInput(providerPicker)),
                 StudioSettingsLayout.SetupField("Model family", StudioSettingsLayout.SetupInput(familyPicker)));
+            var billing = ConnectionNote(Locale.Language == "ru"
+                ? "Запросы оплачиваются отдельно по тарифам подключённого API-провайдера."
+                : "Your connected API provider bills requests separately at its own rates.");
             var api = firstRun ? Ui.Column(9, connectionProfile, StudioSettingsLayout.SetupColumns(
                     StudioSettingsLayout.SetupField("Base URL", StudioSettingsLayout.SetupInput(url)),
-                    StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), catalog.View)
+                    StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), billing, catalog.View)
                 : Ui.Column(14,
                     StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
                         StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
                     StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("API base URL", StudioSettingsLayout.SetupInput(url)),
                         StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))),
+                    billing,
                     StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Провайдер и профиль модели" : "Provider and model profile",
                         Ui.Column(10, connectionProfile, forget), out _),
                     catalog.View,

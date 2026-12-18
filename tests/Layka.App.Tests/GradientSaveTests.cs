@@ -12,6 +12,32 @@ namespace Layka.App.Tests;
 
 public class GradientSaveTests
 {
+    [AvaloniaFact]
+    public async Task Legacy_project_opens_and_saves_as_an_editable_layka_project()
+    {
+        var window = new MainWindow();
+        var directory = Directory.CreateTempSubdirectory("layka-legacy-");
+        var legacy = Path.Combine(directory.FullName, "original.CMPS");
+        var current = Path.Combine(directory.FullName, "original.lk");
+        ProjectFile.Save(EditorSession.NewCanvas(48, 32, SKColors.Red).CaptureProject(), legacy);
+        var original = await File.ReadAllBytesAsync(legacy);
+        try
+        {
+            window.Show();
+            var session = Assert.IsType<EditorSession>(await window.OpenPath(legacy));
+            Assert.IsType<IOException>(await window.SaveTo(session, legacy));
+            Assert.Null(await window.SaveTo(session, current));
+            Assert.Equal(current, session.FilePath);
+            Assert.Equal(48, ProjectFile.Load(current).Width);
+            Assert.Equal(original, await File.ReadAllBytesAsync(legacy));
+        }
+        finally
+        {
+            window.Close();
+            directory.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("mask", false)]
     [InlineData("alpha", false)]

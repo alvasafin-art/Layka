@@ -126,7 +126,17 @@ public class SessionFuzzTests
             ("adjust", () => session.Adjust(random.Next(3) switch { 0 => new InvertAdjustment(), 1 => new LevelsAdjustment().WithRange(0, new LevelsRange { Gamma = 1.5 }), _ => new HueSaturationAdjustment().WithShift(HueRange.Master, new HslShift(40, 10, 5)) })),
             ("filter", () => session.ApplyFilter(new FilterSettings { Kind = (FilterKind)random.Next(Enum.GetValues<FilterKind>().Length), Radius = random.Next(1, 9), Amount = random.Next(5, 60), Distortion = 30, BloomRadius = random.Next(1, 20) })),
             ("preview-cancel", () => { if (session.BeginPreview("p")) { session.PreviewFilter(new FilterSettings { Kind = FilterKind.GaussianBlur, Radius = 3 }); session.PreviewAdjustment(new InvertAdjustment()); session.CancelPreview(); } }),
-            ("caf", () => session.ContentAwareFill()),
+            ("caf", () =>
+            {
+                if (session.Document.Selection is { } mask && !session.IsEditingMask &&
+                    SelectionMask.Bounds(mask) is var bounds && (long)bounds.Width * bounds.Height > Inpaint.MaxArea)
+                {
+                    var history = session.History.CurrentId;
+                    Assert.Throws<InvalidOperationException>(session.ContentAwareFill);
+                    Assert.Equal(history, session.History.CurrentId);
+                }
+                else session.ContentAwareFill();
+            }),
             ("stroke", () =>
             {
                 session.Tool = (Tool)new[] { (int)Tool.Brush, (int)Tool.SpotHealing, (int)Tool.CloneStamp, (int)Tool.Smear }[random.Next(4)];
