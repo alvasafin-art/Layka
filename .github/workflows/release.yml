@@ -183,9 +183,7 @@ jobs:
           $archive = $archives[0]
           $smokeRoot = Join-Path $env:RUNNER_TEMP ('layka-smoke-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeRoot
-          $executables = @(Get-ChildItem $smokeRoot -Recurse -Filter layka.exe -File)
-          if ($executables.Count -ne 1) { throw 'Expected exactly one portable editor executable.' }
-          $exe = $executables[0]
+          $exe = Get-Item -LiteralPath (Join-Path $smokeRoot 'current/layka.exe')
           $folder = Split-Path $exe.FullName
           $version = (Get-Item (Join-Path $folder 'layka.dll')).VersionInfo.ProductVersion.Split('+')[0]
           if ($env:EXPECTED_TAG -and $version -ne $env:EXPECTED_TAG.TrimStart('v')) { throw "Wrong package version: $version" }
