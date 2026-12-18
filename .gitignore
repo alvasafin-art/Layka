@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+publish/
+dist/
+plan-*.md
+artifacts/
+TestResults/
+.tools/
+
+*.onnx
+*.task
+*.safetensors

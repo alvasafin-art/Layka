@@ -1,0 +1,135 @@
+Third-party software in this build of Layka
+
+Layka itself is MIT licensed; see LICENSE.
+
+The Windows and macOS builds of Layka include Magick.NET, which is how they open HEIC, AVIF, TIFF and camera RAW files without ImageMagick being installed separately. Linux builds do not include it and use the ImageMagick that the distribution provides instead.
+
+The release uses ImageMagick as a separately installed CLI for HEIC/HEIF, AVIF, some TIFF variants, SVG and camera RAW. Camera RAW requires the LibRaw delegate. See https://imagemagick.org/script/download.php.
+
+OpenCvSharp5 and the slim native OpenCV runtime, Apache License 2.0.
+https://github.com/shimat/opencvsharp
+https://github.com/opencv/opencv
+See model-licenses/Apache-2.0.txt for the license text.
+
+PDF import
+
+PDFtoImage, Copyright sungaila and contributors, MIT license.
+https://github.com/sungaila/PDFtoImage
+PDFsharp 6.2.4, Copyright (c) 2005-2026 empira Software GmbH, MIT license.
+https://github.com/empira/PDFsharp/tree/v6.2.4
+PDFium, Copyright The PDFium Authors, BSD 3-Clause license and third-party notices.
+https://pdfium.googlesource.com/pdfium/+/refs/heads/main/LICENSE
+https://github.com/bblanchon/pdfium-binaries
+
+
+On-device subject selection
+
+Release packages include ONNX Runtime and native MediaPipe Tasks 1.4.0 from the official Google MediaPipe distribution. MediaPipe is Apache-2.0. Its full license and bundled notices are in model-licenses/MediaPipe-LICENSE.txt.
+https://pypi.org/project/mediapipe/1.4.0/
+MagicTouch V2 INT8, Google LLC, Apache-2.0. Google confirms the license for the pinned weights:
+https://github.com/google-ai-edge/mediapipe/issues/6400
+BiRefNet V1 Lite Matting, Zheng Peng and authors, MIT. Layka uses the FixedSeed 1024 FP16 ONNX export of the upstream weights.
+https://huggingface.co/ZhengPeng7/BiRefNet_lite-matting/tree/99c3341
+https://huggingface.co/FixedSeed/lattice-vision/tree/05b78163725b64f55203468f26117cffd2d0de0b
+BiRefNet V2 Lite DIS5K FP16 ONNX, Zheng Peng and authors, MIT. The embedded DINOv3 backbone is subject to the Meta DINOv3 License.
+https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/tree/467ee245366e9c8d7c3bc0cfb0e2b47ce7c4a0bd/onnx
+See BiRefNet-MIT.txt for V1 and BiRefNet-V2-MIT.txt and BiRefNet-V2-DINOv3.txt for V2 in model-licenses/.
+These optional weights are verified and installed separately in Settings > Models.
+
+Local scene geometry uses optional MoGe-2 ViT-S Normal weights for depth, normals and camera calibration. See model-licenses/MoGe-2-model.txt for the ONNX exports and their provenance. The MIT and Apache-2.0 notices for the MoGe source code and its dependencies are included in model-licenses/. The scene-depth trimap can use U²-Net, MagicTouch and BiRefNet V1. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
+
+Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
+Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.
+SHA-256: afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c
+Source: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+Conversion: https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d
+License text: model-licenses/Apache-2.0.txt
+
+models/u2netp.onnx: U²-Net lite, Copyright (c) 2020 Xuebin Qin et al., Apache-2.0.
+Source: https://github.com/xuebinqin/U-2-Net
+ONNX conversion: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+4,574,861 bytes; SHA-256 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+
+models/modnet.onnx: MODNet, Copyright (c) 2020 Zhanghan Ke et al., Apache-2.0.
+Source: https://github.com/ZHKKKe/MODNet
+ONNX conversion: https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.onnx
+25,888,640 bytes; SHA-256 07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9
+
+The files Matting.cs, ModelRunner.cs, SubjectModels.cs and SubjectMatting.cs in src/Layka.Core/Vision contain code adapted from Lolly at 12b26ff through dvdstelt/Composa at 86529d3. These files are available under MPL-2.0 (licenses/MPL-2.0.txt). Source for this release is available under the matching tag at https://github.com/alvasafin-art/Layka/tags.
+
+MobileSAM, Copyright (c) 2023 Chaoning Zhang and MobileSAM authors, Apache-2.0.
+Source: https://github.com/ChaoningZhang/MobileSAM
+SAM prompt decoder, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
+Source: https://github.com/facebookresearch/segment-anything
+ONNX conversion by Viet Anh Nguyen: https://huggingface.co/vietanhdev/segment-anything-onnx-models (mobile_sam_20230629.zip).
+models/mobile_sam_encoder.onnx: 28,157,093 bytes; SHA-256 20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209
+models/mobile_sam_decoder.onnx: 16,500,272 bytes; SHA-256 22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325
+
+EfficientSAM Ti, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
+Source: https://github.com/yformer/EfficientSAM
+ONNX conversion by Kentaro Wada, referenced by the official EfficientSAM export:
+https://github.com/wkentaro/efficient-sam/releases/tag/onnx-models-20231225
+models/efficient_sam_vitt_encoder.onnx: 24,799,761 bytes; SHA-256 7a73ee65aa2c37237c89b4b18e73082f757ffb173899609c5d97a2bbd4ebb02d
+models/efficient_sam_vitt_decoder.onnx: 16,565,728 bytes; SHA-256 e1afe46232c3bfa3470a6a81c7d3181836a94ea89528aff4e0f2d2c611989efd
+
+Both encoder/decoder adapters are independently implemented in C# from the published tensor contracts.
+
+The following legacy encoder/decoder weights are development fixtures.
+
+EfficientSAM S (development test fixture), Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
+Source: https://github.com/yformer/EfficientSAM
+ONNX conversion by Kentaro Wada: https://github.com/wkentaro/efficient-sam/releases/tag/onnx-models-20231225
+models/efficient_sam_vits_encoder.onnx: 89,558,337 bytes; SHA-256 4cacbb23c6903b1acf87f1d77ed806b840800c5fcd4ac8f650cbffed474b8896
+models/efficient_sam_vits_decoder.onnx: 16,565,728 bytes; SHA-256 4727baf23dacfb51d4c16795b2ac382c403505556d0284e84c6ff3d4e8e36f22
+The license text in model-licenses/Apache-2.0.txt covers Ti and S weights.
+
+Windows packages include Microsoft DirectML. The redistributable licence and third-party notices are included in DirectML-LICENSE.txt and DirectML-ThirdPartyNotices.txt.
+
+Panorama Stickers, Copyright its contributors, MIT.
+Source: https://github.com/nomadoor/ComfyUI-Panorama-Stickers/tree/e28d873e8ad7c965a62d4177f87e36510b313162
+The unmodified headless Panorama Studio dependencies and licence are included in scripts/panorama/vendor/.
+
+MoGe model weights (MoGe-2 ViT-S Normal and MoGe-3 ViT-L)
+Microsoft states that the pretrained weights are licensed under CC BY-NC-SA 4.0.
+The applicable dataset terms also govern the weights, including the Waymo Dataset
+License Agreement for Non-Commercial Use and its Section 4 restrictions.
+Model cards and dataset notices:
+https://huggingface.co/microsoft/moge-2-vits-normal#license-and-usage
+https://huggingface.co/microsoft/moge-3-vitl#license-and-usage
+See model-licenses/CC-BY-NC-SA-4.0.txt and model-licenses/Waymo-Open-Dataset-License.txt.
+
+This model was made using the Waymo Open Dataset, provided by Waymo LLC under the
+Waymo Dataset License Agreement for Non-Commercial Use, available at
+https://waymo.com/open/terms/, and your access and use of such work are governed
+by the terms and conditions therein.
+
+Optional MoGe-3 ViT-L weights by Microsoft and the MoGe authors, converted to
+FP16 safetensors by Comfy Org. The conversion changes precision and tensor layout.
+Source: https://huggingface.co/Comfy-Org/MoGe/tree/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2
+740,652,334 bytes. SHA-256 52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8.
+The weights are downloaded on demand and loaded by the local ComfyUI runtime.
+
+Optional CRefNet-E intrinsic image decomposition, Jundan Luo, Nanxuan Zhao, Wenbin Li and Christian Richardt.
+Official source and checkpoint: https://github.com/JundanLuo/CRefNet (source licence: Apache-2.0).
+Layka imports an independently exported ONNX model. CRefNet-E weights are not included with Layka.
+
+Optional Scene Light model files are installed on demand:
+
+Depth Anything V2 Small, the Depth Anything V2 authors, Apache 2.0.
+Source: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+ONNX export: https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d
+
+Metric3Dv2, Copyright (c) 2024 Wei Yin and Mu Hu, BSD 2-Clause.
+Source and full notice: https://github.com/YvanYin/Metric3D/blob/main/LICENSE
+Original ONNX Community export: https://huggingface.co/onnx-community/metric3d-vit-small
+
+Marigold Normals v1.1, ETH Zürich Photogrammetry and Remote Sensing Lab, derived from Stability AI's Stable Diffusion 2.
+Source: https://huggingface.co/prs-eth/marigold-normals-v1-1/tree/09cfdd258cb281fa006cf1afcd2284376d16687d
+The model is governed by the CreativeML Open RAIL++-M License, including the use restrictions in Section 5 and Attachment A.
+The full license accompanies the optional downloads and is also in scripts/panorama/marigold/LICENSE-Marigold.txt.
+Layka modified the UNet weights with Optimum Quanto (INT4 W4A16 or INT8 W8A16) and precomputed the empty-prompt conditioning.
+The FP16 VAE comes from the original release. Versioned modified weights and notices:
+https://github.com/alvasafin-art/Layka/releases/tag/models-marigold-normals-v1
+
+Optional 4x NMKD Siax 200k by NMKD, WTFPL. Model: https://openmodeldb.info/models/4x-NMKD-Siax-CX
+ONNX export: https://huggingface.co/notaneimu/onnx-image-models/tree/e4cafda1199bcec66a76b10025aafb655cd0ff30

@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Layka.App/Layka.App.csproj" />
+    <Project Path="src/Layka.Core/Layka.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Layka.App.Tests/Layka.App.Tests.csproj" />
+    <Project Path="tests/Layka.Core.Tests/Layka.Core.Tests.csproj" />
+  </Folder>
+</Solution>

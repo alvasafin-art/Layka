@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>Layka.Core.Tests</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../../src/Layka.Core/Layka.Core.csproj" /></ItemGroup>
+</Project>

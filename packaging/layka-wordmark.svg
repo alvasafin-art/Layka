@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="_Слой_1" xmlns="http://www.w3.org/2000/svg" version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1992 660">
+  <!-- Generator: Adobe Illustrator 29.8.1, SVG Export Plug-In . SVG Version: 2.1.1 Build 2)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: url(#_Безымянный_градиент_4);
+      }
+
+      .st1 {
+        fill: none;
+      }
+
+      .st2 {
+        fill: #7c4dff;
+      }
+
+      .st3 {
+        fill: url(#_Безымянный_градиент_2);
+      }
+
+      .st4 {
+        fill: url(#_Безымянный_градиент);
+      }
+
+      .st5 {
+        fill-rule: evenodd;
+      }
+
+      .st6 {
+        fill: url(#_Безымянный_градиент_3);
+      }
+
+      .st7 {
+        clip-path: url(#clippath);
+      }
+    </style>
+    <clipPath id="clippath">
+      <path class="st1" d="M388.41,367.5c-65.95-12.89-100.97-53.14-105.06-120.76-.26-7.33-1.48-7.33-3.64,0-21.68,67.62-67.17,107.87-136.46,120.76-7.49,1.21-7.65,2.43-.47,3.64,65.95,12.89,100.97,53.14,105.06,120.76.26,7.33,1.48,7.33,3.64,0,21.68-67.62,67.17-107.87,136.46-120.76,7.49-1.21,7.65-2.43.47-3.64Z"/>
+    </clipPath>
+    <radialGradient id="_Безымянный_градиент" data-name="Безымянный градиент" cx="-542.58" cy="960.31" fx="-542.58" fy="960.31" r="275" gradientTransform="translate(688.15 -160.04) scale(.55)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity=".95"/>
+      <stop offset=".52" stop-color="#7c3aed" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="_Безымянный_градиент_2" data-name="Безымянный градиент 2" cx="-977.58" cy="940.31" fx="-977.58" fy="940.31" r="290" gradientTransform="translate(688.15 -160.04) scale(.55)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff2e88"/>
+      <stop offset=".52" stop-color="#ec4899" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#ec4899" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="_Безымянный_градиент_3" data-name="Безымянный градиент 3" cx="-802.58" cy="1175.31" fx="-802.58" fy="1175.31" r="295" gradientTransform="translate(688.15 -160.04) scale(.55)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb800"/>
+      <stop offset=".45" stop-color="#ff6b35" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#ff4d6d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="_Безымянный_градиент_4" data-name="Безымянный градиент 4" cx="-722.58" cy="745.31" fx="-722.58" fy="745.31" r="295" gradientTransform="translate(688.15 -160.04) scale(.55)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00f0c8"/>
+      <stop offset=".48" stop-color="#00b8ff" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#00b8ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="layka-mark">
+    <g id="letter-L">
+      <path id="l-vertical" d="M342.09,90.01h78.38c12.51,0,17.96,6.2,16.35,18.61l-29.89,229.86c-.76,5.84-4.05,8.36-9.89,7.57-64.7-8.78-95.21-48.49-91.53-119.15l15.38-118.28c1.61-12.41,8.67-18.61,21.19-18.61h.01Z"/>
+      <path id="l-horizontal" d="M411.32,390.3h112.75c12.51,0,17.96,6.2,16.35,18.61l-9.66,74.28c-1.61,12.41-8.67,18.61-21.19,18.61h-221.9c-5.89,0-8.27-2.89-7.13-8.67,12.85-65.61,56.44-99.89,130.78-102.84h0Z"/>
+    </g>
+    <g class="st7">
+      <g id="ai-spark">
+        <path class="st2" d="M388.41,367.5c-65.95-12.89-100.97-53.14-105.06-120.76-.26-7.33-1.48-7.33-3.64,0-21.68,67.62-67.17,107.87-136.46,120.76-7.49,1.21-7.65,2.43-.47,3.64,65.95,12.89,100.97,53.14,105.06,120.76.26,7.33,1.48,7.33,3.64,0,21.68-67.62,67.17-107.87,136.46-120.76,7.49-1.21,7.65-2.43.47-3.64Z"/>
+        <rect class="st4" x="116.55" y="219.18" width="303.6" height="303.6"/>
+        <rect class="st3" x="116.55" y="219.18" width="303.6" height="303.6"/>
+        <rect class="st6" x="116.55" y="219.18" width="303.6" height="303.6"/>
+        <rect class="st0" x="116.55" y="219.18" width="303.6" height="303.6"/>
+      </g>
+    </g>
+  </g>
+  <g id="lettering">
+    <path id="l1" class="st5" d="M645,120h75.9v345h-75.9V120Z"/>
+    <path id="a2" class="st5" d="M864.08,202.8c37.95,0,65.55,17.25,79.35,41.4v-34.5h75.9v255.3h-75.9v-34.5c-13.8,24.15-41.4,41.4-79.35,41.4-69,0-117.3-58.65-117.3-134.55s48.3-134.55,117.3-134.55h0ZM884.78,271.8c-36.22,0-62.1,27.6-62.1,65.55s25.87,65.55,62.1,65.55,62.1-27.6,62.1-65.55-25.87-65.55-62.1-65.55Z"/>
+    <path id="y3" class="st5" d="M1053.82,209.7h75.9v124.2c0,37.95,17.25,55.2,48.3,55.2s51.75-20.7,51.75-55.2v-124.2h75.9v227.7c0,86.25-48.3,134.55-134.55,134.55-44.85,0-82.8-13.8-110.4-34.5l34.5-55.2c20.7,15.52,44.85,24.15,72.45,24.15,41.4,0,62.1-20.7,62.1-62.1v-20.7c-17.25,24.15-44.85,34.5-79.35,34.5-58.65,0-96.6-41.4-96.6-113.85v-134.55h0Z"/>
+    <path id="k4" class="st5" d="M1340.17,120h75.9v186.3l79.35-96.6h89.7l-100.05,113.85,48.3,62.1c6.9,9.2,15.52,13.8,25.87,13.8h1.72v65.55h-15.52c-28.75,0-51.17-11.5-67.27-34.5l-41.4-58.65-20.7,24.15v69h-75.9V120h0Z"/>
+    <path id="a5" class="st5" d="M1692.07,202.8c37.95,0,65.55,17.25,79.35,41.4v-34.5h75.9v255.3h-75.9v-34.5c-13.8,24.15-41.4,41.4-79.35,41.4-69,0-117.3-58.65-117.3-134.55s48.3-134.55,117.3-134.55h0ZM1712.77,271.8c-36.22,0-62.1,27.6-62.1,65.55s25.87,65.55,62.1,65.55,62.1-27.6,62.1-65.55-25.87-65.55-62.1-65.55Z"/>
+  </g>
+</svg>

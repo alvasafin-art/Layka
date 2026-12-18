@@ -1,0 +1,86 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Layka.Model;
+using SkiaSharp;
+
+namespace Layka.App.Dialogs;
+
+/// <summary>
+/// View > Grid Settings: how the layout grid is drawn and spaced, after Photoshop's Guides, Grid & Slices preferences.
+/// Every change shows on the canvas at once through the preview; the caller puts back what was there on Cancel.
+/// </summary>
+public static class GridSettingsDialog
+{
+    public static async Task<(LayoutGrid Grid, GridAppearance Appearance)?> Show(Window owner, LayoutGrid initialGrid, GridAppearance initialAppearance,
+        Action<LayoutGrid, GridAppearance> preview)
+    {
+        var grid = initialGrid.Normalized();
+        var appearance = initialAppearance.Normalized();
+        var updating = false;
+        DialogWindow dialog = null!;
+
+        var presets = Enum.GetValues<GridColorPreset>();
+        var styles = Enum.GetValues<GridStyle>();
+        ComboBox presetBox = null!, styleBox = null!;
+        Controls.SliderField opacityField = null!;
+        NumericUpDown spacingBox = null!, subdivisionsBox = null!;
+        var swatch = new Controls.ColorSwatch { Width = 44, Height = 24, CornerRadius = new CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+        var note = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 360, FontSize = 12 };
+        var warningText = new TextBlock
+        {
+            Foreground = Palette.SettingsWarningText, TextWrapping = TextWrapping.Wrap, MaxWidth = 360, FontSize = 12
+        };
+        var warning = Ui.Warning(warningText);
+
+        void Change(GridAppearance a, LayoutGrid g)
+        {
+            appearance = a;
+            grid = g;
+            updating = true;
+            presetBox.SelectedIndex = Array.IndexOf(presets, a.Preset);
+            styleBox.SelectedIndex = Array.IndexOf(styles, a.Style);
+            opacityField.Value = a.Opacity;
+            spacingBox.Value = g.Spacing;
+            subdivisionsBox.Value = g.Subdivisions;
+            updating = false;
+            swatch.Background = new SolidColorBrush(a.Color.ToAvalonia());
+            note.Text = Locale.Message($"A subdivision every {g.Step:0.##} pixels.");
+            note.Foreground = Palette.Secondary;
+            note.IsVisible = g.IsValid;
+            warning.IsVisible = !g.IsValid;
+            if (!g.IsValid)
+                warningText.Text = Locale.Message($"Use gridlines every {LayoutGrid.MinSpacing}-{LayoutGrid.MaxSpacing} pixels and {LayoutGrid.MinSubdivisions}-{LayoutGrid.MaxSubdivisions} subdivisions, no more than the pixels between gridlines.");
+            dialog.CanAccept = g.IsValid;
+            if (g.IsValid) preview(g, a);
+        }
+
+        presetBox = Ui.Combo(presets, appearance.Preset, GridAppearance.DisplayName, p => { if (!updating) Change(appearance with { Preset = p }, grid); }, 150);
+        Locale.Tip(swatch, "Choose a custom grid color");
+        swatch.PointerPressed += async (_, _) =>
+        {
+            // The picker shows on the canvas as it goes; a color other than the one in use becomes the Custom color.
+            var before = appearance;
+            GridAppearance Custom(SKColor color) => before with { Preset = GridColorPreset.Custom, CustomColor = (uint)color | 0xFF000000 };
+            var picked = await Prompts.Color(dialog, "Grid Color", before.Color, color => Change(Custom(color), grid), Layka.ColorManagement.RgbProfile.Srgb, swatch);
+            Change(picked is { } color && color != before.Color ? Custom(color) : before, grid);
+        };
+        styleBox = Ui.Combo(styles, appearance.Style, GridAppearance.DisplayName, s => { if (!updating) Change(appearance with { Style = s }, grid); }, 150);
+        opacityField = Ui.SliderField("Opacity", appearance.Opacity, GridAppearance.MinOpacity, GridAppearance.MaxOpacity,
+            v => Change(appearance with { Opacity = (int)v }, grid), width: 204, reset: GridAppearance.DefaultOpacity);
+        spacingBox = Ui.Number(grid.Spacing, LayoutGrid.MinSpacing, LayoutGrid.MaxSpacing, v => { if (!updating) Change(appearance, grid with { Spacing = (int)v }); }, width: 120);
+        subdivisionsBox = Ui.Number(grid.Subdivisions, LayoutGrid.MinSubdivisions, LayoutGrid.MaxSubdivisions, v => { if (!updating) Change(appearance, grid with { Subdivisions = (int)v }); }, width: 120);
+        // The Custom color is kept, so it is still there if Custom is chosen again.
+        var restore = Ui.TextButton("Restore Defaults", () => Change(new GridAppearance { CustomColor = appearance.CustomColor }, new LayoutGrid()));
+
+        var form = CanvasDialogs.Form(
+            ("Color", Ui.Row(8, presetBox, swatch)),
+            ("Style", styleBox),
+            ("Opacity", opacityField),
+            ("Gridline every", Ui.Row(6, spacingBox, Ui.Label(Locale.T("pixels"), Palette.Secondary))),
+            ("Subdivisions", subdivisionsBox));
+        dialog = new DialogWindow("Grid Settings", Ui.Column(12, form, note, warning, restore));
+        Change(appearance, grid);
+        return await dialog.Ask(owner) ? (grid, appearance) : null;
+    }
+}

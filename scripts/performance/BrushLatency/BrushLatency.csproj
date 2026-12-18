@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Layka.App.Tests</AssemblyName>
+    <CanvasPerformance>true</CanvasPerformance>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Layka.App/Layka.App.csproj" AdditionalProperties="CanvasPerformance=true" />
+  </ItemGroup>
+</Project>

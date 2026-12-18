@@ -1,0 +1,1 @@
+The ComfyUI engine for Select Subject and Object Selection uses BiRefNet V2 Lite DIS5K BF16 safetensors and returns an editable Layka selection. BiRefNet V2 is MIT licensed, and the embedded backbone is subject to the [Meta DINOv3 License](https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K#license).

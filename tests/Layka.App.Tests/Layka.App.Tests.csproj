@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="Avalonia.Headless.XUnit" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
+    <ProjectReference Include="../../src/Layka.App/Layka.App.csproj" />
+    <Using Include="Xunit" />
+    <AvaloniaResource Include="Assets/Fonts/OpenSans/*.ttf" />
+    <None Update="Assets/Fonts/OpenSans/OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="SelectionFixtures/*.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Photoshop file writer is shared with the core tests, so both suites build the same fixtures. -->
+    <Compile Include="../Layka.Core.Tests/PsdWriter.cs" Link="PsdWriter.cs" />
+    <Compile Include="../Layka.Core.Tests/TempFiles.cs" Link="TempFiles.cs" />
+  </ItemGroup>
+</Project>

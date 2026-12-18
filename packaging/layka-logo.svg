@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="_Слой_1" data-name="Слой_1" xmlns="http://www.w3.org/2000/svg" version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 1000">
+  <!-- Generator: Adobe Illustrator 29.8.1, SVG Export Plug-In . SVG Version: 2.1.1 Build 2)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: url(#_Безымянный_градиент_4);
+      }
+
+      .st1 {
+        fill: none;
+      }
+
+      .st2 {
+        fill: #7c4dff;
+      }
+
+      .st3 {
+        fill: url(#_Безымянный_градиент_2);
+      }
+
+      .st4 {
+        fill: url(#_Безымянный_градиент_81);
+      }
+
+      .st5 {
+        fill: url(#_Безымянный_градиент);
+      }
+
+      .st6 {
+        fill: url(#_Безымянный_градиент_8);
+      }
+
+      .st7 {
+        fill: url(#_Безымянный_градиент_3);
+      }
+
+      .st8 {
+        clip-path: url(#clippath);
+      }
+    </style>
+    <linearGradient id="_Безымянный_градиент_8" data-name="Безымянный градиент 8" x1="441.8" y1="358.05" x2="680.7" y2="358.05" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#181b28"/>
+      <stop offset="1" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="_Безымянный_градиент_81" data-name="Безымянный градиент 8" x1="396.58" y1="771" x2="868.38" y2="771" xlink:href="#_Безымянный_градиент_8"/>
+    <clipPath id="clippath">
+      <path class="st1" d="M592.5,628.7c-119.47-23.35-182.91-96.27-190.33-218.77-.47-13.29-2.67-13.29-6.6,0-39.27,122.5-121.68,195.42-247.21,218.77-13.57,2.2-13.86,4.4-.86,6.6,119.47,23.35,182.91,96.27,190.33,218.77.47,13.29,2.67,13.29,6.6,0,39.27-122.5,121.68-195.42,247.21-218.77,13.57-2.2,13.86-4.4.86-6.6Z"/>
+    </clipPath>
+    <radialGradient id="_Безымянный_градиент" data-name="Безымянный градиент" cx="595" cy="367.89" fx="595" fy="367.89" r="275" gradientTransform="translate(0 997.89) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity=".95"/>
+      <stop offset=".52" stop-color="#7c3aed" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="_Безымянный_градиент_2" data-name="Безымянный градиент 2" cx="160" cy="387.89" fx="160" fy="387.89" r="290" gradientTransform="translate(0 997.89) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff2e88"/>
+      <stop offset=".52" stop-color="#ec4899" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#ec4899" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="_Безымянный_градиент_3" data-name="Безымянный градиент 3" cx="335" cy="152.89" fx="335" fy="152.89" r="295" gradientTransform="translate(0 997.89) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb800"/>
+      <stop offset=".45" stop-color="#ff6b35" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#ff4d6d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="_Безымянный_градиент_4" data-name="Безымянный градиент 4" cx="415" cy="582.89" fx="415" fy="582.89" r="295" gradientTransform="translate(0 997.89) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00f0c8"/>
+      <stop offset=".48" stop-color="#00b8ff" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#00b8ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="letter-L">
+    <path id="l-vertical" class="st6" d="M508.58,126h142c22.67,0,32.54,11.24,29.62,33.72l-54.14,416.41c-1.37,10.58-7.34,15.15-17.91,13.72-117.21-15.9-172.48-87.85-165.81-215.85l27.86-214.28c2.92-22.48,15.71-33.72,38.38-33.72Z"/>
+    <path id="l-horizontal" class="st4" d="M634,670h204.26c22.67,0,32.54,11.24,29.62,33.72l-17.5,134.56c-2.92,22.48-15.71,33.72-38.38,33.72h-402c-10.67,0-14.97-5.23-12.92-15.7,23.28-118.87,102.25-180.97,236.92-186.3Z"/>
+  </g>
+  <g class="st8">
+    <g id="ai-spark">
+      <path class="st2" d="M592.5,628.7c-119.47-23.35-182.91-96.27-190.33-218.77-.47-13.29-2.67-13.29-6.6,0-39.27,122.5-121.68,195.42-247.21,218.77-13.57,2.2-13.86,4.4-.86,6.6,119.47,23.35,182.91,96.27,190.33,218.77.47,13.29,2.67,13.29,6.6,0,39.27-122.5,121.68-195.42,247.21-218.77,13.57-2.2,13.86-4.4.86-6.6Z"/>
+      <rect class="st5" x="100" y="360" width="550" height="550"/>
+      <rect class="st3" x="100" y="360" width="550" height="550"/>
+      <rect class="st7" x="100" y="360" width="550" height="550"/>
+      <rect class="st0" x="100" y="360" width="550" height="550"/>
+    </g>
+  </g>
+</svg>

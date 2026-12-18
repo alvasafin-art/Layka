@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>layka</AssemblyName>
+    <RootNamespace>Layka.App</RootNamespace>
+    <ApplicationIcon>../../packaging/icons/layka.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <!-- Development tests use the bundled backend. Published builds use the system CLI. -->
+  <PropertyGroup>
+    <BundleImageMagick Condition="'$(BundleImageMagick)' == '' and '$(RuntimeIdentifier)' == ''">true</BundleImageMagick>
+    <DefineConstants Condition="'$(BundleImageMagick)' == 'true'">$(DefineConstants);BUNDLED_IMAGEMAGICK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BundleImageMagick)' == 'true'">
+    <PackageReference Include="Magick.NET-Q16-AnyCPU" Version="14.17.1" GeneratePathProperty="true" />
+    <!--
+      Bundling redistributes ImageMagick and the LGPL libraries compiled into it, so the notices go
+      wherever the library goes. They are tied to the reference here rather than to a packaging
+      script, so no build can carry the library without them.
+    -->
+    <None Include="$(PkgMagick_NET-Q16-AnyCPU)/Notice.txt" Link="ImageMagick-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BundleImageMagick)' != 'true'">
+    <Compile Remove="BundledImageMagick.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../packaging/THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../packaging/licenses/**/*" Link="licenses/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../../docs/assistant-setup.md" Link="ASSISTANT-SETUP.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Controls.ColorPicker" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
+    <ProjectReference Include="../Layka.Core/Layka.Core.csproj" />
+    <PackageReference Include="OpenCvSharp5" Version="5.1.0.20261213" />
+    <PackageReference Include="OpenCvSharp5.runtime.win.slim" Version="5.1.0.20261213" />
+    <PackageReference Include="OpenCvSharp5.runtime.win-arm64.slim" Version="5.1.0.20261213" />
+    <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64.slim" Version="5.1.0.20261213" />
+    <PackageReference Include="OpenCvSharp5.official.runtime.linux-arm64.slim" Version="5.1.0.20261213" />
+    <InternalsVisibleTo Include="Layka.App.Tests" />
+    <!-- The MCP server that lets an AI agent drive the editor. Core only: the ASP.NET hosting package has no place in a desktop app. -->
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.2.0" />
+    <!-- Sandboxed JavaScript runtime for saved automation and Assistant-generated scripts. -->
+    <PackageReference Include="Jint" Version="4.9.2" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <AvaloniaResource Include="Assets/**" />
+    <EmbeddedResource Include="Localization/ru.tsv" WithCulture="false" LogicalName="Layka.Locale.ru.tsv" />
+    <Content Include="../../ai/**" Link="ai/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../examples/**" Link="examples/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/panorama/**/*" Link="scripts/panorama/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/photoshop/*" Link="scripts/photoshop/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!--
+      How this build was distributed, read back at runtime by UpdateCheck. The packaging scripts
+      pass "managed" for the .deb and .rpm, where apt or dnf owns updates and the application must
+      not nag about them. Anything else, including a developer build, is "github".
+    -->
+    <AssemblyMetadata Include="UpdateChannel" Value="$(UpdateChannel)" Condition="'$(UpdateChannel)' != ''" />
+  </ItemGroup>
+  <!--
+    SkiaSharp and HarfBuzzSharp ship debug symbols for their native Windows libraries, 105 MB of them,
+    and DebugType=none only governs Layka's own. Nobody debugs a native library from a download.
+  -->
+  <Target Name="LeaveOutDebugSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,0 +1,147 @@
+{
+  "id": "nano-banana-3",
+  "modelName": "Nano Banana 3",
+  "displayName": "Nano Banana 3",
+  "manifestVersion": 1,
+  "paidApi": true,
+  "apiModel": "gemini-nano-banana-3",
+  "requiredNodeTypes": [
+    "GeminiNanoBanana3",
+    "LoadImage",
+    "SaveImage"
+  ],
+  "requiredAssets": [],
+  "workflows": [
+    {
+      "id": "image",
+      "file": "workflows/image.json",
+      "outputNodes": [
+        "save"
+      ]
+    },
+    { "id": "svg", "file": "workflows/svg.json", "outputNodes": ["save", "saveSvg"] },
+    { "id": "upscale", "file": "workflows/upscale.json", "outputNodes": ["save"] }
+  ],
+  "tasks": [
+    { "task": "GenerateSvg", "workflow": "svg", "outputMode": "newLayer" },
+    { "task": "DecomposeImage", "workflow": "image", "outputMode": "layerGroup", "supportsReferenceImages": false },
+    { "task": "Upscale", "workflow": "upscale", "outputMode": "newLayer",
+      "inputs": { "sourceImage": { "nodeId": "source", "input": "image" } } },
+    {
+      "task": "GenerateImage",
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "GenerativeFill",
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "ImageEdit",
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "RemoveObject",
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "GenerativeExpand",
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "ChangeBackground",
+      "workflow": "image",
+      "outputMode": "layerGroup",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "Harmonize",
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    }
+  ],
+  "lora": {
+    "supported": false,
+    "maximum": 0
+  }
+}

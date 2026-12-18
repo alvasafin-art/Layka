@@ -1,0 +1,180 @@
+using System.Diagnostics;
+using Avalonia.Input;
+using Layka.Model;
+using Layka.Rendering;
+using SkiaSharp;
+
+namespace Layka.App.Controls;
+
+internal enum CameraCanvasTool { Move, Orbit, Anchor }
+
+public sealed partial class CanvasView
+{
+    private CameraCanvasTool cameraTool;
+    private int cameraWidth;
+    private int cameraHeight;
+    private SceneCameraPose? cameraPose;
+    internal bool CameraEditBusy { get; set; }
+    private SceneCameraPose? cameraStart;
+    private SKPoint cameraAnchor;
+    private SKBitmap? cameraMissing;
+    private ViewportImage? cameraGestureImage;
+    private ViewportImage? cameraGesturePinned;
+    private SKBitmap? cameraPinnedPixels;
+    private CameraGesturePaint? cameraGesturePaint;
+    internal sealed class CameraGesturePaint(long order, long queued)
+    {
+        private long firstPaint;
+        private long started, computed, adopted;
+        private long baked, prepared, cacheStarted, cacheFinished, submitted, drawing, imageDrawn;
+        public long BakedAt => Volatile.Read(ref baked);
+        public long PreparedAt => Volatile.Read(ref prepared);
+        public long CacheStartedAt => Volatile.Read(ref cacheStarted);
+        public long CacheFinishedAt => Volatile.Read(ref cacheFinished);
+        public long SubmittedAt => Volatile.Read(ref submitted);
+        public long DrawingAt => Volatile.Read(ref drawing);
+        public long ImageDrawnAt => Volatile.Read(ref imageDrawn);
+        public void ModelBaked() => Volatile.Write(ref baked, Stopwatch.GetTimestamp());
+        public void ModelPrepare() => First(ref prepared);
+        public void ModelCacheStart() => First(ref cacheStarted);
+        public void ModelCacheEnd() => First(ref cacheFinished);
+        public void ModelSubmit() => First(ref submitted);
+        public void ModelDraw() => First(ref drawing);
+        public void ModelImageDrawn() => First(ref imageDrawn);
+        private static void First(ref long stamp) =>
+            Interlocked.CompareExchange(ref stamp, Stopwatch.GetTimestamp(), 0);
+        public long Order { get; } = order;
+        public long QueuedAt { get; } = queued;
+        public long StartedAt => Volatile.Read(ref started);
+        public long ComputedAt => Volatile.Read(ref computed);
+        public long AdoptedAt => Volatile.Read(ref adopted);
+        public long PaintedAt => Volatile.Read(ref firstPaint);
+        public void BeginRender() => Volatile.Write(ref started, Stopwatch.GetTimestamp());
+        public void EndRender() => Volatile.Write(ref computed, Stopwatch.GetTimestamp());
+        public void Adopt() => Volatile.Write(ref adopted, Stopwatch.GetTimestamp());
+        public double? Milliseconds
+        {
+            get
+            {
+                var painted = Volatile.Read(ref firstPaint);
+                return painted == 0 ? null : Stopwatch.GetElapsedTime(QueuedAt, painted).TotalMilliseconds;
+            }
+        }
+        public void Mark() => Interlocked.CompareExchange(ref firstPaint, Stopwatch.GetTimestamp(), 0);
+    }
+    internal CameraGesturePaint? LatestCameraPaint => cameraGesturePaint;
+    private SKRect cameraGestureSource;
+    internal SKPoint CameraHandleDocumentPosition => cameraAnchor;
+    internal Action<bool>? CameraGestureChanged;
+    internal Action<SKPoint>? CameraPoint;
+    internal Action<SceneCameraPose>? CameraChanged;
+    internal Action<bool>? CameraFinished;
+
+    internal void ShowCameraEdit(SceneCameraPose? pose, CameraCanvasTool tool = CameraCanvasTool.Move,
+        SKPoint anchor = default, SKBitmap? mask = null, int width = 0, int height = 0)
+    {
+        cameraPose = pose;
+        cameraTool = tool;
+        cameraAnchor = anchor;
+        cameraMissing = mask;
+        cameraWidth = width;
+        cameraHeight = height;
+        InvalidateCanvas();
+        UpdateCursor();
+    }
+
+    internal void ShowCameraGestureImage(SKBitmap? pixels, SKBitmap? pinned = null, CameraGesturePaint? timing = null)
+    {
+        if (cameraGestureImage == null && pixels == null) return;
+        cameraGestureImage?.Release();
+        cameraGestureImage = pixels == null ? null : new ViewportImage(pixels);
+        cameraGestureSource = pixels == null ? default : pixels.Info.Rect;
+        cameraGesturePaint = timing;
+        if (!ReferenceEquals(cameraPinnedPixels, pinned))
+        {
+            cameraGesturePinned?.Release();
+            cameraPinnedPixels = pinned;
+            cameraGesturePinned = pinned == null ? null : new ViewportImage(pinned);
+        }
+        InvalidateCanvas();
+    }
+
+    private void BeginCameraPointer()
+    {
+        if (cameraPose == null || CameraEditBusy) return;
+        if (cameraTool is CameraCanvasTool.Move or CameraCanvasTool.Orbit)
+        {
+            cameraStart = cameraPose;
+            drag = Drag.SceneCamera;
+            CameraGestureChanged?.Invoke(true);
+            return;
+        }
+        if (pressDocument.X >= 0 && pressDocument.X <= cameraWidth && pressDocument.Y >= 0 && pressDocument.Y <= cameraHeight)
+            CameraPoint?.Invoke(new(pressDocument.X / cameraWidth, pressDocument.Y / cameraHeight));
+    }
+
+    private void ContinueCameraPointer(SKPoint to)
+    {
+        if (cameraStart is not { } original || cameraWidth <= 0 || cameraHeight <= 0) return;
+        var delta = to - pressDocument;
+        if (cameraTool == CameraCanvasTool.Orbit)
+            CameraChanged?.Invoke(original with { Yaw = original.Yaw + 60 * delta.X / cameraWidth, Pitch = original.Pitch - 60 * delta.Y / cameraHeight });
+        else CameraChanged?.Invoke(original with { X = original.X - delta.X / cameraWidth, Y = original.Y - delta.Y / cameraHeight });
+    }
+
+    private void EndCameraPointer(bool keep)
+    {
+        if (cameraStart == null) return;
+        if (!keep) CameraChanged?.Invoke(cameraStart);
+        cameraStart = null;
+        CameraGestureChanged?.Invoke(false);
+    }
+
+    private bool HandleCameraKey(KeyEventArgs args)
+    {
+        if (args.Key == Key.Escape)
+        {
+            if (drag == Drag.SceneCamera) CancelInteraction();
+            else CameraFinished?.Invoke(false);
+            return true;
+        }
+        if (args.Key == Key.Enter && !IsDragging) { CameraFinished?.Invoke(true); return true; }
+        return false;
+    }
+
+    private void CaptureCameraOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
+    {
+        if (cameraPose == null) return;
+        var coverage = cameraMissing;
+        var mask = coverage == null ? null : Pixels.ImageOf(coverage);
+        var frame = view.MapRect(new SKRect(0, 0, cameraWidth, cameraHeight));
+        var anchor = view.MapPoint(cameraAnchor);
+        steps.Add(canvas =>
+        {
+            if (mask != null)
+            {
+                canvas.Save();
+                canvas.ClipRect(frame);
+                canvas.SaveLayer(frame, null);
+                using var pattern = new SKPaint { Color = new SKColor(221, 44, 160, 94) };
+                canvas.DrawRect(frame, pattern);
+                pattern.Color = new SKColor(252, 104, 206, 175);
+                pattern.StrokeWidth = 1.5f * hair;
+                var clip = canvas.LocalClipBounds;
+                for (var x = clip.Left - clip.Height; x < clip.Right; x += 8 * hair)
+                    canvas.DrawLine(x, clip.Bottom, x + clip.Height, clip.Top, pattern);
+                using var alpha = new SKPaint { BlendMode = SKBlendMode.DstIn };
+                canvas.DrawImage(mask, frame, new SKSamplingOptions(SKFilterMode.Nearest), alpha);
+                canvas.Restore();
+                canvas.Restore();
+                GC.KeepAlive(coverage);
+            }
+            using var halo = new SKPaint { Color = new SKColor(10, 20, 32), StrokeWidth = 4 * hair, IsAntialias = true, Style = SKPaintStyle.Stroke };
+            using var line = new SKPaint { Color = Accent, StrokeWidth = 1.4f * hair, IsAntialias = true, Style = SKPaintStyle.Stroke };
+            canvas.DrawCircle(anchor, 9 * hair, halo);
+            canvas.DrawCircle(anchor, 9 * hair, line);
+            canvas.DrawLine(anchor.X - 13 * hair, anchor.Y, anchor.X + 13 * hair, anchor.Y, line);
+            canvas.DrawLine(anchor.X, anchor.Y - 13 * hair, anchor.X, anchor.Y + 13 * hair, line);
+        });
+    }
+}

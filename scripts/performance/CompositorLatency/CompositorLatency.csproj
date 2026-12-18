@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <LaykaSourceRoot Condition="'$(LaykaSourceRoot)' == ''">../../..</LaykaSourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(LaykaSourceRoot)/src/Layka.Core/Layka.Core.csproj" />
+  </ItemGroup>
+</Project>

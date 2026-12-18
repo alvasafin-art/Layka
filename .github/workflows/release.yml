@@ -1,0 +1,295 @@
+name: Release
+
+# Publishing a release on GitHub is the trigger, and GitHub creates the tag itself, so a release
+# never depends on a tag being pushed from a terminal. MinVer then derives the version from that
+# tag, which is why every checkout below needs the full history.
+#
+# A draft can be filled first instead, with a dispatch naming its tag. That avoids the window where
+# a published release is live with no downloads attached to it, which is worse than no release,
+# because the update check will eventually point people at whatever the latest release is.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: "Attach the artifacts to this draft release, e.g. v0.2.0. Leave empty to rehearse the build without uploading anything."
+        required: false
+        default: ""
+
+permissions:
+  contents: write # Needed to attach artifacts to the release.
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false # Never interrupt a release build half-way.
+
+jobs:
+  linux:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.assets.*.name, 'releases.win-x64.json'))
+    # 22.04 rather than latest: a self-contained build links against the build machine's glibc, and
+    # 24.04 would produce binaries that refuse to start on Debian 12 or Ubuntu 22.04.
+    #
+    # arm64 is built on an arm64 runner rather than cross-compiled, so appimagetool and the glibc
+    # floor behave the same way on both architectures.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-22.04
+          - rid: linux-arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # MinVer needs the tags, or it versions everything 0.0.0.
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # rpmbuild is not on an Ubuntu runner by default. The .deb is built with ar and tar, which
+      # are, so dpkg is not needed.
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y rpm desktop-file-utils
+
+      # A draft release has no git tag yet, because GitHub only creates one when a release is
+      # published. MinVer therefore has nothing to read and would version the artifacts
+      # 0.0.0-alpha.0.N. The tag the draft is going to get is the version, so it is supplied
+      # through MinVer's own override. Every dotnet invocation below inherits it.
+      - name: Take the version from the draft tag
+        if: inputs.draft_tag != ''
+        env:
+          DRAFT_TAG: ${{ inputs.draft_tag }}
+        run: echo "MinVerVersionOverride=${DRAFT_TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Test Pixel Perfect on native Linux ARM64
+        if: matrix.rid == 'linux-arm64'
+        run: dotnet test tests/Layka.App.Tests --configuration Release --filter FullyQualifiedName~PixelPerfectTests
+
+      - name: Build every package
+        run: scripts/package/all.sh ${{ matrix.rid }} dist
+
+      - name: Check what was produced
+        run: |
+          ls -lh dist/
+          test -n "$(find dist -name '*.tar.gz')"   || { echo "no tarball";  exit 1; }
+          test -n "$(find dist -name '*.deb')"      || { echo "no deb";      exit 1; }
+          test -n "$(find dist -name '*.rpm')"      || { echo "no rpm";      exit 1; }
+          test -n "$(find dist -name '*.AppImage')" || { echo "no AppImage"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layka-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Both architectures build on an x64 runner: .NET cross-publishes arm64 and every native library
+  # arrives prebuilt, so nothing here depends on the runner's own architecture the way the Linux
+  # glibc floor does.
+  windows:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.assets.*.name, 'releases.win-x64.json'))
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # MinVer needs the tags, or it versions everything 0.0.0.
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # See the Linux job: a draft has no tag yet, so MinVer is told the version it is going to get.
+      - name: Take the version from the draft tag
+        if: inputs.draft_tag != ''
+        env:
+          DRAFT_TAG: ${{ inputs.draft_tag }}
+        run: echo "MinVerVersionOverride=${DRAFT_TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Build the input archive for Windows Studio
+        run: scripts/package/windows.sh ${{ matrix.rid }} staging --no-installer
+
+      - name: Package Windows Studio with incremental updates
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RID: ${{ matrix.rid }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = New-Item -Type Directory (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
+          $archive = Get-Item "staging/*-$env:RID.zip"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$work/tree"
+          $exe = Get-ChildItem "$work/tree" -Recurse -Filter layka.exe -File | Select-Object -First 1
+          $openCvPath = Join-Path $exe.DirectoryName 'OpenCvSharpExtern.dll'
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($openCvPath))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadInt32()
+            $machine = if ($env:RID -eq 'win-arm64') { 0xaa64 } else { 0x8664 }
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+              throw "Wrong OpenCV runtime in the $env:RID archive."
+            }
+          } finally { $reader.Dispose() }
+          $version = (Get-Item (Join-Path $exe.DirectoryName 'layka.dll')).VersionInfo.ProductVersion.Split('+')[0]
+          $all = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Could not look up the baseline.' }
+          $eligible = foreach ($page in $all) {
+            foreach ($release in $page) {
+              $prior = $release.tag_name.TrimStart('v') -as [semver]
+              if ($prior -and $prior -lt [semver]$version -and !$release.draft) {
+                $asset = $release.assets | Where-Object name -eq "Layka-$prior-$env:RID-full.nupkg"
+                if ($asset) { [pscustomobject]@{Version=$prior; Tag=$release.tag_name; Asset=$asset} }
+              }
+            }
+          }
+          $previous = $eligible | Sort-Object Version -Descending | Select-Object -First 1
+          $baseline = $null
+          if ($previous) {
+            gh release download $previous.Tag --repo $env:GITHUB_REPOSITORY --pattern $previous.Asset.name --dir $work
+            if ($LASTEXITCODE) { throw 'Could not download the baseline.' }
+            $baseline = Join-Path $work $previous.Asset.name
+            if ("sha256:$((Get-FileHash $baseline).Hash)" -ne $previous.Asset.digest) { throw 'Baseline digest mismatch.' }
+          }
+          dotnet tool install vpk --version 1.2.161 --tool-path "$work/tools"
+          if ($LASTEXITCODE) { throw 'Could not install vpk.' }
+          ./scripts/package/studio-update.ps1 -Tree $exe.DirectoryName -Output "$work/update" -Version $version -Rid $env:RID -Vpk "$work/tools/vpk.exe" -PreviousPackage $baseline
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Get-ChildItem "$work/update" -Include '*.nupkg','releases.*.json','*.zip','*.exe' -Recurse -File | Copy-Item -Destination dist
+          foreach ($name in @("Layka-$env:RID-Setup.exe", "Layka-$env:RID-Portable.zip", "releases.$env:RID.json")) {
+            if (-not (Test-Path -LiteralPath (Join-Path dist $name) -PathType Leaf)) { throw "Missing $name" }
+          }
+
+      # Exercise the archive that will be attached, on a native x64 runner. Keeping this on CI
+      # avoids another large local download/extraction merely to check the release executable.
+      - name: Smoke test the Windows portable archive
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        env:
+          EXPECTED_TAG: ${{ github.event.release.tag_name || inputs.draft_tag }}
+        run: |
+          $archives = @(Get-ChildItem dist -Filter 'Layka-win-x64-Portable.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected exactly one Windows x64 archive.' }
+          $archive = $archives[0]
+          $smokeRoot = Join-Path $env:RUNNER_TEMP ('layka-smoke-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeRoot
+          $executables = @(Get-ChildItem $smokeRoot -Recurse -Filter layka.exe -File)
+          if ($executables.Count -ne 1) { throw 'Expected exactly one portable editor executable.' }
+          $exe = $executables[0]
+          $folder = Split-Path $exe.FullName
+          $version = (Get-Item (Join-Path $folder 'layka.dll')).VersionInfo.ProductVersion.Split('+')[0]
+          if ($env:EXPECTED_TAG -and $version -ne $env:EXPECTED_TAG.TrimStart('v')) { throw "Wrong package version: $version" }
+          if (-not (Test-Path -LiteralPath (Join-Path $folder 'depth-processing/depth-trimap'))) { throw 'Missing native depth trimap configuration' }
+          if (Get-ChildItem -LiteralPath $folder -Recurse -Filter '*.onnx' -File) { throw 'Unexpected model weights in package' }
+          foreach ($relative in @("licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "libmediapipe.dll", "onnxruntime.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $folder $relative) -PathType Leaf)) { throw "Missing $relative" }
+          }
+          $installRoot = Join-Path $env:RUNNER_TEMP ("layka-install-" + [guid]::NewGuid().ToString("N"))
+          $setup = Get-Item dist/Layka-win-x64-Setup.exe
+          $installer = Start-Process -FilePath $setup.FullName -ArgumentList @("--silent", "--installto", "`"$installRoot`"") -WindowStyle Hidden -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Windows setup failed: $($installer.ExitCode)" }
+          foreach ($relative in @("layka.exe", "LICENSE", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "libmediapipe.dll", "onnxruntime.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $installRoot "current/$relative") -PathType Leaf)) { throw "Windows setup did not install $relative" }
+          }
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class LaykaSmokeWindow
+          {
+              [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+              [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+              public static bool CloseEnabledPopup(IntPtr owner)
+              {
+                  if (owner == IntPtr.Zero) return false;
+                  var popup = GetWindow(owner, 6); // GW_ENABLEDPOPUP
+                  return popup != IntPtr.Zero && popup != owner && PostMessageW(popup, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+              }
+          }
+          '@
+          $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $folder -WindowStyle Hidden -PassThru
+          try {
+            if (-not $app.WaitForInputIdle(30000)) { throw 'The portable editor did not reach its UI event loop.' }
+            # The event loop can become idle while Avalonia is still creating its main window.
+            $startup = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              $app.Refresh()
+              if ($app.HasExited -or $app.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            } while ($startup.Elapsed.TotalSeconds -lt 45)
+            if ($app.HasExited) { throw "The portable editor exited on startup: $($app.ExitCode)" }
+            if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'The portable editor did not open its main window.' }
+            Write-Host "Portable editor $version started from the final archive."
+            # CloseMainWindow refuses a disabled owner while the first-launch dialog is open.
+            $closing = [Diagnostics.Stopwatch]::StartNew()
+            $closeSent = $false
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { break }
+              $closeSent = $app.CloseMainWindow()
+              if ($closeSent) { break }
+              if ([LaykaSmokeWindow]::CloseEnabledPopup($app.MainWindowHandle)) {
+                Write-Host 'Dismissed an owned startup dialog.'
+              }
+              Start-Sleep -Milliseconds 250
+            } while ($closing.Elapsed.TotalSeconds -lt 5)
+            if (-not $closeSent -or -not $app.WaitForExit(10000)) { throw 'The portable editor did not close cleanly.' }
+            if ($app.ExitCode -ne 0) { throw "The portable editor exited with code $($app.ExitCode)" }
+          } finally {
+            $app.Refresh()
+            if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            $app.Dispose()
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layka-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
+  # macOS artifacts arrive in Phase 4. They are deliberately absent rather than stubbed, so a green
+  # run means every artifact this workflow claims to build was built.
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-22.04
+    # Either a real release, or a dispatch that named a draft to fill.
+    if: github.event_name == 'release' || inputs.draft_tag != ''
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect artifacts and checksum them
+        run: |
+          mkdir -p upload
+          find artifacts -type f -exec mv {} upload/ \;
+          cd upload
+          # GitHub sanitizes '~' in uploaded asset names to '.'. Debian keeps '~' in its
+          # internal version; only the download filename changes, before checksumming it.
+          for release_asset in *; do
+            case "$release_asset" in
+              *'~'*)
+                release_name="${release_asset//\~/.}"
+                test ! -e "$release_name" || { echo "duplicate release asset: $release_name" >&2; exit 1; }
+                mv -- "$release_asset" "$release_name"
+                ;;
+            esac
+          done
+          sha256sum * > sha256sums.txt
+          cat sha256sums.txt
+
+      # A draft is addressable by the tag name it will eventually get, so the same command serves
+      # both paths.
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.draft_tag }}
+        run: gh release upload "$TAG" upload/* --clobber --repo "${{ github.repository }}"
