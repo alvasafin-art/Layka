@@ -129,16 +129,18 @@ jobs:
           $archive = Get-Item "staging/*-$env:RID.zip"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$work/tree"
           $exe = Get-ChildItem "$work/tree" -Recurse -Filter layka.exe -File | Select-Object -First 1
-          $openCvPath = Join-Path $exe.DirectoryName 'OpenCvSharpExtern.dll'
-          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($openCvPath))
-          try {
-            $reader.BaseStream.Position = 0x3c
-            $reader.BaseStream.Position = $reader.ReadInt32()
-            $machine = if ($env:RID -eq 'win-arm64') { 0xaa64 } else { 0x8664 }
-            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
-              throw "Wrong OpenCV runtime in the $env:RID archive."
-            }
-          } finally { $reader.Dispose() }
+          $machine = if ($env:RID -eq 'win-arm64') { 0xaa64 } else { 0x8664 }
+          foreach ($library in 'OpenCvSharpExtern.dll', 'libmediapipe.dll', 'onnxruntime.dll', 'DirectML.dll') {
+            $path = Join-Path $exe.DirectoryName $library
+            $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
+            try {
+              $reader.BaseStream.Position = 0x3c
+              $reader.BaseStream.Position = $reader.ReadInt32()
+              if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+                throw "Wrong architecture for $library in the $env:RID archive."
+              }
+            } finally { $reader.Dispose() }
+          }
           $version = (Get-Item (Join-Path $exe.DirectoryName 'layka.dll')).VersionInfo.ProductVersion.Split('+')[0]
           $all = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE) { throw 'Could not look up the baseline.' }
