@@ -17,9 +17,17 @@ verify_model_free_package() {
     echo "Unexpected model weights in package: $model" >&2
     return 1
   fi
-  test -f "$tree/depth-processing/depth-trimap" &&
-  test -f "$tree/model-licenses/MediaPipe-LICENSE.txt" &&
-  [[ -f "$tree/libmediapipe.so" || -f "$tree/libmediapipe.dll" ]]
+  local required
+  for required in depth-processing/depth-trimap model-licenses/MediaPipe-LICENSE.txt licenses/MPL-2.0.txt; do
+    if [ ! -s "$tree/$required" ]; then
+      echo "Missing release file: $required" >&2
+      return 1
+    fi
+  done
+  if [[ ! -s "$tree/libmediapipe.so" && ! -s "$tree/libmediapipe.dll" ]]; then
+    echo "Missing native MediaPipe library in $tree" >&2
+    return 1
+  fi
 }
 
 # Every format spells the same architecture differently, which is a classic source of a download
