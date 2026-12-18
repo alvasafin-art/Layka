@@ -376,8 +376,7 @@ public sealed class ContextMenuUiTests
             window.Show();
             window.AddSession(session);
             session.SetLayerLocks(session.ActiveLayer!, LayerLocks.All);
-            var path = Path.Combine(Screenshots.Root, "docs/design/auto-layout-library/assets/coffee.jpg");
-            using var source = SKBitmap.Decode(path);
+            using var source = TestArtwork.Create();
             var photo = session.AddImageLayer(language == "ru" ? "Фотография" : "Photo", source, new SKPoint(310, 160), scale: .7);
             var caption = session.AddText(new SKPoint(125, 334), new TextStyle { Text = "Drip coffee", Size = 36, Color = 0xff302218 });
             session.SelectLayer(photo.Id);

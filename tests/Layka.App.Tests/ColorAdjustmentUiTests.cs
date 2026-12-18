@@ -24,9 +24,7 @@ public sealed class ColorAdjustmentUiTests
         var language = Locale.Language;
         Locale.Language = "ru";
         var window = new MainWindow { Width = 1230, Height = 960 };
-        var fixture = Path.GetFullPath(Path.Combine(Screenshots.Folder, "../../docs/design/auto-layout-library/assets/coffee.jpg"));
-        using var photo = SKBitmap.Decode(fixture);
-        Assert.NotNull(photo);
+        using var photo = TestArtwork.Create();
         var session = EditorSession.NewCanvas(photo.Width, photo.Height);
         session.AddImageLayer("Кофе", photo, fit: false);
         session.Foreground = new SKColor(205, 113, 57);

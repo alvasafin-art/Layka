@@ -1,8 +1,8 @@
 Third-party software in this build of Layka
 
-Layka itself is MIT licensed; see LICENSE.
+Layka is distributed under the MIT License, with component-specific terms noted below. See LICENSE for the original copyright notices.
 
-The Windows and macOS builds of Layka include Magick.NET, which is how they open HEIC, AVIF, TIFF and camera RAW files without ImageMagick being installed separately. Linux builds do not include it and use the ImageMagick that the distribution provides instead.
+The licenses/ directory includes licenses and notices for Avalonia, Inter, SkiaSharp, HarfBuzz, .NET, OpenCV, PDFium, Velopack, and other dependencies. The model-licenses/ directory includes notices for local inference runtimes and optional model files.
 
 The release uses ImageMagick as a separately installed CLI for HEIC/HEIF, AVIF, some TIFF variants, SVG and camera RAW. Camera RAW requires the LibRaw delegate. See https://imagemagick.org/script/download.php.
 
