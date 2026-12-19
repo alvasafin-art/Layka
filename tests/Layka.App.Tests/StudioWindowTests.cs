@@ -16,6 +16,41 @@ public class StudioWindowTests
         window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
 
     [AvaloniaTheory]
+    [InlineData(EditorTheme.Classic, "ru", 1280)]
+    [InlineData(EditorTheme.LightNeutral, "en", 760)]
+    public void Editor_header_shows_the_wordmark_and_keeps_document_names_in_tabs(EditorTheme theme, string language, int width)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var previous = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = 680 };
+        try
+        {
+            app.ApplyTheme(theme);
+            window.Show();
+            var document = Layka.Editing.EditorSession.NewCanvas(800, 450);
+            document.SuggestedName = language == "ru" ? "Эскиз обложки" : "Cover draft";
+            window.AddSession(document);
+            Dispatcher.UIThread.RunJobs();
+            var wordmark = Part<Image>(window, "LaykaWordmark");
+            Assert.NotNull(wordmark.Source);
+            Assert.Equal("Layka", window.Title);
+            Assert.DoesNotContain(window.GetVisualDescendants(), visual => visual is TextBlock { Name: "WindowCaptionText" });
+            Assert.Equal(Palette.Window, Part<Grid>(window, "WindowCaption").Background);
+            Assert.Equal(Palette.Window, Part<Grid>(window, "DocumentTabBar").Background);
+            Assert.InRange(wordmark.TranslatePoint(default, window)!.Value.X, 10, 14);
+            Assert.InRange(wordmark.Bounds.Width, 43.9, 44.1);
+            Assert.True(Screenshots.Save(window, $"layka-editor-header-{language}"));
+        }
+        finally
+        {
+            window.Close();
+            Locale.Language = previous.Language;
+            app.ApplyTheme(previous.CurrentTheme);
+        }
+    }
+
+    [AvaloniaTheory]
     [InlineData(EditorTheme.Classic)]
     [InlineData(EditorTheme.LightNeutral)]
     public async Task Caption_close_cancels_canvas_size_and_keeps_the_owner(EditorTheme theme)

@@ -116,6 +116,7 @@ public sealed partial class MainWindow : StudioWindow
         aiTasks.StateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiState);
         assistantServer = new LlamaServerHost(settings);
         Title = "Layka";
+        CaptionBackground = Palette.Window;
         Width = Math.Clamp(settings.WindowWidth, 560, 10000);
         Height = Math.Clamp(settings.WindowHeight, 280, 10000);
         FitWorkspace(Screens.Primary);
@@ -205,7 +206,7 @@ public sealed partial class MainWindow : StudioWindow
         optionsEnd.VerticalAlignment = VerticalAlignment.Center;
         AddAt(combinedOptions, optionsEnd, 1);
         optionsHost.Child = combinedOptions;
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*") };
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*"), Background = Palette.Window };
         root.Children.Add(BuildCommandBar());
         AddRow(root, Chrome(updateNotice), 1);
         documentBar = BuildTabBar();
@@ -797,20 +798,13 @@ public sealed partial class MainWindow : StudioWindow
             if (!Equals(ToolTip.GetTip(mode), profile)) ToolTip.SetTip(mode, profile);
             folder.IsEnabled = item.FilePath != null;
         }
-        if (session == item) UpdateWindowTitle();
+        if (session == item) UpdateDocumentInfo();
     }
 
     private void UpdateTabTitles()
     {
         foreach (var item in tabTitles.Keys) UpdateTabTitle(item);
-        if (session == null) UpdateWindowTitle();
-    }
-
-    private void UpdateWindowTitle()
-    {
-        UpdateDocumentInfo();
-        var appTitle = "Layka";
-        Title = session == null ? appTitle : $"{DocumentCaption(session)} - {appTitle}";
+        if (session == null) UpdateDocumentInfo();
     }
 
     private static string DocumentCaption(EditorSession item) =>

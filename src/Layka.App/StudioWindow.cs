@@ -19,6 +19,7 @@ public class StudioWindow : Window
     private static readonly Icons.Icon MaximizeIcon = new("M5 5H19V19H5Z");
     private static readonly Icons.Icon RestoreIcon = new("M8 8H19V19H8Z M5 15V5H15");
     protected IBrush FrameBackground { get; set; } = Palette.Panel;
+    protected IBrush CaptionBackground { get; set; } = Palette.Panel;
     private Border? frame;
     private Grid? caption;
     private Button? minimize, maximize;
@@ -86,14 +87,7 @@ public class StudioWindow : Window
             VerticalContentAlignment = VerticalAlignment.Stretch
         };
         scope.Register(presenter.Name, presenter);
-        var title = new TextBlock
-        {
-            Name = "WindowCaptionText", [!TextBlock.TextProperty] = new TemplateBinding(TitleProperty),
-            FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Palette.Foreground,
-            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(18, 0, 8, 0)
-        };
-        var drag = new Border { Background = Brushes.Transparent, Child = title };
+        var drag = new Border { Background = Brushes.Transparent, Child = CreateCaptionContent() };
         drag.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(drag).Properties.IsLeftButtonPressed) return;
@@ -122,7 +116,7 @@ public class StudioWindow : Window
         Grid.SetColumn(actions, 1);
         caption = new Grid
         {
-            Name = "WindowCaption", Height = CaptionHeight, Background = Palette.Panel,
+            Name = "WindowCaption", Height = CaptionHeight, Background = CaptionBackground,
             ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { drag, actions }
         };
         Grid.SetRow(presenter, 1);
@@ -137,6 +131,14 @@ public class StudioWindow : Window
         scope.Register(layers.Name, layers);
         return layers;
     }
+
+    protected virtual Control CreateCaptionContent() => new TextBlock
+    {
+        Name = "WindowCaptionText", [!TextBlock.TextProperty] = new TemplateBinding(TitleProperty),
+        FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Palette.Foreground,
+        TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(18, 0, 8, 0)
+    };
 
     private void ToggleMaximize() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

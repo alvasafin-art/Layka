@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-19
+
+- Show Layka's first-run setup and connection wizard when importing preferences from Composa.
+- Use one background for the title bar, menu and tabs. Move the small Layka wordmark to the left and show document names in their tabs.
+
 ## [1.0.0] - 2026-12-18
 
 - Introduced Layka with its own installer and updates, editable .lk files, and legacy .cmps support.

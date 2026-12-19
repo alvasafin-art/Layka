@@ -345,7 +345,14 @@ public sealed class Settings
             return LoadFrom(FilePath);
         var old = Path.Combine(previous.Config, "settings.json");
         if (!File.Exists(old) && !File.Exists(old + ".bak")) return LoadFrom(FilePath);
-        var imported = LoadFrom(old);
+        return ImportPreviousSettings(old);
+    }
+
+    internal static Settings ImportPreviousSettings(string path)
+    {
+        var imported = LoadFrom(path);
+        // A completed Composa welcome does not complete Layka's setup.
+        imported.EditorWelcomeSeen = false;
         imported.LastFailedUpdateCheck = null;
         imported.SkippedVersion = null;
         if (imported.AssistantMode == "composa") imported.AssistantMode = "layka";
