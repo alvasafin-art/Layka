@@ -15,6 +15,31 @@ namespace Layka.App.Tests;
 
 public sealed class EditorWelcomeTests
 {
+    [AvaloniaFact]
+    public async Task Older_layka_profile_gets_the_wizard_once_and_can_reopen_it()
+    {
+        var window = new MainWindow();
+        window.Settings.EditorWelcomeSeen = true;
+        window.Settings.EditorWelcomeRevision = 0;
+        window.Show();
+        try
+        {
+            var first = window.ShowEditorWelcome();
+            Pump();
+            Press(Assert.Single(window.OwnedWindows), "WelcomeSkip");
+            await first;
+            Assert.Equal(MainWindow.CurrentEditorWelcomeRevision, window.Settings.EditorWelcomeRevision);
+            await window.ShowEditorWelcome();
+            Assert.Empty(window.OwnedWindows);
+
+            var reopened = window.ShowEditorWelcome(reopen: true);
+            Pump();
+            Press(Assert.Single(window.OwnedWindows), "WelcomeSkip");
+            await reopened;
+        }
+        finally { window.Close(); }
+    }
+
     [Fact]
     public void Imported_composa_preferences_keep_their_layout_but_do_not_complete_layka_setup()
     {

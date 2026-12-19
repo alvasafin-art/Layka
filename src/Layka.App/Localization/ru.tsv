@@ -53,6 +53,7 @@ API key for this session	Ключ API для этого сеанса
 API mode	Режим API
 AVS Prompt Helper is unavailable on this ComfyUI server.	На этом сервере ComfyUI недоступен AVS Prompt Helper.
 About Layka	О программе Layka
+Run Initial Setup…	Запустить начальную настройку…
 Actual Pixels	Фактический размер
 Add Layer	Добавление слоя
 Add Layer Mask	Добавить маску слоя

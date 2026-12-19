@@ -44,6 +44,7 @@ public sealed class Settings
     public EditorTheme Theme { get; set; } = EditorTheme.Classic;
     public IconStyle IconStyle { get; set; }
     public bool EditorWelcomeSeen { get; set; }
+    public int EditorWelcomeRevision { get; set; }
     public bool CanvasOnly { get; set; }
     public Dictionary<string, WorkspaceLayout> Workspaces { get; set; } = [];
     public int JpegQuality { get; set; } = 90;
@@ -353,6 +354,7 @@ public sealed class Settings
         var imported = LoadFrom(path);
         // A completed Composa welcome does not complete Layka's setup.
         imported.EditorWelcomeSeen = false;
+        imported.EditorWelcomeRevision = 0;
         imported.LastFailedUpdateCheck = null;
         imported.SkippedVersion = null;
         if (imported.AssistantMode == "composa") imported.AssistantMode = "layka";
