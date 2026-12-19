@@ -40,22 +40,6 @@ public sealed class EditorWelcomeTests
         finally { window.Close(); }
     }
 
-    [Fact]
-    public void Imported_composa_preferences_keep_their_layout_but_do_not_complete_layka_setup()
-    {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(path, """{"EditorWelcomeSeen":true,"SeenWelcomeVersions":["1.0"],"Language":"ru","ToolsPosition":"Right"}""");
-            var improved = Settings.ImportPreviousSettings(path);
-            Assert.False(improved.EditorWelcomeSeen);
-            Assert.Equal("ru", improved.Language);
-            Assert.Equal("Right", improved.ToolsPosition);
-            Assert.True(Settings.LoadFrom(path).EditorWelcomeSeen);
-        }
-        finally { File.Delete(path); }
-    }
-
     [AvaloniaFact]
     public void Returning_profiles_and_workspaces_cannot_restore_the_old_AI_panel()
     {

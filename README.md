@@ -2,11 +2,11 @@
 
 Created and maintained by [alvasafin-art](https://github.com/alvasafin-art).
 
-An independent editor based on [Composa](https://github.com/dvdstelt/Composa), the .NET port of Compositor. Layka keeps projects editable with layers, masks, artboards, nondestructive adjustments, and PSD interchange.
+Layka is a layer-based image editor for compositing and retouching. It keeps projects editable with layers, masks, artboards, nondestructive adjustments, and PSD interchange.
 
 [Download Layka](https://github.com/alvasafin-art/Layka/releases/latest)
 
-Open existing Composa .cmps projects in Layka. Use Save to create an editable .lk copy. Install Layka separately to switch to its update channel. AI weights are available on demand in Settings → Models, where source and license details are shown. Third-party API usage is billed by the connected provider.
+Open legacy .cmps projects in Layka and use Save to create an editable .lk copy. AI weights are available on demand in Settings → Models, where source and license details are shown. Third-party API usage is billed by the connected provider.
 
 Install [ImageMagick](https://imagemagick.org/script/download.php) for HEIC/HEIF, AVIF, SVG, certain TIFF files and camera RAW, with LibRaw support for camera RAW. Install it on PATH before starting Layka.
 

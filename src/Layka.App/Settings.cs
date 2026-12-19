@@ -339,27 +339,7 @@ public sealed class Settings
     [System.Text.Json.Serialization.JsonIgnore]
     public string? StorageNotice { get; private set; }
 
-    public static Settings Load()
-    {
-        if (!Persist) return new Settings();
-        if (File.Exists(FilePath) || File.Exists(FilePath + ".bak") || AppPaths.Previous is not { } previous)
-            return LoadFrom(FilePath);
-        var old = Path.Combine(previous.Config, "settings.json");
-        if (!File.Exists(old) && !File.Exists(old + ".bak")) return LoadFrom(FilePath);
-        return ImportPreviousSettings(old);
-    }
-
-    internal static Settings ImportPreviousSettings(string path)
-    {
-        var imported = LoadFrom(path);
-        // A completed Composa welcome does not complete Layka's setup.
-        imported.EditorWelcomeSeen = false;
-        imported.EditorWelcomeRevision = 0;
-        imported.LastFailedUpdateCheck = null;
-        imported.SkippedVersion = null;
-        if (imported.AssistantMode == "composa") imported.AssistantMode = "layka";
-        return imported;
-    }
+    public static Settings Load() => Persist ? LoadFrom(FilePath) : new Settings();
 
     internal static Settings LoadFrom(string path)
     {

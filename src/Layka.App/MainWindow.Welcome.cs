@@ -5,7 +5,7 @@ namespace Layka.App;
 
 public sealed partial class MainWindow
 {
-    // Earlier Layka profiles could have inherited the completed flag from Composa.
+    // Earlier Layka profiles recorded completion without a setup revision.
     internal const int CurrentEditorWelcomeRevision = 1;
     private bool showingEditorWelcome;
 
