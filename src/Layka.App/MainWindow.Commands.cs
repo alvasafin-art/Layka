@@ -421,6 +421,7 @@ public sealed partial class MainWindow
             Item("Workspaces…", () => _ = new WorkspacesWindow(settings, CaptureWorkspace, ApplyWorkspace).ShowDialog(this), needsDocument: false, viewOnly: true));
 
         Top("_Help", Item("Keyboard Shortcuts…", () => _ = ShowShortcuts(), Key.F1, needsDocument: false),
+            Item("Run Initial Setup…", () => _ = ShowEditorWelcome(reopen: true), needsDocument: false, viewOnly: true),
             Item("Check for Updates…", () => _ = CheckForUpdatesNow(), needsDocument: false),
             autoUpdates,
             Line(),
@@ -428,7 +429,7 @@ public sealed partial class MainWindow
             Line(),
             Item("Support Development…", () => _ = SupportDevelopment(), needsDocument: false, viewOnly: true),
             Item("About Layka", () => _ = Prompts.Alert(this, "About Layka",
-            $"{AppInfo.Name} {AppInfo.Version}\n\n" + Locale.T("An independent editor based on Composa, the .NET port of Compositor.") +
+            $"{AppInfo.Name} {AppInfo.Version}\n\n" + Locale.T("A layer-based image editor for compositing and retouching.") +
             "\n\n© Dennis van der Stelt · © Wonder Assembly LLC · MIT"), needsDocument: false));
         BuildToolKeys();
         ApplyShortcutOverrides();

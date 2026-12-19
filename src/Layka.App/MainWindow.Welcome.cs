@@ -5,10 +5,22 @@ namespace Layka.App;
 
 public sealed partial class MainWindow
 {
-    internal async Task ShowEditorWelcome()
-    {
-        if (settings.EditorWelcomeSeen) return;
+    // Earlier Layka profiles recorded completion without a setup revision.
+    internal const int CurrentEditorWelcomeRevision = 1;
+    private bool showingEditorWelcome;
 
+    internal async Task ShowEditorWelcome(bool reopen = false)
+    {
+        if (showingEditorWelcome || !reopen && settings.EditorWelcomeSeen &&
+            settings.EditorWelcomeRevision >= CurrentEditorWelcomeRevision) return;
+
+        showingEditorWelcome = true;
+        try { await RunEditorWelcome(); }
+        finally { showingEditorWelcome = false; }
+    }
+
+    private async Task RunEditorWelcome()
+    {
         var originalTheme = settings.Theme;
         var originalLanguage = Locale.Language;
         var originalAccent = settings.InterfaceAccent;
@@ -57,6 +69,7 @@ public sealed partial class MainWindow
             break;
         }
         settings.EditorWelcomeSeen = true;
+        settings.EditorWelcomeRevision = CurrentEditorWelcomeRevision;
         settings.Save();
     }
 }

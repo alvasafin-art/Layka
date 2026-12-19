@@ -41,22 +41,11 @@ internal static class BuiltInModels
         var current = AppContext.BaseDirectory;
         // Open cached baselines before the updater clears older packages at launch.
         var baselines = OpenPackages(Directory.GetParent(Path.TrimEndingDirectorySeparator(current))?.FullName);
-        var oldInstallation = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ComposaStudio");
-        var candidates = new List<string> { Path.Combine(current, "models") };
-        if (AppPaths.Previous is { } previous)
-        {
-            candidates.Add(Path.Combine(previous.Cache, "models"));
-            if (OperatingSystem.IsWindows())
-            {
-                candidates.Add(Path.Combine(oldInstallation, "current", "models"));
-                candidates.Add(Path.Combine(oldInstallation, "AI", "models"));
-            }
-        }
         Migration = Task.Run(async () =>
         {
             try
             {
-                await LocalModelStore.ImportAsync(Migratable, candidates, baselines, CancellationToken.None);
+                await LocalModelStore.ImportAsync(Migratable, [Path.Combine(current, "models")], baselines, CancellationToken.None);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {

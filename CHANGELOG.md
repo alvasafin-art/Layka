@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-19
+
+- Show initial setup once for older Layka profiles and add a Help command to open it again.
+- Use Layka's own settings and model storage. Existing .cmps files continue to open.
+
 ## [1.0.1] - 2026-12-19
 
 - Show Layka's first-run setup and connection wizard when importing preferences from Composa.

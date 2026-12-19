@@ -50,6 +50,7 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.0.2" date="2026-12-19"/>
     <release version="1.0.1" date="2026-12-19"/>
     <release version="1.0.0" date="2026-12-18"/>
   </releases>

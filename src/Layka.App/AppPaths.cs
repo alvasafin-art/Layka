@@ -16,10 +16,6 @@ public static class AppPaths
         OperatingSystem.IsWindows() ? Platform.Windows : OperatingSystem.IsMacOS() ? Platform.MacOS : Platform.Linux,
         Environment.GetEnvironmentVariable, Environment.GetFolderPath);
 
-    internal static Folders? Previous => Environment.GetEnvironmentVariable("LAYKA_PROFILE_DIR") is { Length: > 0 }
-        ? null : new(Path.Combine(Path.GetDirectoryName(Config)!, OperatingSystem.IsLinux() ? "composa" : "Composa"),
-                     Path.Combine(Path.GetDirectoryName(Cache)!, OperatingSystem.IsLinux() ? "composa" : "Composa"));
-
     /// <summary>Preferences: small, and worth carrying to another machine, so Windows keeps them in the roaming profile.</summary>
     public static string Config => current.Config;
 
