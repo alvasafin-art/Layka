@@ -11,15 +11,17 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     internal const string TargetHeight = "imageApiTargetHeight";
     internal const string QualitySetting = "imageApiQuality";
     internal const string ReasoningSetting = "imageApiReasoning";
+    internal const string AspectSetting = "imageApiAspect";
+    internal const string FormatSetting = "imageApiFormat";
     internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
     private static readonly string[] FieldNames =
-        ["resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio", "input_references", "n", "output_format",
+        ["image_size", "resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio", "input_references", "n", "output_format",
             "mask", "upscale_factor", "image[]"];
 
     internal static Dictionary<string, string[]>? Read(JsonElement model)
     {
-        if (!model.TryGetProperty("supported_parameters", out var parameters)) return null;
+        var hasParameters = model.TryGetProperty("supported_parameters", out var parameters);
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (parameters.ValueKind == JsonValueKind.Array)
         {
@@ -30,13 +32,14 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             foreach (var field in parameters.EnumerateObject().Where(field => FieldNames.Contains(field.Name)))
             {
                 var values = field.Value;
+                if (DirectImageCatalogMetadata.IsDenied(values)) continue;
                 if (values.ValueKind == JsonValueKind.Object)
-                    values = values.TryGetProperty("values", out var choices) ? choices : default;
+                    values = DirectImageCatalogMetadata.Values(values);
                 result[field.Name] = Strings(values);
             }
         }
-        else return null;
-        return result;
+        DirectImageCatalogMetadata.AddDeclarations(model, result);
+        return result.Count > 0 || hasParameters && parameters.ValueKind is JsonValueKind.Array or JsonValueKind.Object ? result : null;
     }
 
     private static string[] Strings(JsonElement values) => values.ValueKind == JsonValueKind.Array
@@ -46,7 +49,9 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 
     internal static ImageApiOptions For(ImageApiProvider provider, string model, IReadOnlyDictionary<string, string[]>? advertised)
     {
-        if (advertised != null) return new(advertised);
+        if (advertised != null)
+            return new(advertised.Where(entry => !DirectImageProtocols.Denied(advertised, entry.Key))
+                .ToDictionary(StringComparer.Ordinal));
         if (provider == ImageApiProvider.OpenAiImages && model.StartsWith("gpt-image-", StringComparison.Ordinal))
         {
             var quality = model.StartsWith("gpt-image-2.5-", StringComparison.Ordinal) ||
@@ -62,7 +67,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return new(new Dictionary<string, string[]>());
     }
 
-    internal string? ResolutionField => new[] { "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
+    internal string? ResolutionField => new[] { "image_size", "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
     internal string? ReasoningField => new[] { "thinking_level", "reasoning_effort" }.FirstOrDefault(fields.ContainsKey);
     internal string[] ResolutionChoices => ResolutionField is { } parameter
         ? Choices(parameter).Where(value => value != "auto").ToArray() : [];
@@ -70,6 +75,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     {
         "quality" when fields.ContainsKey(field) => Qualities,
         "background" when fields.ContainsKey(field) => Backgrounds,
+        "output_format" when fields.ContainsKey(field) => ["png", "jpeg", "webp"],
         _ => []
     };
 
@@ -104,8 +110,13 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
                 selected = settings?.GetValueOrDefault("apiQuality") as string ?? selected;
             if (ResolveResolution(field, selected, model, width, height) is { } resolution) args[field] = resolution;
         }
-        if (!args.ContainsKey("size") && Aspect(width, height) is { } aspect)
-            args["aspect_ratio"] = $"{aspect.Width}:{aspect.Height}";
+        if (!args.ContainsKey("size"))
+        {
+            if (settings?.GetValueOrDefault(AspectSetting) is string chosen && Choices("aspect_ratio").Contains(chosen))
+                args["aspect_ratio"] = chosen;
+            else if (Aspect(width, height) is { } aspect) args["aspect_ratio"] = $"{aspect.Width}:{aspect.Height}";
+        }
+        Add("output_format", FormatSetting);
         Add("quality", QualitySetting);
         Add("background", GeminiImageProfile.BackgroundSetting);
         if (ReasoningField is { } reasoning) Add(reasoning,

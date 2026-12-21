@@ -182,7 +182,11 @@ public sealed partial class MainWindow
             if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
                 && ImageOperationModels.GenerationOnly(settings)?.Contains(direct.Model) == true)
                 return new(task, false, "This API model generates images only. Choose an image editing model.");
-            var reason = direct.Availability(task, ReferencesFor(target)?.Count ?? 0);
+            var references = ReferencesFor(target)?.Count ?? 0;
+            var reason = direct.Availability(task, references);
+            var options = AiOptions(task, PanelEngine(task));
+            if (reason == null && direct.MaskResolutionUnavailable(task, options.ExpansionMode, options.ApiResolution, options.ApiQuality, references))
+                reason = "Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.";
             return reason == null ? AiTaskAvailability.Resolve(target, direct.PromptProfile(), task, CropExpands)
                 : new(task, false, reason);
         }
@@ -715,14 +719,17 @@ public sealed partial class MainWindow
         var incomplete = editorInToolbar && RegionPrompt.Supports(task) &&
             listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt) &&
                 !(r.Flux?.Role == FluxRegionRole.Source && RegionRoleEngine() == Flux3Workflow.EngineId));
-        var canStart = hasModels && !busy && !incomplete && AiAvailability(task).Available &&
+        var availability = AiAvailability(task);
+        var canStart = hasModels && !busy && !incomplete && availability.Available &&
             (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
             !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
         if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var operation = aiTasks.OperationFor(session);
-        var status = aiWarning ?? (busy ? operation?.Stage : AiAvailability(task).Reason)
+        var maskNotice = direct?.MaskNotice(task, fillProfile.ExpansionMode, fillProfile.ApiResolution, fillProfile.ApiQuality,
+            ReferencesFor(session)?.Count ?? 0);
+        var status = aiWarning ?? (busy ? operation?.Stage : availability.Reason ?? maskNotice)
             ?? (direct == null && DockEditorVisible && aiTasks.ConnectionState != ComfyConnectionState.Connected ? "ComfyUI · " + aiTasks.ConnectionState.ToString().ToLowerInvariant() : null) ?? (operation?.Status switch
         {
             AiOperationStatus.Queued or AiOperationStatus.Running => operation.Stage ?? "Working…",

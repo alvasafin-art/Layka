@@ -62,8 +62,7 @@ public sealed partial class DirectImageEditTests
         using var body = api.CreateBody("vendor/image", "A leaf", 1024, 1024, null,
             new Dictionary<string, object?>
             {
-                [ImageApiOptions.QualitySetting] = "high", [ImageApiOptions.ReasoningSetting] = "low",
-                [GeminiImageProfile.BackgroundSetting] = "transparent"
+                [ImageApiOptions.QualitySetting] = "high", [ImageApiOptions.ReasoningSetting] = "low"
             }, options, target: (1300, 1300));
         using var payload = JsonDocument.Parse(await body.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("2K", payload.RootElement.GetProperty("resolution").GetString());

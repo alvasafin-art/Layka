@@ -103,7 +103,11 @@ public sealed partial class AiTaskService
                 throw new InvalidOperationException("No empty canvas in the target area. Extend Crop, expose transparent space, or choose Whole image.");
             var modelMask = expand && request.ExpansionMode == AiExpansionMode.MaskedRegion ? prepared!.PreprocessedMask
                 : remove ? prepared!.PreprocessedMask : selection;
-            using var editInputs = edit ? await Task.Run(() => new DirectImageEdit(prepared!, request, generator), linked.Token) : null;
+            var nativeMask = modelMask != null && generator.Contract(request.Task, hasReferences, masked: true)?.Mask == true;
+            if (modelMask != null && generator.Route == ImageGenerationRoute.DirectApi &&
+                generator.Contract(request.Task, hasReferences || !nativeMask, masked: true) == null)
+                throw new AiOperationUnavailableException("This image API model cannot accept a mask for the selected operation.");
+            using var editInputs = edit ? await Task.Run(() => new DirectImageEdit(prepared!, request, generator, nativeMask), linked.Token) : null;
             using var expansionMask = expand ? editInputs!.OutputMask() : null;
             var outputMask = expand ? expansionMask : remove ? prepared!.OutputMask : selection;
             DirectImageFiles? files = null;
@@ -111,7 +115,6 @@ public sealed partial class AiTaskService
             if (editInputs != null)
             {
                 prompt = editInputs.RegionPromptFor(prompt, request);
-                var nativeMask = modelMask != null && generator.UsesNativeMask;
                 files = await Task.Run(() => editInputs.Encode(prepared!, modelMask, nativeMask, linked.Token), linked.Token);
                 prompt = "Edit the first image. Preserve its framing, proportions and unchanged details. "
                     + (hasReferences ? "Use the following reference images as guidance. " : "")
@@ -176,10 +179,8 @@ public sealed partial class AiTaskService
                         editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
                     var height = upscale ? prepared!.SourceImage.Height :
                         editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
-                    timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, generationSettings, timeout.Token, progress,
+                        width, height, files, generationSettings, linked.Token, progress,
                         draftKey: nanoRoute?.Credential, transport: nanoRoute?.Transport ?? NanoBananaTransport, onCharge: ReportCharge));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
@@ -203,16 +204,11 @@ public sealed partial class AiTaskService
                 SKBitmap image;
                 if (utility)
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
-                    timeout.CancelAfter(TimeSpan.FromMinutes(5));
-                    try
-                    {
-                        image = await TrackTransfer(linked, progress => Task.Run(() => upscale
-                            ? DirectImageUtilities.UpscaleAsync(generator, prepared!.SourceImage, request.Settings.UpscaleFactor, timeout.Token, ReportCharge, progress)
-                            : DirectImageUtilities.SelectAsync(generator, prepared!.SourceImage, timeout.Token, progress, ReportCharge), timeout.Token));
-                    }
-                    catch (OperationCanceledException) when (!linked.IsCancellationRequested)
-                    { throw new InvalidOperationException("The selected AI operation timed out."); }
+                    image = await TrackTransfer(linked, progress => Task.Run(() => upscale
+                        ? DirectImageUtilities.UpscaleAsync(generator, prepared!.SourceImage, request.Settings.UpscaleFactor, linked.Token,
+                            ReportCharge, progress, generationSettings, NanoBananaTransport)
+                        : DirectImageUtilities.SelectAsync(generator, prepared!.SourceImage, linked.Token,
+                            progress, ReportCharge, generationSettings, NanoBananaTransport), linked.Token));
                 }
                 else
                 {

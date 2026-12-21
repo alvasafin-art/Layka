@@ -51,12 +51,15 @@ internal static class DirectImageHttp
     {
         var status = (int)response.StatusCode;
         var detail = "";
+        string? parameter = null;
+        string[] options = [];
         try
         {
             using var body = await ReadBoundedAsync(response.Content, null, ErrorLimit, token);
             using var json = await JsonDocument.ParseAsync(body, cancellationToken: token);
-            detail = json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("error", out var error)
-                ? error.GetRawText().ToLowerInvariant() : "";
+            var descriptions = new List<string>();
+            ReadError(json.RootElement, descriptions, ref parameter, ref options);
+            detail = string.Join(" ", descriptions).ToLowerInvariant();
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or HttpRequestException or IOException) { }
 
@@ -73,17 +76,75 @@ internal static class DirectImageHttp
             _ when status is 401 or 403 => "The image API refused the credentials or model access.",
             _ when status == 429 => "The image provider rate limit was reached.",
             _ when status == 413 => "The image API request exceeds the provider's size limit.",
-            _ when status is 400 or 422 && Contains("unsupported", "unknown field", "unrecognized", "invalid parameter") => "The image API rejected an unsupported or invalid parameter.",
+            _ when status is 400 or 422 && (parameter != null || Contains("unsupported", "unknown field", "unrecognized", "invalid parameter")) => "The image API rejected an unsupported or invalid parameter.",
             _ when status is 400 or 422 => "The image API rejected the request. Check the selected model and image settings.",
             _ when status >= 500 => "The image provider reported a server error.",
             _ => "The image API rejected the request."
         };
         var message = $"{Locale.T(reason)} (HTTP {status})";
+        if (status is 400 or 422 && parameter != null)
+        {
+            message += " " + string.Format(Locale.T("Parameter {0}."), parameter);
+            if (options.Length > 0) message += " " + string.Format(Locale.T("Allowed values are {0}."), string.Join(" / ", options));
+        }
         return geminiCapability ? new AiProviderRejectedException(message, capabilityUnavailable)
             : new InvalidOperationException(message);
 
         bool Contains(params string[] values) => values.Any(value => detail.Contains(value, StringComparison.Ordinal));
     }
+
+    private static readonly HashSet<string> ErrorFields = new(StringComparer.Ordinal)
+    {
+        "size", "imageSize", "image_size", "resolution", "aspectRatio", "aspect_ratio", "quality",
+        "background", "output_format", "response_format", "mask", "image", "image[]", "seed",
+        "strength", "guidance_scale", "steps", "num_inference_steps", "upscale_factor",
+        "watermark", "thinking_level", "reasoning_effort"
+    };
+
+    private static void ReadError(JsonElement node, List<string> descriptions, ref string? parameter,
+        ref string[] options, int depth = 0)
+    {
+        if (depth > 5) return;
+        if (node.ValueKind == JsonValueKind.String)
+        {
+            if (node.GetString() is { Length: <= 2048 } text) descriptions.Add(text);
+            return;
+        }
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in node.EnumerateArray().Take(16))
+                ReadError(child, descriptions, ref parameter, ref options, depth + 1);
+            return;
+        }
+        if (node.ValueKind != JsonValueKind.Object) return;
+        foreach (var field in node.EnumerateObject())
+        {
+            switch (field.Name)
+            {
+                case "error" or "errors" or "message" or "detail" or "details" or "reason" or "code" or "status" or "msg" or "type":
+                    ReadError(field.Value, descriptions, ref parameter, ref options, depth + 1);
+                    break;
+                case "param" or "parameter" or "field" when field.Value.ValueKind == JsonValueKind.String:
+                    var name = field.Value.GetString()?.Split('.').Last();
+                    if (name != null && ErrorFields.Contains(name)) parameter ??= name;
+                    break;
+                case "loc" when field.Value.ValueKind == JsonValueKind.Array:
+                    var last = field.Value.EnumerateArray().LastOrDefault();
+                    if (last.ValueKind == JsonValueKind.String && ErrorFields.Contains(last.GetString()!)) parameter ??= last.GetString();
+                    break;
+                case "allowed_values" or "enum" when field.Value.ValueKind == JsonValueKind.Array:
+                    options = field.Value.EnumerateArray().Take(16).Where(value => value.ValueKind == JsonValueKind.String)
+                        .Select(value => value.GetString()!).Where(KnownValue).Distinct().Take(8).ToArray();
+                    break;
+            }
+        }
+    }
+
+    private static bool KnownValue(string value) => value is
+        "auto" or "low" or "medium" or "high" or "standard" or "hd" or "opaque" or "transparent" or
+        "png" or "jpeg" or "webp" or "b64_json" or "1K" or "2K" or "4K" or "8K" or "1:1" or "3:2" or
+        "2:3" or "4:3" or "3:4" or "16:9" or "9:16" or "true" or "false" or "1" or "2" or "4" or "8" or
+        "1024x1024" or "1024x1536" or "1536x1024" or "2048x2048";
 
     internal static async Task<SKBitmap> ReadImageAsync(string value, Uri configuredEndpoint, int maximumBytes,
         IProgress<TransferProgress>? progress, CancellationToken token)

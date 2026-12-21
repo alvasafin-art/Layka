@@ -2188,6 +2188,12 @@ The image API refused the credentials or model access.	API изображени�
 Could not reach the image API or read its response.	Не удалось подключиться к API изображений или прочитать его ответ.
 Enter a prompt to generate an image.	Введите промпт для создания изображения.
 Editing with a reference mask and local clipping…	Правка по маске-референсу с локальным ограничением…
+The API receives the mask as a reference. Layka clips the result to your selection.	API получает маску как референс. Layka ограничит результат выделением.
+Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.	Для маски выберите разрешение 1K или 2K в настройках ИИ.
+Native image masks use a matching 1K or 2K source and mask.	Исходник и маска отправляются в одном размере, 1K или 2K.
+This image API model cannot accept a mask for the selected operation.	Модель API не принимает маску для выбранной операции.
+Parameter {0}.	Параметр {0}.
+Allowed values are {0}.	Допустимые значения: {0}.
 The image API balance or spending limit is insufficient.	Недостаточно средств или исчерпан лимит расходов API изображений.
 The image provider blocked this request with its content filter.	Провайдер заблокировал запрос фильтром содержимого.
 The image provider rate limit was reached.	Превышен лимит частоты запросов к провайдеру изображений.

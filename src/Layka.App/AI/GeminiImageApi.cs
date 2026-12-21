@@ -73,7 +73,7 @@ internal static class GeminiImageApi
 {
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
-        Timeout = TimeSpan.FromMinutes(6), MaxResponseContentBufferSize = 256 * 1024 * 1024
+        Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 256 * 1024 * 1024
     };
 
     internal static JsonObject CreateRequest(string model, AiTaskKind task, string prompt, int width, int height,
@@ -153,15 +153,25 @@ internal static class GeminiImageApi
             foreach (var image in files.Images.Skip(1)) parts.Add(Part(image, null));
         }
         var sizes = masked || svg ? GeminiImageProfile.MaskSizes : new[] { "1K", "2K", "4K" };
-        var selected = settings?.GetValueOrDefault("apiQuality") as string;
-        if (!sizes.Contains(selected)) selected = NanoBanana.AutoResolution;
+        DirectImageRequestOptions.ValidateTier(settings, sizes);
+        var selected = DirectImageRequestOptions.RequestedTier(settings);
+        if (model.StartsWith("gemini-2.5-flash-image", StringComparison.Ordinal) && selected != null)
+            throw new AiOperationUnavailableException("This Gemini model has a fixed output resolution.");
         var config = new JsonObject { ["aspectRatio"] = NanoBanana.Aspect(Math.Max(1, width), Math.Max(1, height)) };
         // Legacy Flash Image only accepts aspect ratio. Its output size is fixed.
         if (!model.StartsWith("gemini-2.5-flash-image", StringComparison.Ordinal))
             config["imageSize"] = NanoBanana.Resolution(selected, NanoBanana.Model3, width, height, sizes);
         if (svg) config["task"] = "SVG_LAYERING";
-        if (contract.Transparent && settings?.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) is string background &&
-            GeminiImageProfile.Backgrounds.Contains(background)) config["background"] = background;
+        if (DirectImageRequestOptions.IsExplicit(settings, GeminiImageProfile.BackgroundSetting))
+        {
+            var background = (string)settings![GeminiImageProfile.BackgroundSetting]!;
+            if (!contract.Transparent || !GeminiImageProfile.Backgrounds.Contains(background))
+                throw new AiOperationUnavailableException("The selected Gemini transport does not support this background setting.");
+            config["background"] = background;
+        }
+        if (DirectImageRequestOptions.IsExplicit(settings, ImageApiOptions.QualitySetting) ||
+            DirectImageRequestOptions.IsExplicit(settings, ImageApiOptions.ReasoningSetting))
+            throw new AiOperationUnavailableException("The selected Gemini transport does not support the selected quality or reasoning setting.");
         return new JsonObject
         {
             ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = parts }),
@@ -180,11 +190,41 @@ internal static class GeminiImageApi
     internal static async Task<GeminiImageResult> SendAsync(Uri endpoint, string key, string model, AiTaskKind task, string prompt,
         int width, int height, DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings,
         CancellationToken token, IProgress<TransferProgress>? progress = null, HttpClient? transport = null,
-        DirectImageContract? contract = null, bool betterToken = false, Action<ImageApiRate>? onCharge = null)
+        DirectImageContract? contract = null, bool betterToken = false, Action<ImageApiRate>? onCharge = null,
+        IReadOnlyDictionary<string, string[]>? advertised = null, TimeSpan? requestTimeout = null)
     {
         var native = contract?.Protocol == DirectImageProtocol.GeminiContent;
-        var body = JsonContent.Create(native ? CreateContentRequest(model, contract!, task, prompt, width, height, files, settings)
-            : CreateRequest(model, task, prompt, width, height, files, settings));
+        if (files?.Mask != null && DirectImageProtocols.Denied(advertised, "mask"))
+            throw new AiOperationUnavailableException("The selected image transport does not accept a native mask.");
+        if (files?.Mask != null || task == AiTaskKind.GenerateSvg)
+            DirectImageRequestOptions.ValidateTier(settings, GeminiImageProfile.MaskSizes);
+        if (!native && task == AiTaskKind.Upscale)
+            DirectImageRequestOptions.ValidateTier(settings, GeminiImageProfile.AvailableUpscaleSizes(width, height));
+        var payload = native ? CreateContentRequest(model, contract!, task, prompt, width, height, files, settings)
+            : CreateRequest(model, task, prompt, width, height, files, settings);
+        if (native && payload["generationConfig"]?["imageConfig"] is JsonObject config)
+        {
+            if (DirectImageProtocols.Denied(advertised, "image_size"))
+            {
+                if (DirectImageRequestOptions.RequestedTier(settings) != null)
+                    throw new AiOperationUnavailableException("The model does not support a fixed image resolution.");
+                config.Remove("imageSize");
+            }
+            if (DirectImageProtocols.Denied(advertised, "aspect_ratio")) config.Remove("aspectRatio");
+            else if (files?.Mask == null && settings?.GetValueOrDefault(ImageApiOptions.AspectSetting) is string chosen &&
+                NanoBanana.SupportsAspect(chosen) &&
+                (advertised?.GetValueOrDefault("aspect_ratio") is not { Length: > 0 } choices || choices.Contains(chosen)))
+                config["aspectRatio"] = chosen;
+            DirectImageRequestOptions.ValidateLegacy(settings, new Dictionary<string, string>
+            {
+                ["image_size"] = config["imageSize"]?.GetValue<string>() ?? "",
+                ["background"] = config["background"]?.GetValue<string>() ?? "",
+                ["aspect_ratio"] = config["aspectRatio"]?.GetValue<string>() ?? ""
+            }, advertised);
+        }
+        DirectImageRequestOptions.Apply(payload, native ? DirectImageProtocol.GeminiContent : DirectImageProtocol.GeminiInteractions,
+            task, false, settings, advertised);
+        var body = JsonContent.Create(payload);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = progress == null ? body : new MeasuredHttpContent(body, progress, "Waiting for Gemini…")
@@ -192,7 +232,7 @@ internal static class GeminiImageApi
         request.Headers.Add("x-goog-api-key", key);
         if (native && betterToken) request.Headers.Add("X-BetterToken-Max-Images", task == AiTaskKind.DecomposeImage ? "6" : "1");
         if (!native) request.Headers.Add("Api-Revision", "2026-05-20");
-        using var deadline = DirectImageHttp.StartDeadline(token);
+        using var deadline = DirectImageHttp.StartDeadline(token, requestTimeout);
         try
         {
             using var response = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
@@ -209,7 +249,7 @@ internal static class GeminiImageApi
             throw new InvalidDataException("Gemini returned more images than requested.");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new InvalidOperationException("The image API request timed out."); }
+        { throw new TimeoutException("The image API request timed out."); }
         catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
         catch (Exception error) when (error is JsonException or FormatException or KeyNotFoundException or ArgumentException)
         { throw new InvalidDataException("Gemini returned an invalid image response."); }

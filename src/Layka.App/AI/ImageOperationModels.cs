@@ -139,7 +139,7 @@ internal static class ImageOperationModels
             if (apiEnabled)
                 foreach (var (id, label) in availableApiModels)
                 {
-                    var candidate = api with { ApiModel = id, DeclaredCutoutModel = cutouts?.Contains(id) == true ? id : null };
+                    var candidate = api with { ApiModel = id };
                     if (candidate.Contract(draft.Task) != null)
                         yield return DirectChoice(candidate, label, apiName);
                 }

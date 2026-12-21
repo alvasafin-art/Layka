@@ -4,7 +4,10 @@ using SkiaSharp;
 
 namespace Layka.App.AI;
 
-internal sealed record DirectImageFiles(IReadOnlyList<byte[]> Images, byte[]? Mask = null);
+internal sealed record DirectImageFiles(IReadOnlyList<byte[]> Images, byte[]? Mask = null, bool MaskReference = false)
+{
+    internal bool HasMask => Mask != null || MaskReference;
+}
 
 /// <summary>Uses the editor's context crop and finishing, with a model-sized frame shared by the source and mask.</summary>
 internal sealed class DirectImageEdit : IDisposable
@@ -46,8 +49,12 @@ internal sealed class DirectImageEdit : IDisposable
         bool? nativeMask = null)
     {
         pixelPerfect = PixelPerfect.Enabled(request);
-        var contract = generator?.Contract(generator.Task, masked: nativeMask);
+        var contract = generator?.Contract(generator.Task, prepared.ReferenceImages.Count > 0, masked: nativeMask);
         gemini = contract?.IsGemini == true;
+        var nativeFrame = contract is { Protocol: DirectImageProtocol.GeminiContent, Mask: true } &&
+            (nativeMask == true || request.Task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject ||
+                request.Task == AiTaskKind.GenerativeExpand && request.ExpansionMode != AiExpansionMode.WholeImage);
+        if (nativeFrame) DirectImageRequestOptions.ValidateTier(request.Settings.Values, GeminiImageProfile.MaskSizes);
         inputs = new PartnerImageInputs(prepared, request, planPartnerOutput: false,
             fullMaskInput: generator?.IsNanoBanana3 == true && NanoBanana.HasMaskMode(request.Task) &&
                 NanoBanana.UsesFullImage(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting) as string));
@@ -56,13 +63,11 @@ internal sealed class DirectImageEdit : IDisposable
             ?? DirectImageGenerator.RequestSize(source.Width, source.Height);
         var apiOptions = generator is { Route: ImageGenerationRoute.DirectApi, IsGemini: false } ? generator.Options : null;
         var requestedAspect = gemini ? NanoBanana.Ratio(source.Width, source.Height) : apiOptions?.Aspect(source.Width, source.Height);
-        if (contract is { Protocol: DirectImageProtocol.GeminiContent, Mask: true } &&
-            (nativeMask == true || request.Task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject ||
-                request.Task == AiTaskKind.GenerativeExpand && request.ExpansionMode != AiExpansionMode.WholeImage))
+        if (nativeFrame)
         {
-            var quality = request.Settings.Values.GetValueOrDefault("apiQuality") as string;
-            nativeMaskSize = quality == "2K" || quality == "4K" ||
-                NanoBanana.IsAutoResolution(quality) && Math.Max(source.Width, source.Height) > 1024 ? "2K" : "1K";
+            var tier = DirectImageRequestOptions.RequestedTier(request.Settings.Values);
+            nativeMaskSize = tier?.Equals("2K", StringComparison.OrdinalIgnoreCase) == true ||
+                tier == null && Math.Max(source.Width, source.Height) > 1024 ? "2K" : "1K";
             // The gateway documents matching standard 1K/2K inputs. A square frame preserves
             // the original aspect through letterboxing, using the same transform for the mask.
             width = height = nativeMaskSize == "2K" ? 2048 : 1024;
@@ -145,7 +150,7 @@ internal sealed class DirectImageEdit : IDisposable
         var encoded = EncodePng(mask);
         if (nativeMask) return new(images, encoded);
         images.Add(encoded);
-        return new(images);
+        return new(images, MaskReference: true);
     }
 
     internal SKBitmap Finish(SKBitmap generated, CancellationToken token = default)

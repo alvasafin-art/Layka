@@ -5,25 +5,28 @@ namespace Layka.App.AI;
 internal enum DirectImageProtocol { Images, GeminiContent, GeminiInteractions, ImageChat, OpenRouterImages, Polza }
 
 internal sealed record DirectImageContract(DirectImageProtocol Protocol, bool Edit = true, bool Mask = false,
-    bool Transparent = false, bool Upscale = false, bool Layers = false, bool Svg = false)
+    bool Transparent = false, bool Upscale = false, bool Layers = false, bool Svg = false,
+    bool References = true, string? MaskOutput = null, bool Generate = true)
 {
     internal bool IsGemini => Protocol is DirectImageProtocol.GeminiContent or DirectImageProtocol.GeminiInteractions;
 
-    internal bool Supports(AiTaskKind task, bool hasInputs) => task switch
+    internal bool Supports(AiTaskKind task, bool hasReferences, bool masked) => task switch
     {
-        AiTaskKind.Upscale => Upscale,
-        AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection => Edit && Transparent,
+        AiTaskKind.Upscale => Edit && Upscale,
+        AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection => Edit && (Transparent || MaskOutput != null),
         AiTaskKind.DecomposeImage => Edit && Layers,
-        AiTaskKind.GenerateSvg => Svg,
-        AiTaskKind.GenerateImage => !hasInputs || Edit,
-        _ => Edit
+        AiTaskKind.GenerateSvg => Svg && (!hasReferences || Edit && References),
+        AiTaskKind.GenerateImage => Generate && (!hasReferences || Edit && References),
+        _ => Edit && (!hasReferences || References) && (!masked || Mask || References)
     };
 }
 
-/// <summary>Resolves a transport inside the configured connection before any generation request.</summary>
+/// <summary>Combines documented protocol defaults and the selected model's catalog declarations.</summary>
 internal static class DirectImageProtocols
 {
     internal const string AdvertisedEndpoints = "supported_endpoint_types";
+    internal const string Unsupported = "unsupported_image_parameters";
+    internal const string MaskOutput = "mask_output";
     private static readonly HashSet<string> BetterTokenNanoModels = new(StringComparer.Ordinal)
         { "nano-banana-2", "nano-banana-2.1", "nano-banana-3", "nano-banana-pro" };
 
@@ -31,9 +34,31 @@ internal static class DirectImageProtocols
     internal static bool IsBetterTokenNano(DirectImageApi api, string model) =>
         IsBetterToken(api) && BetterTokenNanoModels.Contains(model);
 
+    internal static bool Denied(IReadOnlyDictionary<string, string[]>? fields, string key) =>
+        fields?.GetValueOrDefault(Unsupported)?.Contains(key, StringComparer.OrdinalIgnoreCase) == true ||
+        fields?.GetValueOrDefault(key) is ["false"] &&
+        key is "image_input" or "image_output" or "mask" or "upscale_factor" or "input_references" or "image[]";
+
+    internal static bool Offered(IReadOnlyDictionary<string, string[]>? fields, string key) =>
+        fields?.ContainsKey(key) == true && !Denied(fields, key);
+
+    internal static string Operation(AiTaskKind task) => task switch
+    {
+        AiTaskKind.GenerateImage => "generate",
+        AiTaskKind.Upscale => "upscale",
+        AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject => "remove-background",
+        _ => "edit"
+    };
+
     internal static DirectImageContract? Resolve(DirectImageApi api, string model, AiTaskKind task,
         IReadOnlyDictionary<string, string[]>? advertised, bool hasInputs = false, bool masked = false)
     {
+        if (Denied(advertised, "image_output") || advertised?.ContainsKey("catalog_missing") == true ||
+            !AllowsOperation("operations") || !AllowsOperation("configured_roles"))
+            return null;
+
+        var acceptsInput = !Denied(advertised, "image_input");
+        var references = !Denied(advertised, "input_references") && !Denied(advertised, "image[]");
         var betterNano = IsBetterTokenNano(api, model);
         var betterNb3 = betterNano && model == "nano-banana-3";
         var googleNb3 = GeminiImageProfile.IsNanoBanana3Model(model);
@@ -46,62 +71,109 @@ internal static class DirectImageProtocols
             if (api.Provider == ImageApiProvider.Polza) declared.Add(DirectImageProtocol.Polza);
         }
 
-        bool Has(string field) => advertised?.ContainsKey(field) == true;
-        var acceptsInputs = advertised?.GetValueOrDefault("image_input")?.Contains("false") != true;
-        var operations = advertised?.GetValueOrDefault("operations")?.Select(Normalize).ToHashSet();
-        bool Allows(params string[] names) => operations != null && names.Any(operations.Contains);
-        bool Permits(DirectImageProtocol protocol, bool byDefault) =>
-            declared is { Count: > 0 } ? declared.Contains(protocol) : byDefault;
-        bool Flags(string name, DirectImageProtocol protocol) =>
-            advertised?.GetValueOrDefault(name)?.Select(Parse).Contains(protocol) == true;
         var baseline = api.PreferredProtocol(model);
         if (baseline == DirectImageProtocol.GeminiContent && declared == null &&
             api.Host == GeminiImageProfile.Host && !model.Contains("-image", StringComparison.Ordinal) &&
-            !GeminiImageProfile.IsNanoBanana3Model(model) && model != "gemini-nano-banana-2.1") return null;
-        if (Permits(DirectImageProtocol.GeminiContent, betterNano || baseline == DirectImageProtocol.GeminiContent))
-            candidates.Add(new(DirectImageProtocol.GeminiContent, Mask: betterNb3 || Flags("mask_protocols", DirectImageProtocol.GeminiContent),
-                Transparent: betterNb3 || Flags("transparent_protocols", DirectImageProtocol.GeminiContent),
-                Layers: betterNb3 || Flags("layers_protocols", DirectImageProtocol.GeminiContent),
-                Svg: betterNb3 || Flags("svg_protocols", DirectImageProtocol.GeminiContent)));
+            !googleNb3 && model != "gemini-nano-banana-2.1" &&
+            advertised?.GetValueOrDefault("image_output")?.Contains("true") != true) return null;
 
-        if (baseline == DirectImageProtocol.GeminiInteractions ||
-            Permits(DirectImageProtocol.GeminiInteractions, false))
-            candidates.Add(new(DirectImageProtocol.GeminiInteractions, Mask: googleNb3, Transparent: googleNb3,
-                Upscale: googleNb3, Layers: googleNb3, Svg: googleNb3));
+        if (Permits(DirectImageProtocol.GeminiContent, betterNano || baseline == DirectImageProtocol.GeminiContent))
+            candidates.Add(new(DirectImageProtocol.GeminiContent,
+                Mask: Mask(DirectImageProtocol.GeminiContent, betterNb3),
+                Transparent: Transparency(DirectImageProtocol.GeminiContent, betterNb3),
+                Layers: Feature("layers_protocols", DirectImageProtocol.GeminiContent, betterNb3),
+                Svg: Feature("svg_protocols", DirectImageProtocol.GeminiContent, betterNb3)));
+
+        if (Permits(DirectImageProtocol.GeminiInteractions, baseline == DirectImageProtocol.GeminiInteractions))
+            candidates.Add(new(DirectImageProtocol.GeminiInteractions,
+                Mask: Mask(DirectImageProtocol.GeminiInteractions, googleNb3),
+                Transparent: Transparency(DirectImageProtocol.GeminiInteractions, googleNb3),
+                Upscale: googleNb3 && !Denied(advertised, "upscale_factor"),
+                Layers: Feature("layers_protocols", DirectImageProtocol.GeminiInteractions, googleNb3),
+                Svg: Feature("svg_protocols", DirectImageProtocol.GeminiInteractions, googleNb3)));
+
+        var background = advertised?.GetValueOrDefault("background");
+        var rgba = background?.Contains("transparent") == true;
+        var separateMask = advertised?.GetValueOrDefault(MaskOutput) switch
+        {
+            ["white_foreground"] => "white_foreground",
+            ["black_foreground"] => "black_foreground",
+            _ => null
+        };
+        if (Denied(advertised, MaskOutput)) separateMask = null;
 
         if (Permits(DirectImageProtocol.Images, betterNano || baseline == DirectImageProtocol.Images))
         {
-            var openAiImage = model.StartsWith("gpt-image-", StringComparison.Ordinal) || model == "chatgpt-image-latest";
-            var transparent = advertised?.GetValueOrDefault("background")?.Contains("transparent") == true ||
-                (Has("background") && advertised!["background"].Length == 0) ||
-                model is "gpt-image-1" or "gpt-image-1.5" or "gpt-image-1-mini" || betterNb3;
-            candidates.Add(new(DirectImageProtocol.Images, Edit: model is not ("dall-e-3" or "dall-e-2-hd"),
-                Mask: !betterNano && (Has("mask") || openAiImage || model == "dall-e-2"),
-                Transparent: transparent, Upscale: Has("upscale_factor")));
+            var knownMask = model.StartsWith("gpt-image-", StringComparison.Ordinal) ||
+                model is "chatgpt-image-latest" or "dall-e-2";
+            var knownAlpha = model is "gpt-image-1" or "gpt-image-1.5" or "gpt-image-1-mini" || betterNb3;
+            candidates.Add(new(DirectImageProtocol.Images,
+                Edit: ImagesMethod("edits") && model is not ("dall-e-3" or "dall-e-2-hd"),
+                Generate: ImagesMethod("generations") || ImagesMethod("edits") && hasInputs,
+                Mask: !betterNano && Mask(DirectImageProtocol.Images, Offered(advertised, "mask") || knownMask),
+                Transparent: Transparency(DirectImageProtocol.Images, rgba || background == null && knownAlpha),
+                Upscale: Offered(advertised, "upscale_factor"), MaskOutput: separateMask));
         }
 
         if (Permits(DirectImageProtocol.OpenRouterImages, baseline == DirectImageProtocol.OpenRouterImages))
-            candidates.Add(new(DirectImageProtocol.OpenRouterImages, Edit: advertised == null || Has("input_references") ||
-                advertised.Count == 1 && declared?.Contains(DirectImageProtocol.OpenRouterImages) == true,
-                Transparent: advertised?.GetValueOrDefault("background")?.Contains("transparent") == true));
+            candidates.Add(new(DirectImageProtocol.OpenRouterImages,
+                Edit: advertised == null || Offered(advertised, "input_references") ||
+                    advertised.GetValueOrDefault("image_input")?.Contains("true") == true ||
+                    advertised.Count == 1 && declared?.Contains(DirectImageProtocol.OpenRouterImages) == true,
+                Transparent: Transparency(DirectImageProtocol.OpenRouterImages, rgba), MaskOutput: separateMask));
 
         if (Permits(DirectImageProtocol.Polza, baseline == DirectImageProtocol.Polza))
-            candidates.Add(new(DirectImageProtocol.Polza, Mask: false,
-                Transparent: advertised?.GetValueOrDefault("background")?.Contains("transparent") == true,
-                Upscale: model.Equals("topaz/image-upscale", StringComparison.Ordinal) || Has("upscale_factor") || Allows("upscale", "image-upscale")));
+            candidates.Add(new(DirectImageProtocol.Polza,
+                Transparent: Transparency(DirectImageProtocol.Polza, rgba),
+                Upscale: !Denied(advertised, "upscale_factor") &&
+                    (model == "topaz/image-upscale" || Offered(advertised, "upscale_factor")),
+                MaskOutput: separateMask));
 
         if (Permits(DirectImageProtocol.ImageChat, baseline == DirectImageProtocol.ImageChat))
             candidates.Add(new(DirectImageProtocol.ImageChat));
 
-        return candidates.Where(candidate => (acceptsInputs ? candidate : candidate with { Edit = false }).Supports(task, hasInputs))
+        return candidates.Select(candidate => candidate with
+            {
+                Edit = candidate.Edit && acceptsInput,
+                References = references && !(candidate.Protocol == DirectImageProtocol.Images && model == "dall-e-2"),
+                MaskOutput = Feature("mask_output_protocols", candidate.Protocol, true) ? candidate.MaskOutput : null
+            })
+            .Where(candidate => candidate.Supports(task, hasInputs, masked))
             .OrderByDescending(candidate => masked && candidate.Mask)
             .ThenByDescending(candidate => candidate.Protocol == baseline)
             .FirstOrDefault();
+
+        bool AllowsOperation(string field) => !Denied(advertised, field) &&
+            (advertised?.GetValueOrDefault(field) is not { } values ||
+                values.Select(Normalize).Select(OperationAlias).Contains(Operation(task)));
+        bool Permits(DirectImageProtocol protocol, bool fallback) =>
+            !Denied(advertised, AdvertisedEndpoints) && (declared == null ? fallback : declared.Contains(protocol));
+        bool ImagesMethod(string operation) => advertised?.GetValueOrDefault(AdvertisedEndpoints) is not { } endpoints ||
+            endpoints.Select(Normalize).Any(endpoint => Parse(endpoint) == DirectImageProtocol.Images &&
+                (!endpoint.Contains('/') || endpoint.EndsWith("/" + operation, StringComparison.Ordinal)));
+        bool Feature(string field, DirectImageProtocol protocol, bool fallback) =>
+            !Denied(advertised, field) && (advertised?.GetValueOrDefault(field) is { } values
+                ? values.Select(Parse).Contains(protocol) : fallback);
+        bool Mask(DirectImageProtocol protocol, bool fallback) =>
+            !Denied(advertised, "mask") && Feature("mask_protocols", protocol, fallback);
+        bool Transparency(DirectImageProtocol protocol, bool fallback) =>
+            !Denied(advertised, "background") &&
+            (advertised?.GetValueOrDefault("background") is not { Length: > 0 } choices || choices.Contains("transparent")) &&
+            Feature("transparent_protocols", protocol, fallback);
     }
+
+    private static string OperationAlias(string name) => name switch
+    {
+        "generate-image" or "image-generation" or "text-to-image" => "generate",
+        "image-edit" or "edit-image" or "image-to-image" => "edit",
+        "image-upscale" => "upscale",
+        "background-removal" or "cutout" or "object-selection" or "select-subject" => "remove-background",
+        _ => name
+    };
 
     private static string Normalize(string name) => name.Trim().ToLowerInvariant().Replace('_', '-').Replace(' ', '-');
 
-    private static DirectImageProtocol? Parse(string name) => Normalize(name) switch
+    internal static DirectImageProtocol? Parse(string name) => Normalize(name) switch
     {
         "gemini" or "gemini-native" or "gemini-generate-content" or "google-gemini" or "gemini-generatecontent" or "generatecontent" => DirectImageProtocol.GeminiContent,
         "interactions" or "gemini-interactions" => DirectImageProtocol.GeminiInteractions,
