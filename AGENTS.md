@@ -1,5 +1,9 @@
 # Agent notes for Layka
 
+Use `alvasafin-art/Layka` (base branch `main`) for development, testing, PRs and releases. Check the remote before publishing. Composa is a read-only historical test project unless explicitly requested. Adapt any ports to the current Layka UI, retain its features and settings, and verify the combined behavior in Layka.
+
+Ship four x64 app downloads per release: Windows installer and portable ZIP, Linux DEB and portable AppImage. Keep the updater metadata and packages, checksums and required corresponding sources alongside them.
+
 ## What this is
 
 Layka is a from-scratch implementation of the macOS image editor [Compositor](https://github.com/robbietilton/Compositor). The upstream app is Swift on AppKit, SwiftUI, CoreImage, Metal and Vision, none of which are portable, so nothing is shared at the source level: this repository reimplements the same feature set in C# on .NET 10, Avalonia 12 and SkiaSharp 3. It is developed on Linux and released for Linux and Windows; macOS is planned, so keep new code free of platform assumptions. CI runs the whole suite on Windows as well.
