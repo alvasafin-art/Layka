@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using Layka.AI;
 using Layka.Editing;
+using SkiaSharp;
 
 namespace Layka.App.AI;
 
@@ -56,8 +58,8 @@ public sealed partial class AiTaskService
             info.Cancellation?.Cancel();
     }
 
-    private async Task<bool> RunQueuedAsync(EditorSession document, Func<bool>? available,
-        Func<CancellationToken, Task<bool>> run, CancellationToken token)
+    private async Task<bool> RunQueuedAsync(EditorSession document, AiTaskRequest request, Func<bool>? available,
+        Func<AiTaskRequest, CancellationToken, Task<bool>> run, CancellationToken token)
     {
         var info = documentOperations.GetOrCreateValue(document);
         if (info.Cancellation != null) throw new InvalidOperationException("An AI operation is already queued for this document.");
@@ -68,8 +70,17 @@ public sealed partial class AiTaskService
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         info.Cancellation = cancellation;
         var acquired = false;
+        var references = new List<SKBitmap>();
         try
         {
+            EnsureTargetAvailable(available, cancellation.Token);
+            // Keep independent handles while the request waits. The tab can remove or replace
+            // a reference thumbnail without releasing pixels that the queued request captured.
+            request = request with
+            {
+                ReferenceImage = request.ReferenceImage == null ? null : Retain(request.ReferenceImage),
+                ReferenceImages = request.ReferenceImages.Select(Retain).ToArray()
+            };
             var slot = operationSlot.WaitAsync(cancellation.Token);
             if (!slot.IsCompleted)
             {
@@ -85,7 +96,7 @@ public sealed partial class AiTaskService
             activeDocumentOperation = info;
             LastDirectImageCharge = null;
             Operation = new() { Status = AiOperationStatus.Queued, Stage = "Preparing inputs" };
-            var result = await run(cancellation.Token);
+            var result = await run(request, cancellation.Token);
             return result;
         }
         catch (OperationCanceledException)
@@ -103,6 +114,7 @@ public sealed partial class AiTaskService
         }
         finally
         {
+            foreach (var reference in references) reference.Dispose();
             info.Cancellation = null;
             if (acquired)
             {
@@ -110,6 +122,15 @@ public sealed partial class AiTaskService
                 operationSlot.Release();
             }
             StateChanged?.Invoke();
+        }
+
+        SKBitmap Retain(SKBitmap source)
+        {
+            var handle = new SKBitmap();
+            references.Add(handle);
+            if (!source.ExtractSubset(handle, source.Info.Rect))
+                throw new InvalidOperationException("Unable to retain the reference image.");
+            return handle;
         }
     }
 }

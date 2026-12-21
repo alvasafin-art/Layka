@@ -221,8 +221,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     internal Task<bool> RunAsync(IEditorCommandService editor, AiTaskRequest request,
         Func<bool>? targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null,
-        bool allowTransaction = false) => RunQueuedAsync(editor.Session, targetAvailable,
-            token => RunWorkflowAsync(editor, request, targetAvailable, token, expansionFrameUnchanged, allowTransaction), cancellationToken);
+        bool allowTransaction = false) => RunQueuedAsync(editor.Session, request, targetAvailable,
+            (captured, token) => RunWorkflowAsync(editor, captured, targetAvailable, token, expansionFrameUnchanged, allowTransaction), cancellationToken);
 
     private async Task<bool> RunWorkflowAsync(IEditorCommandService editor, AiTaskRequest request,
         Func<bool>? targetAvailable, CancellationToken cancellationToken, Func<bool>? expansionFrameUnchanged, bool allowTransaction)
@@ -642,31 +642,16 @@ public sealed partial class AiTaskService : IAiTaskRunner
         return changed;
     }
 
-    private static async Task<AiTaskInputs> PrepareInputsAsync(EditorSession session, AiTaskRequest request, int maxReferences, CancellationToken token)
+    private static Task<AiTaskInputs> PrepareInputsAsync(EditorSession session, AiTaskRequest request, int maxReferences, CancellationToken token)
     {
-        // Document.Clone shares immutable committed pixels. Hold independent Skia handles to UI
-        // references so removing a thumbnail during preparation cannot dispose a worker's source.
+        // Document.Clone shares immutable committed pixels. The queued operation owns reference handles.
         var snapshot = new EditorSession(session.Document.Clone());
         if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { } group && group.Tags.Contains("ai-variants"))
         {
             group.Visible = false;
             snapshot.Document.SetActive(request.VariantSourceLayer);
         }
-        var handles = new List<SKBitmap>();
-        SKBitmap Retain(SKBitmap source)
-        {
-            var view = new SKBitmap();
-            handles.Add(view);
-            if (!source.ExtractSubset(view, source.Info.Rect)) throw new InvalidOperationException("Unable to retain the reference image.");
-            return view;
-        }
-        try
-        {
-            var captured = request with { ReferenceImage = request.ReferenceImage == null ? null : Retain(request.ReferenceImage),
-                ReferenceImages = request.ReferenceImages.Select(Retain).ToArray() };
-            return await Task.Run(() => AiTaskInputPreparer.Prepare(snapshot, captured, maxReferences), token);
-        }
-        finally { foreach (var handle in handles) handle.Dispose(); }
+        return Task.Run(() => AiTaskInputPreparer.Prepare(snapshot, request, maxReferences), token);
     }
 
     private AiTaskRequest PrepareRequest(EditorSession session, AiTaskRequest request)

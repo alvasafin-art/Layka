@@ -211,6 +211,78 @@ public sealed partial class DirectImageEditTests
         finally { Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previous); }
     }
 
+    [AvaloniaFact]
+    public async Task Queued_reference_remains_readable_and_a_stale_document_never_reaches_the_transport()
+    {
+        var previousKey = Environment.GetEnvironmentVariable("LAYKA_IMAGE_API_KEY");
+        Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", "fixture-key");
+        using var deadline = DirectImageHttp.StartDeadline(TestContext.Current.CancellationToken, TimeSpan.FromSeconds(15));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var count = 0;
+            using var http = new HttpClient(new ImageRuntimeHandler(async (request, token) =>
+            {
+                if (++count == 1)
+                {
+                    entered.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                }
+                else
+                {
+                    Assert.Equal(2, count);
+                    Assert.Equal("/v1/images/edits", request.RequestUri!.AbsolutePath);
+                    var form = System.Text.Encoding.Latin1.GetString(await request.Content!.ReadAsByteArrayAsync(token));
+                    Assert.Contains("image-1.png", form);
+                    Assert.Contains("\u0089PNG", form);
+                }
+                using var result = Pixels.NewColor(64, 64);
+                result.Erase(SKColors.Green);
+                return new(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { data = new[] { new { b64_json = DirectImageApi.DataUrl(DirectImageEdit.EncodePng(result)) } } })
+                };
+            }));
+            var ai = new AiTaskService(() => "http://127.0.0.1:1", Path.Combine(AppContext.BaseDirectory, "ai", "engines"))
+                { NanoBananaTransport = http };
+            var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", "https://fixture.example.test/v1", "fixture/image");
+            var first = EditorSession.NewCanvas(64, 64, SKColors.Blue);
+            var second = EditorSession.NewCanvas(64, 64, SKColors.MistyRose);
+            var stale = EditorSession.NewCanvas(64, 64, SKColors.Gray);
+            var firstRun = Run(first, []);
+            await entered.Task.WaitAsync(deadline.Token);
+            Task<bool> secondRun;
+            using (var reference = Pixels.NewColor(32, 32))
+            {
+                reference.Erase(SKColors.Gold);
+                secondRun = Run(second, [reference]);
+            }
+            var staleRun = Run(stale, []);
+            Assert.Equal(AiOperationStatus.Queued, ai.OperationFor(stale)?.Status);
+            stale.SelectRect(new(1, 2, 14, 19));
+            release.TrySetResult();
+            await firstRun;
+            await secondRun;
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => staleRun);
+            Assert.Contains("in the queue", error.Message);
+            Assert.Equal(2, count);
+            Assert.Equal(AiOperationStatus.Completed, ai.OperationFor(second)?.Status);
+            Assert.DoesNotContain(stale.Document.AllLayers(), layer => layer.Tags.Contains("ai-generated"));
+
+            Task<bool> Run(EditorSession session, IReadOnlyList<SKBitmap> references) =>
+                ai.RunDirectImageAsync(new EditorCommandService(session), generator,
+                    new AiTaskRequest { Task = AiTaskKind.GenerateImage, Prompt = "Synthetic image.", ReferenceImages = references },
+                    () => true, deadline.Token);
+        }
+        finally
+        {
+            release.TrySetResult();
+            deadline.Cancel();
+            Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previousKey);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("en", EditorTheme.Classic, 1180, "balance")]
     [InlineData("ru", EditorTheme.LightNeutral, 940, "Недостаточно средств")]

@@ -980,6 +980,11 @@ public class GenerationDockTests
             var token = TestContext.Current.CancellationToken;
             await requested.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
 
+            if (cancel)
+                window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRunVariants"
+                    && Equals(AutomationProperties.GetName(b), Locale.T("Cancel")))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             var tab = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "expand-other");
             var at = tab.TranslatePoint(new Point(tab.Bounds.Width / 2, tab.Bounds.Height / 2), window)!.Value;
             window.MouseDown(at, MouseButton.Left);
@@ -990,11 +995,9 @@ public class GenerationDockTests
             ExpandCrop(other, 15, 11);
             var pendingCrop = window.Canvas.CropRect;
 
-            if (cancel)
-                window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRunVariants"
-                    && Equals(AutomationProperties.GetName(b), Locale.T("Cancel")))
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            else release.SetResult();
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiRunVariants"
+                && b.IsEffectivelyVisible && Equals(AutomationProperties.GetName(b), Locale.T("Cancel")));
+            if (!cancel) release.SetResult();
 
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (window.AiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running && DateTime.UtcNow < deadline)

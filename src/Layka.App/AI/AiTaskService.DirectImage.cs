@@ -12,8 +12,8 @@ public sealed partial class AiTaskService
 {
     internal Task<bool> RunDirectImageAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
         Func<bool> targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null,
-        bool allowTransaction = false) => RunQueuedAsync(editor.Session, targetAvailable,
-            token => RunDirectImageCoreAsync(editor, generator, request, targetAvailable, token, expansionFrameUnchanged, allowTransaction),
+        bool allowTransaction = false) => RunQueuedAsync(editor.Session, request, targetAvailable,
+            (captured, token) => RunDirectImageCoreAsync(editor, generator, captured, targetAvailable, token, expansionFrameUnchanged, allowTransaction),
             cancellationToken);
 
     private async Task<bool> RunDirectImageCoreAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
