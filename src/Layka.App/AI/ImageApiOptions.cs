@@ -53,9 +53,12 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             .OfType<string>().Where(value => value.Length is > 0 and <= 64).Distinct(StringComparer.Ordinal).Take(64).ToArray()
         : [];
 
+    internal static bool HasOptions(IReadOnlyDictionary<string, string[]>? advertised) =>
+        advertised != null && (advertised.Count == 0 || FieldNames.Any(advertised.ContainsKey));
+
     internal static ImageApiOptions For(ImageApiProvider provider, string model, IReadOnlyDictionary<string, string[]>? advertised)
     {
-        if (advertised != null) return new(advertised);
+        if (advertised != null && HasOptions(advertised)) return new(advertised);
         if (provider == ImageApiProvider.OpenAiImages && model.StartsWith("gpt-image-", StringComparison.Ordinal))
         {
             var quality = model.StartsWith("gpt-image-2.5-", StringComparison.Ordinal) ||

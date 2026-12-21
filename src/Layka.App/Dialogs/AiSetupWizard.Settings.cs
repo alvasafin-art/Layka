@@ -189,7 +189,9 @@ internal sealed partial class AiSetupWizard
                 var row = Columns("*,Auto,Auto", Ui.Column(6, Heading(entry.Name, 14),
                     Note(entry.Id + "   ·   " + roles[entry.Role] +
                         (entry.Upscale ? T("   ·   Апскейл", "   ·   Upscale") : "") +
-                        (entry.Cutout ? T("   ·   Удаление фона", "   ·   Remove background") : ""), size: 12)), edit, remove);
+                        (entry.Cutout ? T("   ·   Удаление фона", "   ·   Remove background") : "") +
+                        (discoveredImages.TryGetValue(entry.Id, out var item) && item.AcceptsImages == null
+                            ? T("   ·   Поддержка референсов не заявлена", "   ·   Reference support unspecified") : ""), size: 12)), edit, remove);
                 row.ColumnSpacing = 20;
                 models.Children.Add(row);
             }
@@ -356,7 +358,8 @@ internal sealed partial class AiSetupWizard
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception error) when (error is InvalidOperationException or FormatException or HttpRequestException or
-                    IOException or System.Text.Json.JsonException or OperationCanceledException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                    IOException or InvalidDataException or System.Text.Json.JsonException or OperationCanceledException or
+                    UnauthorizedAccessException or System.ComponentModel.Win32Exception)
                 {
                     if (token.IsCancellationRequested) return;
                     information.Text = error switch

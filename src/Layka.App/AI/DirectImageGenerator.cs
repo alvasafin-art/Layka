@@ -65,7 +65,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
                 settings.ImageApiParameters[scope] = catalog = new(StringComparer.Ordinal);
             catalog[Model] = fields;
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or System.Text.Json.JsonException or
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException or
             FormatException or InvalidOperationException or OperationCanceledException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             // Keep the protocol defaults when a provider has no compatible catalog.
@@ -81,6 +81,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal bool UsesConfiguredCutout => Task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool UsesConfiguredUpscaler => Task == AiTaskKind.Upscale && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool IsGemini => IsNanoBanana3 && UsesGeminiProtocol;
+    internal bool HasGeminiImageOutput => IsGemini || ImageApiCatalog.IsDocumentedGeminiImage(Model) ||
+        AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("true") == true;
     internal bool UsesGeminiProtocol => ApiProvider == ImageApiProvider.Gemini ||
         ApiProvider == ImageApiProvider.Automatic && Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) &&
         GeminiImageProfile.IsNativeAddress(address);
@@ -260,7 +262,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         if (Route == ImageGenerationRoute.LocalCodex)
             return LocalCodex.FindExecutable(CodexPath) != null ? null : "Codex CLI was not found. Select its executable in AI Settings → Image generation.";
         if (string.IsNullOrWhiteSpace(ApiModel)) return "Choose the image model in AI Settings → Image generation.";
-        if (UsesGeminiProtocol && !IsGemini && !ImageApiCatalog.IsDocumentedGeminiImage(Model))
+        if (UsesGeminiProtocol && !HasGeminiImageOutput)
             return "Choose a Gemini model that supports image output.";
         // The provider's live model check runs when the operation starts.
         try

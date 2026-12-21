@@ -184,7 +184,7 @@ internal static class ImageOperationModels
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
-            if (candidate.UsesGeminiProtocol && !candidate.IsGemini && !ImageApiCatalog.IsDocumentedGeminiImage(id) ||
+            if (candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);

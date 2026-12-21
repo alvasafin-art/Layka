@@ -8,6 +8,7 @@ internal static class ImageApiCatalog
 {
     internal const string EndpointTypes = "supported_endpoint_types";
     internal const string ImageInput = "image_input";
+    internal const string ImageOutput = "image_output";
     internal const string Operations = "operations";
 
     internal sealed record Model(string Id, string Name, bool? AcceptsImages, Dictionary<string, string[]>? Parameters,
@@ -16,6 +17,9 @@ internal static class ImageApiCatalog
     internal static async Task<Model[]> ReadAsync(DirectImageApi api, string? key, CancellationToken token,
         HttpClient? transport = null)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        token = timeout.Token;
         using var client = transport == null ? CreateClient(api.CatalogEndpoint) : null;
         var endpoint = api.CatalogEndpoint;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -138,6 +142,8 @@ internal static class ImageApiCatalog
             input = parameters.ContainsKey("input_references");
         if (geminiImage || knownGatewayImage ||
             api.CatalogEndpoint.IdnHost == "api.openai.com" && leaf.StartsWith("gpt-image-", StringComparison.Ordinal)) input ??= true;
+        if (output == true && provider == ImageApiProvider.Gemini)
+            (parameters ??= new(StringComparer.Ordinal))[ImageOutput] = ["true"];
         if (input != null)
         {
             parameters ??= new(StringComparer.Ordinal);

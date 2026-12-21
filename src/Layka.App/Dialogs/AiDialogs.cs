@@ -1581,7 +1581,8 @@ public static partial class AiDialogs
                 {
                     if (picker.SelectedItem is not ImageModelChoice chosen) return;
                     Assign(task, chosen);
-                    if (task != AiTaskKind.ImageEdit) return;
+                    if (task != AiTaskKind.ImageEdit || chosen.Route == ImageGenerationRoute.DirectApi ||
+                        saved?.Route == ImageGenerationRoute.DirectApi) return;
                     foreach (var edit in AiSetupWizard.EditTasks)
                     {
                         var prior = OperationDefault(edit);

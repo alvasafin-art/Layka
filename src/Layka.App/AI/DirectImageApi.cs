@@ -134,6 +134,7 @@ internal sealed class DirectImageApi
         var size = $"{width}x{height}";
         var aspect = width == height ? "1:1" : width > height ? "3:2" : "2:3";
         var options = ImageApiOptions.For(format, model, advertised);
+        bool hasOptions = ImageApiOptions.HasOptions(advertised);
         var requested = target ?? (width, height);
         if (settings?.GetValueOrDefault(ImageApiOptions.TargetWidth) is int targetWidth &&
             settings.GetValueOrDefault(ImageApiOptions.TargetHeight) is int targetHeight)
@@ -145,7 +146,7 @@ internal sealed class DirectImageApi
         foreach (var (field, value) in parameters) input[field] = value;
         if (format == ImageApiProvider.OpenRouter || format == ImageApiProvider.Polza && (nano || files is { Images.Count: > 0 }))
         {
-            if (advertised == null && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
+            if (!hasOptions && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
             if (files is { Images.Count: > 0 })
             {
                 var images = new JsonArray();
@@ -160,13 +161,13 @@ internal sealed class DirectImageApi
             input["model"] = model;
             return JsonContent.Create(input);
         }
-        if (advertised == null && !input.ContainsKey("size")) input["size"] = size;
+        if (!hasOptions && !input.ContainsKey("size")) input["size"] = size;
         if (files is not { Images.Count: > 0 })
         {
             input["model"] = model;
-            if (advertised == null || advertised.ContainsKey("n")) input["n"] = 1;
+            if (!hasOptions || advertised?.ContainsKey("n") == true) input["n"] = 1;
             if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
-            else if (!input.ContainsKey("output_format") && (advertised == null || advertised.ContainsKey("output_format")))
+            else if (!input.ContainsKey("output_format") && (!hasOptions || advertised?.ContainsKey("output_format") == true))
                 input["output_format"] = "png";
             return JsonContent.Create(input);
         }
@@ -175,7 +176,7 @@ internal sealed class DirectImageApi
         form.Add(new StringContent(model), "model");
         foreach (var (field, value) in input)
             if (value?.GetValue<string>() is { } text) form.Add(new StringContent(text), field);
-        if (!input.ContainsKey("output_format") && (advertised == null || advertised.ContainsKey("output_format")))
+        if (!input.ContainsKey("output_format") && (!hasOptions || advertised?.ContainsKey("output_format") == true))
             form.Add(new StringContent("png"), "output_format");
         for (var i = 0; i < files.Images.Count; i++)
             AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");

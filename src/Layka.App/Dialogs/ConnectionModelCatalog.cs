@@ -123,7 +123,8 @@ internal sealed class ConnectionModelCatalog
             var requestedRevision = revision;
             try { await FetchAsync(lifetime); }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception error) when (error is InvalidOperationException or FormatException or HttpRequestException or OperationCanceledException or JsonException or IOException)
+            catch (Exception error) when (error is InvalidOperationException or FormatException or HttpRequestException or OperationCanceledException or
+                JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 if (requestedRevision == revision) SetCheckStatus(CheckError(error), failed: true);
             }

@@ -47,8 +47,22 @@ public sealed class DirectApiSetupTests
             {"models":[{"name":"models/gemini-nano-banana-3","supportedGenerationMethods":["generateContent"]},
                 {"name":"models/image-preview-x","outputModalities":["IMAGE"],"supportedGenerationMethods":["generateContent"]}]}
             """, timeout.Token);
+        var models = await catalog;
         Assert.Equal(["gemini-2.5-flash-image", "gemini-nano-banana-3", "image-preview-x"],
-            (await catalog).Select(model => model.Id).ToArray());
+            models.Select(model => model.Id).ToArray());
+        var api = DirectImageApi.Parse(server.Address, ImageApiProvider.Gemini);
+        var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", server.Address, "image-preview-x")
+        {
+            ApiProvider = ImageApiProvider.Gemini,
+            Task = AiTaskKind.GenerateImage,
+            ModelParameters = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>
+            {
+                [api.CredentialEndpoint.AbsoluteUri] = models.Where(model => model.Parameters != null)
+                    .ToDictionary(model => model.Id, model => model.Parameters!)
+            }
+        };
+        Assert.Contains(ImageOperationModels.DirectChoices(generator, models.Select(model => (model.Id, model.Name)), "Gemini", true),
+            choice => choice.Identifier == "image-preview-x");
     }
 
     [Theory]
