@@ -114,6 +114,75 @@ public sealed partial class ImageConnectionTests
     }
 
     [Fact]
+    public async Task BetterToken_catalog_and_images_and_chat_keep_the_literal_model_identifier()
+    {
+        var token = TestContext.Current.CancellationToken;
+        const string model = "nano-banana-3";
+        const string address = "https://bettertoken.ai/v1";
+        var api = DirectImageApi.Parse(address);
+        using var cover = Pixels.NewColor(5, 4);
+        cover.Erase(SKColors.Ivory);
+        var png = DirectImageEdit.EncodePng(cover);
+        var seen = 0;
+        using var transport = new HttpClient(new ImageRuntimeHandler(async (message, active) =>
+        {
+            Assert.Equal("fixture-key", message.Headers.Authorization?.Parameter);
+            switch (++seen)
+            {
+                case 1:
+                    Assert.Equal(HttpMethod.Get, message.Method);
+                    Assert.Equal("https://bettertoken.ai/v1/models", message.RequestUri!.AbsoluteUri);
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new { data = new[] { new
+                            { id = model, supported_endpoint_types = new[] { "openai-images", "gemini", "openai-chat" } } } })
+                    };
+                case 2:
+                    Assert.Equal(HttpMethod.Post, message.Method);
+                    Assert.Equal("/v1/images/generations", message.RequestUri!.AbsolutePath);
+                    using (var json = JsonDocument.Parse(await message.Content!.ReadAsStringAsync(active)))
+                    {
+                        var root = json.RootElement;
+                        Assert.Equal(model, root.GetProperty("model").GetString());
+                        Assert.Equal("b64_json", root.GetProperty("response_format").GetString());
+                        Assert.False(root.TryGetProperty("supported_endpoint_types", out _));
+                    }
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new { data = new[] { new { b64_json = Convert.ToBase64String(png) } } })
+                    };
+                case 3:
+                    Assert.Equal(HttpMethod.Post, message.Method);
+                    Assert.Equal("/v1/chat/completions", message.RequestUri!.AbsolutePath);
+                    using (var json = JsonDocument.Parse(await message.Content!.ReadAsStringAsync(active)))
+                    {
+                        Assert.Equal(model, json.RootElement.GetProperty("model").GetString());
+                        var config = json.RootElement.GetProperty("google").GetProperty("image_config");
+                        Assert.Equal("2K", config.GetProperty("image_size").GetString());
+                    }
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new
+                        {
+                            choices = new[] { new { message = new { content = DirectImageApi.DataUrl(png) } } }
+                        })
+                    };
+                default:
+                    throw new InvalidOperationException("Unexpected repeat.");
+            }
+        }));
+        var fields = await api.ReadModelParametersAsync(model, "fixture-key", token, transport);
+        var generator = ReviewGenerator(fields, address, model);
+        using var result = await generator.GenerateAsync("Fixture", 1024, 1024, token, "fixture-key", transport: transport);
+        Assert.Equal(SKColors.Ivory, result.GetPixel(0, 0));
+        var chat = ReviewGenerator(fields, address + "/chat/completions", model);
+        using var chatResult = await chat.GenerateAsync("Fixture", 1024, 1024, token, "fixture-key",
+            settings: new Dictionary<string, object?> { [ImageApiOptions.ResolutionSetting] = "2K" }, transport: transport);
+        Assert.Equal(SKColors.Ivory, chatResult.GetPixel(0, 0));
+        Assert.Equal(3, seen);
+    }
+
+    [Fact]
     public async Task A_chat_adapter_without_documented_dimensions_rejects_them_before_post()
     {
         var generator = ReviewGenerator(new Dictionary<string, string[]> { ["supported_endpoint_types"] = ["image-chat"],

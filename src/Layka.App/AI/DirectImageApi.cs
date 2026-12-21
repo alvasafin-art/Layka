@@ -156,7 +156,8 @@ internal sealed partial class DirectImageApi
         };
     }
 
-    internal async Task<Dictionary<string, string[]>?> ReadModelParametersAsync(string model, string key, CancellationToken token)
+    internal async Task<Dictionary<string, string[]>?> ReadModelParametersAsync(string model, string key, CancellationToken token,
+        HttpClient? transport = null)
     {
         using var client = new HttpClient(new HttpClientHandler
         {
@@ -166,7 +167,7 @@ internal sealed partial class DirectImageApi
         if (format == ImageApiProvider.Gemini && !DirectImageProtocols.IsBetterToken(this))
             request.Headers.Add("x-goog-api-key", key);
         else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var response = await client.SendAsync(request, token);
+        using var response = await (transport ?? client).SendAsync(request, token);
         if (!response.IsSuccessStatusCode) return null;
         using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
         if (json?.RootElement.ValueKind != JsonValueKind.Object ||

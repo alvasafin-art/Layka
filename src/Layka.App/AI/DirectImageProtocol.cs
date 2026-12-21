@@ -51,7 +51,7 @@ internal static class DirectImageProtocols
     };
 
     internal static DirectImageContract? Resolve(DirectImageApi api, string model, AiTaskKind task,
-        IReadOnlyDictionary<string, string[]>? advertised, bool hasInputs = false, bool masked = false)
+        IReadOnlyDictionary<string, string[]>? advertised, bool hasInputs = false, bool masked = false, bool transparent = false)
     {
         if (Denied(advertised, "image_output") || advertised?.ContainsKey("catalog_missing") == true ||
             !AllowsOperation("operations") || !AllowsOperation("configured_roles"))
@@ -106,12 +106,12 @@ internal static class DirectImageProtocols
         {
             var knownMask = model.StartsWith("gpt-image-", StringComparison.Ordinal) ||
                 model is "chatgpt-image-latest" or "dall-e-2";
-            var knownAlpha = model is "gpt-image-1" or "gpt-image-1.5" or "gpt-image-1-mini" || betterNb3;
+            var knownAlpha = model is "gpt-image-1" or "gpt-image-1.5" or "gpt-image-1-mini";
             candidates.Add(new(DirectImageProtocol.Images,
                 Edit: ImagesMethod("edits") && model is not ("dall-e-3" or "dall-e-2-hd"),
                 Generate: ImagesMethod("generations") || ImagesMethod("edits") && hasInputs,
                 Mask: !betterNano && Mask(DirectImageProtocol.Images, Offered(advertised, "mask") || knownMask),
-                Transparent: Transparency(DirectImageProtocol.Images, rgba || background == null && knownAlpha),
+                Transparent: !betterNano && Transparency(DirectImageProtocol.Images, rgba || background == null && knownAlpha),
                 Upscale: Offered(advertised, "upscale_factor"), MaskOutput: separateMask));
         }
 
@@ -138,7 +138,7 @@ internal static class DirectImageProtocols
                 References = references && !(candidate.Protocol == DirectImageProtocol.Images && model == "dall-e-2"),
                 MaskOutput = Feature("mask_output_protocols", candidate.Protocol, true) ? candidate.MaskOutput : null
             })
-            .Where(candidate => candidate.Supports(task, hasInputs, masked))
+            .Where(candidate => (!transparent || candidate.Transparent) && candidate.Supports(task, hasInputs, masked))
             .OrderByDescending(candidate => masked && candidate.Mask)
             .ThenByDescending(candidate => candidate.Protocol == baseline)
             .FirstOrDefault();

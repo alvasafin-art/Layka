@@ -87,6 +87,11 @@ public sealed partial class MainWindow
     private readonly StackPanel aiActionHost = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
     private readonly StackPanel aiVariantStrip = new() { Orientation = Orientation.Horizontal, Spacing = 4, IsVisible = false };
     private readonly ContentControl aiFloatingVariants = new() { IsVisible = false };
+    private readonly TextBlock aiMaskNotice = new()
+    {
+        Name = "AiMaskNotice", Foreground = Palette.Secondary, FontSize = 11,
+        TextWrapping = TextWrapping.Wrap, IsVisible = false
+    };
     private readonly StackPanel aiProgressHost = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private readonly Canvas aiFloatingLayer = new();
     private readonly Border aiFloatingHost = new()
@@ -183,8 +188,9 @@ public sealed partial class MainWindow
                 && ImageOperationModels.GenerationOnly(settings)?.Contains(direct.Model) == true)
                 return new(task, false, "This API model generates images only. Choose an image editing model.");
             var references = ReferencesFor(target)?.Count ?? 0;
-            var reason = direct.Availability(task, references);
             var options = AiOptions(task, PanelEngine(task));
+            var reason = direct.Availability(task, references, task == AiTaskKind.GenerativeExpand
+                ? options.ExpansionMode == AiExpansionMode.MaskedRegion : null);
             if (reason == null && direct.MaskResolutionUnavailable(task, options.ExpansionMode, options.ApiResolution, options.ApiQuality, references))
                 reason = "Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.";
             return reason == null ? AiTaskAvailability.Resolve(target, direct.PromptProfile(), task, CropExpands)
@@ -550,7 +556,7 @@ public sealed partial class MainWindow
         var bar = new AiPromptToolbar(Ui.Row(0, aiEngineCombo), Ui.Row(3, aiFloatingMore, close, run));
         aiFloatingPrompt.HorizontalAlignment = HorizontalAlignment.Stretch;
         return Ui.Column(AiGenerationControls.EditorSpacing, aiFloatingHeader, aiFloatingPrompt, promptRegionList,
-            bar, aiConnectModels, aiReferenceHost, aiFloatingVariants);
+            aiMaskNotice, bar, aiConnectModels, aiReferenceHost, aiFloatingVariants);
     }
 
     private void RefreshEditorModels()
@@ -729,6 +735,8 @@ public sealed partial class MainWindow
         var operation = aiTasks.OperationFor(session);
         var maskNotice = direct?.MaskNotice(task, fillProfile.ExpansionMode, fillProfile.ApiResolution, fillProfile.ApiQuality,
             ReferencesFor(session)?.Count ?? 0);
+        aiMaskNotice.IsVisible = expanded && hasModels && !busy && maskNotice != null;
+        aiMaskNotice.Text = maskNotice == null ? "" : Locale.T(maskNotice);
         var status = aiWarning ?? (busy ? operation?.Stage : availability.Reason ?? maskNotice)
             ?? (direct == null && DockEditorVisible && aiTasks.ConnectionState != ComfyConnectionState.Connected ? "ComfyUI · " + aiTasks.ConnectionState.ToString().ToLowerInvariant() : null) ?? (operation?.Status switch
         {

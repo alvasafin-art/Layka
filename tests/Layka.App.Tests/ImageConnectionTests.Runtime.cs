@@ -67,15 +67,7 @@ public sealed partial class ImageConnectionTests
         using var edit = await (generator with { Task = AiTaskKind.ImageEdit }).GenerateAsync("Color", 16, 16, token,
             draftKey: key, files: images, edit: true, transport: client);
         var removeBackground = generator with { Task = AiTaskKind.ObjectSelection };
-        // A standalone OpenAI Images contract also produces RGBA. Request the native transport explicitly
-        // to verify the Nano Banana imageConfig variant within the same configured origin.
-        removeBackground = removeBackground with
-        {
-            ModelParameters = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>
-            {
-                [api.CredentialEndpoint.AbsoluteUri] = new() { [generator.Model] = new() { ["supported_endpoint_types"] = ["gemini"] } }
-            }
-        };
+        Assert.Equal(DirectImageProtocol.GeminiContent, removeBackground.Contract(AiTaskKind.ObjectSelection)?.Protocol);
         using var cutout = await removeBackground.GenerateAsync("Remove background", 16, 16, token, draftKey: key, files: images,
             settings: new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" }, transport: client);
         using var mask = DirectImageUtilities.CutoutMask(cutout, token);

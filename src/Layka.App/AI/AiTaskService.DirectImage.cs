@@ -37,7 +37,8 @@ public sealed partial class AiTaskService
                 Settings = request.Settings with { Variants = 1 } };
         }
         generator = generator with { Task = request.Task };
-        var unavailable = generator.Availability(request.Task, request.ReferenceImages.Count + (request.ReferenceImage == null ? 0 : 1));
+        var unavailable = generator.Availability(request.Task, request.ReferenceImages.Count + (request.ReferenceImage == null ? 0 : 1),
+            request.Task == AiTaskKind.GenerativeExpand ? request.ExpansionMode == AiExpansionMode.MaskedRegion : null);
         if (unavailable != null) throw new InvalidOperationException(unavailable);
         if (request.Settings.Variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
         var target = editor.Session;
@@ -165,6 +166,9 @@ public sealed partial class AiTaskService
             };
             if (modelMask != null && files?.Mask == null)
                 stage = "Editing with a reference mask and local clipping…";
+            else if (nativeMask && generator.Contract(request.Task, hasReferences, masked: true)?.Protocol == DirectImageProtocol.GeminiContent &&
+                generationSettings.GetValueOrDefault("apiQuality") is string maskTier)
+                stage = string.Format(Locale.T("Editing with a native {0} mask…"), maskTier);
             var outputPixels = 0L;
             var maskPixels = outputMask == null ? 0L : (long)outputMask.Width * outputMask.Height;
             for (var i = 0; i < variants; i++)

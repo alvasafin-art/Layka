@@ -98,9 +98,10 @@ internal sealed partial class DirectImageApi
             DirectImageProtocols.Offered(advertised, "upscale_factor"))
             input["upscale_factor"] = int.Parse(factor, System.Globalization.CultureInfo.InvariantCulture);
         if (settings?.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) is "transparent" &&
-            DirectImageProtocols.Resolve(this, model, AiTaskKind.ObjectSelection, advertised) is { Transparent: true } cutout &&
+            DirectImageProtocols.Resolve(this, model, task, advertised, transparent: true) is { } cutout &&
             (protocol == null || cutout.Protocol == protocol))
             input["background"] = "transparent";
+        else if (protocol != null && input["background"]?.GetValue<string>() == "transparent") input.Remove("background");
         if (betterNano)
         {
             var tiers = new[] { "1K", "2K", "4K" };
@@ -114,6 +115,9 @@ internal sealed partial class DirectImageApi
                     NanoBanana.Model3, requested.Width, requested.Height, tiers);
             if (!DirectImageProtocols.Denied(advertised, "aspect_ratio")) input["aspect_ratio"] = NanoBanana.Aspect(width, height);
             if (!DirectImageProtocols.Denied(advertised, "response_format")) input["response_format"] = "b64_json";
+            if (model == "nano-banana-3" && !DirectImageProtocols.Denied(advertised, "background") &&
+                settings?.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) is "opaque")
+                input["background"] = "opaque";
         }
         var wireProtocol = protocol ?? (requestProvider switch
         {
@@ -205,11 +209,14 @@ internal sealed partial class DirectImageApi
     {
         if (DirectImageProtocols.Denied(advertised, "upscale_factor"))
             throw new AiOperationUnavailableException("This image API model does not offer upscaling.");
+        var selectedFactor = factor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (advertised?.GetValueOrDefault("upscale_factor") is { Length: > 0 } factors && !factors.Contains(selectedFactor))
+            throw new AiOperationUnavailableException("The image API model does not offer the requested upscale factor.");
         if (protocol == DirectImageProtocol.Polza || protocol == null && format == ImageApiProvider.Polza)
         {
             var input = new JsonObject
             {
-                ["prompt"] = "", ["upscale_factor"] = factor.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["prompt"] = "", ["upscale_factor"] = selectedFactor,
                 ["images"] = new JsonArray(new JsonObject { ["type"] = "base64", ["data"] = DataUrl(png) })
             };
             DirectImageRequestOptions.Apply(input, DirectImageProtocol.Polza, AiTaskKind.Upscale, false, executionSettings, advertised);
@@ -218,10 +225,7 @@ internal sealed partial class DirectImageApi
         }
         if (protocol != DirectImageProtocol.Images || !DirectImageProtocols.Offered(advertised, "upscale_factor"))
             throw new AiOperationUnavailableException("This image API model does not offer upscaling.");
-        var selectedFactor = factor.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (advertised!["upscale_factor"] is { Length: > 0 } factors && !factors.Contains(selectedFactor))
-            throw new AiOperationUnavailableException("The image API model does not offer the requested upscale factor.");
-        if (advertised.GetValueOrDefault("size") is { Length: > 0 } sizes &&
+        if (advertised!.GetValueOrDefault("size") is { Length: > 0 } sizes &&
             !sizes.Contains($"{width}x{height}", StringComparer.OrdinalIgnoreCase))
             throw new AiOperationUnavailableException("The image API model does not offer the requested upscale dimensions.");
         var settings = new Dictionary<string, object?>(executionSettings ?? new Dictionary<string, object?>())

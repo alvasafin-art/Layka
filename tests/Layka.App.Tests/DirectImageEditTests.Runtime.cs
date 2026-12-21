@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.AI;
 using Layka.App.AI;
+using Layka.App.Controls;
 using Layka.Editing;
 using Layka.Model;
 using Layka.Rendering;
@@ -35,7 +36,10 @@ public sealed partial class DirectImageEditTests
             app.ApplyTheme(theme);
             window.Width = width;
             window.Height = 760;
+            window.Settings.AiToolbar = false;
             window.Show();
+            var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
+            dock.SetVisible(dock.Section("AI Generation"), false);
             var model = betterToken ? "nano-banana-3" : "workshop/ink-v5";
             var address = betterToken ? "https://bettertoken.ai/v1/models" : "https://images.example.test/tenant/image/v3";
             var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", address, model)
@@ -90,6 +94,7 @@ public sealed partial class DirectImageEditTests
             window.Settings.ImageGenerationRoute = ImageGenerationRoute.DirectApi;
             window.Settings.ImageGenerationApiUrl = address;
             window.Settings.ImageGenerationApiModel = model;
+            window.Settings.ImageApiParameters = generator.ModelParameters.ToDictionary();
             var document = EditorSession.NewCanvas(320, 224, SKColors.CornflowerBlue);
             if (depth == ColorDepth.Sixteen) document.ChangeColorDepth(depth);
             document.SelectRect(new(71, 47, 197, 131));
@@ -100,7 +105,14 @@ public sealed partial class DirectImageEditTests
             window.AddSession(document);
             window.Canvas.Fit();
             var prefix = $"api-runtime-{language}-{theme}";
+            Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(window, prefix + "-before"));
+            var notice = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<TextBlock>(),
+                item => item.Name == "AiMaskNotice");
+            Assert.True(notice.IsEffectivelyVisible);
+            Assert.Equal(Locale.T("Native image masks use a matching 1K or 2K source and mask."), notice.Text);
+            Assert.True(Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Button>(),
+                item => item.Name == "AiRun").IsEnabled);
 
             using var reference = Pixels.NewColor(23, 31);
             reference.Erase(SKColors.Bisque);

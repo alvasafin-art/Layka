@@ -83,7 +83,7 @@ internal static class GeminiImageApi
         var svg = task == AiTaskKind.GenerateSvg;
         var layers = task == AiTaskKind.DecomposeImage;
         var masked = files?.Mask != null;
-        var resolution = settings?.GetValueOrDefault("apiQuality") as string;
+        var resolution = DirectImageRequestOptions.RequestedTier(settings);
         var input = new JsonArray();
         if (!upscale) input.Add(new JsonObject { ["type"] = "text", ["text"] = prompt });
         if (files is { Images.Count: > 0 })
@@ -194,6 +194,10 @@ internal static class GeminiImageApi
         IReadOnlyDictionary<string, string[]>? advertised = null, TimeSpan? requestTimeout = null)
     {
         var native = contract?.Protocol == DirectImageProtocol.GeminiContent;
+        if ((native || files?.Mask != null || task is AiTaskKind.Upscale or AiTaskKind.GenerateSvg) &&
+            (settings?.GetValueOrDefault(GeminiImageProfile.WebSearchSetting) is true ||
+                settings?.GetValueOrDefault(GeminiImageProfile.ImageSearchSetting) is true))
+            throw new AiOperationUnavailableException("This image operation does not support Gemini search options.");
         if (files?.Mask != null && DirectImageProtocols.Denied(advertised, "mask"))
             throw new AiOperationUnavailableException("The selected image transport does not accept a native mask.");
         if (files?.Mask != null || task == AiTaskKind.GenerateSvg)
@@ -220,6 +224,15 @@ internal static class GeminiImageApi
                 ["image_size"] = config["imageSize"]?.GetValue<string>() ?? "",
                 ["background"] = config["background"]?.GetValue<string>() ?? "",
                 ["aspect_ratio"] = config["aspectRatio"]?.GetValue<string>() ?? ""
+            }, advertised);
+        }
+        if (!native && payload["response_format"] is JsonObject responseImage)
+        {
+            DirectImageRequestOptions.ValidateLegacy(settings, new Dictionary<string, string>
+            {
+                ["image_size"] = responseImage["image_size"]?.GetValue<string>() ?? "",
+                ["background"] = responseImage["background"]?.GetValue<string>() ?? "",
+                ["aspect_ratio"] = responseImage["aspect_ratio"]?.GetValue<string>() ?? ""
             }, advertised);
         }
         DirectImageRequestOptions.Apply(payload, native ? DirectImageProtocol.GeminiContent : DirectImageProtocol.GeminiInteractions,

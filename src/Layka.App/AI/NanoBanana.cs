@@ -25,7 +25,8 @@ internal static class NanoBanana
     public static IReadOnlyList<string> Resolutions(string? model) => model == Model3 ? Resolutions3 : Resolutions2;
     internal const string AutoResolution = "Auto";
 
-    public static bool IsAutoResolution(string? value) => value is null or "low" or AutoResolution;
+    public static bool IsAutoResolution(string? value) => value is null or "" or "low" ||
+        value.Equals(AutoResolution, StringComparison.OrdinalIgnoreCase);
 
     internal static string[] OrderResolutionTiers(IEnumerable<string> values) => values
         .Distinct(StringComparer.Ordinal)

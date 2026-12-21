@@ -67,15 +67,15 @@ internal static class DirectImageRequestOptions
     }
 
     internal static bool IsExplicit(IReadOnlyDictionary<string, object?>? settings, string key) =>
-        settings?.GetValueOrDefault(key) is string value && value is not ("" or "auto");
+        settings?.GetValueOrDefault(key) is string { Length: > 0 } value && !value.Equals("auto", StringComparison.OrdinalIgnoreCase);
 
-    internal static string? RequestedTier(IReadOnlyDictionary<string, object?>? settings)
-    {
-        var value = settings?.GetValueOrDefault(ImageApiOptions.ResolutionSetting) as string;
-        if (IsExplicit(settings, ImageApiOptions.ResolutionSetting)) return value;
-        value = settings?.GetValueOrDefault("apiQuality") as string;
-        return NanoBanana.IsAutoResolution(value) ? null : value;
-    }
+    internal static string? RequestedTier(IReadOnlyDictionary<string, object?>? settings) =>
+        RequestedTier(settings?.GetValueOrDefault(ImageApiOptions.ResolutionSetting) as string,
+            settings?.GetValueOrDefault("apiQuality") as string);
+
+    internal static string? RequestedTier(string? resolution, string? quality) =>
+        resolution is { Length: > 0 } && !NanoBanana.IsAutoResolution(resolution) ? resolution :
+        NanoBanana.IsAutoResolution(quality) ? null : quality;
 
     internal static void ValidateTier(IReadOnlyDictionary<string, object?>? settings, IReadOnlyList<string> allowed)
     {

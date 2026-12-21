@@ -62,14 +62,14 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, 
     internal bool IsGemini => Contract(Task)?.IsGemini == true;
     internal bool IsGeminiInteractions => Contract(Task)?.Protocol == DirectImageProtocol.GeminiInteractions;
 
-    internal DirectImageContract? Contract(AiTaskKind task, bool references = false, bool? masked = null)
+    internal DirectImageContract? Contract(AiTaskKind task, bool references = false, bool? masked = null, bool transparent = false)
     {
         if (Route != ImageGenerationRoute.DirectApi ||
             ModelFamily == ImageModelFamily.Basic && IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(task)) return null;
         try
         {
             return DirectImageProtocols.Resolve(Api, Model, task, AdvertisedParameters, references,
-                masked ?? task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand);
+                masked ?? task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand, transparent);
         }
         catch (FormatException) { return null; }
     }
@@ -146,7 +146,8 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, 
     {
         Id = Id, DisplayName = HasGeminiProfile ? "Nano Banana 3" : GatewayProfileId != null ? "Nano Banana 3 · " + Api.Protocol : Label,
         ModelName = Model, ApiModel = Model,
-        Tasks = Operations.Where(task => Route != ImageGenerationRoute.DirectApi || Contract(task) != null)
+        Tasks = Operations.Where(task => Route != ImageGenerationRoute.DirectApi || Contract(task) != null ||
+            task == AiTaskKind.GenerativeExpand && Contract(task, masked: false) != null)
             .Select(task => new EngineTaskBinding { Task = task,
                 SupportsReferenceImages = task is not (AiTaskKind.DecomposeImage or AiTaskKind.Upscale) &&
                     SupportsAdvertisedReferences(task) }).ToList()

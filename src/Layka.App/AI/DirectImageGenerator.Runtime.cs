@@ -7,6 +7,24 @@ namespace Layka.App.AI;
 
 internal sealed partial record DirectImageGenerator
 {
+    internal ImageApiOptions? NativeGeminiOptions(AiTaskKind task, AiExpansionMode expansion)
+    {
+        var masked = UsesSelectionMask(task, expansion);
+        if (Contract(task, masked: masked) is not { Protocol: DirectImageProtocol.GeminiContent } contract) return null;
+        var advertised = AdvertisedParameters;
+        var fields = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (!DirectImageProtocols.Denied(advertised, "image_size") && !Model.StartsWith("gemini-2.5-flash-image", StringComparison.Ordinal))
+        {
+            var choices = masked && contract.Mask || task == AiTaskKind.GenerateSvg ? GeminiImageProfile.MaskSizes : ["1K", "2K", "4K"];
+            if (advertised?.GetValueOrDefault("image_size") is { Length: > 0 } allowed)
+                choices = choices.Where(choice => allowed.Contains(choice, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (choices.Length > 0) fields["image_size"] = choices;
+        }
+        if (contract.Transparent && task != AiTaskKind.GenerateSvg)
+            fields["background"] = advertised?.GetValueOrDefault("background") ?? GeminiImageProfile.Backgrounds;
+        return new(fields);
+    }
+
     internal string? MaskNotice(AiTaskKind task, AiExpansionMode expansion, string? resolution, string? quality, int references)
     {
         if (!UsesSelectionMask(task, expansion) || Contract(task, references > 0, masked: true) is not { } contract)
@@ -22,14 +40,14 @@ internal sealed partial record DirectImageGenerator
         int references) =>
         UsesSelectionMask(task, expansion) &&
         Contract(task, references > 0, masked: true) is { Protocol: DirectImageProtocol.GeminiContent, Mask: true } &&
-        (NanoBanana.IsAutoResolution(resolution) ? quality : resolution) is { } tier &&
-        !NanoBanana.IsAutoResolution(tier) && !GeminiImageProfile.MaskSizes.Contains(tier, StringComparer.OrdinalIgnoreCase);
+        DirectImageRequestOptions.RequestedTier(resolution, quality) is { } tier &&
+        !GeminiImageProfile.MaskSizes.Contains(tier, StringComparer.OrdinalIgnoreCase);
 
     private static bool UsesSelectionMask(AiTaskKind task, AiExpansionMode expansion) =>
         task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject ||
         task == AiTaskKind.GenerativeExpand && expansion == AiExpansionMode.MaskedRegion;
 
-    internal string? Availability(AiTaskKind task, int references = 0)
+    internal string? Availability(AiTaskKind task, int references = 0, bool? masked = null)
     {
         if (GeminiImageProfile.IsLayered(task) && Route != ImageGenerationRoute.DirectApi)
             return "Connect a model that supports the requested layered output.";
@@ -54,7 +72,7 @@ internal sealed partial record DirectImageGenerator
         try
         {
             var api = Api;
-            if (Contract(task, references > 0) == null)
+            if (Contract(task, references > 0, masked) == null)
                 return task switch
                 {
                     AiTaskKind.Upscale => "This image API model does not offer upscaling. Choose an upscaling model.",
@@ -91,8 +109,11 @@ internal sealed partial record DirectImageGenerator
             if (Route != ImageGenerationRoute.DirectApi) throw new InvalidOperationException("Choose a direct image connection.");
             if (Task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject && files?.HasMask != true)
                 throw new AiOperationUnavailableException("The selected operation requires an edit mask.");
-            var contract = Contract(Task, HasReferences(Task, files), files?.HasMask == true)
-                ?? throw new AiOperationUnavailableException("This image API model does not support the requested operation.");
+            var transparent = settings?.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) is "transparent";
+            var contract = Contract(Task, HasReferences(Task, files), files?.HasMask == true, transparent)
+                ?? throw new AiOperationUnavailableException(transparent
+                    ? "The selected image API model does not support transparent output for this operation."
+                    : "This image API model does not support the requested operation.");
             if (files?.Mask != null && !contract.Mask)
                 throw new AiOperationUnavailableException("The selected image transport does not accept a native mask.");
             if (contract.IsGemini)
@@ -121,7 +142,8 @@ internal sealed partial record DirectImageGenerator
         Action<ImageApiRate>? onCharge = null, DirectImageContract? contract = null, TimeSpan? requestTimeout = null)
     {
         var api = Api;
-        contract ??= Contract(task, HasReferences(task, files), files?.HasMask == true);
+        contract ??= Contract(task, HasReferences(task, files), files?.HasMask == true,
+            settings?.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) is "transparent");
         if (contract?.IsGemini != true) throw new AiOperationUnavailableException("The selected connection does not offer a Gemini transport for this operation.");
         var endpoint = contract.Protocol == DirectImageProtocol.GeminiContent ? api.GeminiContentEndpoint(Model)
             : api.GeminiInteractionsEndpoint();
