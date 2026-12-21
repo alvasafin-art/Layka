@@ -41,6 +41,40 @@ AI	ИИ
 AI Matting packing requires matching sRGB8 and Alpha8 inputs.	Для AI Matting нужны согласованные входные данные sRGB8 и Alpha8.
 AI Matting returned an invalid alpha value.	AI Matting вернул недопустимое значение альфа-канала.
 AI Matting returned an unexpected output grid.	AI Matting вернул неожиданную сетку пикселей.
+AI context	Контекст ИИ
+Choose a folder	Выбрать папку
+Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промптам AVS
+ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
+More AI operations	Другие операции ИИ
+Smart Mockup	Умный мокап
+Built-in Siax ×2	Встроенный Siax ×2
+Built-in Siax ×4	Встроенный Siax ×4
+Upscale via connection…	Апскейл через подключение…
+Install built-in model	Установка встроенной модели
+Model download failed	Модель не удалось скачать
+Download {0} ({1:0.0} MB) to run this operation on this device.	Скачайте {0} ({1:0.0} МБ), чтобы выполнить операцию на этом устройстве.
+Install depth model	Установить модель глубины
+Drag the light marker or direction handle on the canvas.	Перетащите маркер света или ручку направления на холсте.
+Scroll menu left	Прокрутить меню влево
+Scroll menu right	Прокрутить меню вправо
+Opening {0} requires ImageMagick 7 with support for this format. Install it in its default Program Files folder, restart Layka and reopen the file.	Для открытия {0} нужен ImageMagick 7 с поддержкой этого формата. Установите его в стандартную папку Program Files, перезапустите Layka и откройте файл снова.
+Get ImageMagick	Скачать ImageMagick
+The bundled image decoder could not load. Reinstall the complete Layka package or extract the entire Portable ZIP.	Не удалось загрузить встроенный декодер. Переустановите полную версию Layka или распакуйте весь архив Portable ZIP.
+Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile.	Редактирование идёт в RGB. Каналы CMYK доступны для предпросмотра. Для вывода CMYK без печатного ICC-профиля выберите TIFF и отключите преобразование в sRGB.
+CMYK TIFF with an opaque background and no press ICC profile.	TIFF в CMYK с непрозрачным фоном, без печатного ICC-профиля.
+This format and conversion setting export RGB.	Файл с текущими настройками будет сохранён в RGB.
+Install Photoshop scripts…	Установить скрипты Photoshop…
+Install Photoshop scripts	Установка скриптов Photoshop
+Choose the Photoshop version that should show the two Layka commands under File → Scripts.	Выберите версию Photoshop, в меню «Файл → Сценарии» которой нужны две команды Layka.
+Choose Photoshop’s Presets/Scripts folder	Выберите папку Presets/Scripts программы Photoshop
+Install Send-to-Layka and Send-layers-to-Layka in {0}?	Установить Send-to-Layka и Send-layers-to-Layka в {0}?
+Restart Photoshop, then open File → Scripts to send the active image or its layers to Layka.	Перезапустите Photoshop и откройте «Файл → Сценарии», чтобы отправить активное изображение или его слои в Layka.
+Photoshop’s Scripts folder is read-only for this account. In Photoshop, use File → Scripts → Browse and select the Layka script from the Layka installation.	У этой учётной записи нет доступа на запись в папку Scripts. В Photoshop откройте «Файл → Сценарии → Обзор» и выберите скрипт в папке Layka.
+Choose the Presets/Scripts folder inside a Photoshop installation.	Выберите папку Presets/Scripts установленной версии Photoshop.
+A Layka script already exists in this Photoshop version. Move it to a backup folder before installing.	В этой версии Photoshop уже есть скрипт Layka. Перед установкой переместите его в резервную папку.
+The Photoshop exchange cache must be a local folder without links.	Для обмена с Photoshop нужна локальная папка кэша без ссылок.
+GitHub has temporarily limited update checks. Try again after {0:g}, or open the Releases page.	GitHub временно ограничил проверку обновлений. Повторите после {0:g} или откройте страницу релизов.
+Open Releases	Открыть релизы
 AI Settings…	Настройки ИИ…
 AI Upscale	Апскейл с ИИ
 AI fine detail also examines uncertain areas at their original scale. Useful for fine mesh; slower. Compare the result at 100%.	Уточнение ИИ обрабатывает сложные границы в исходном разрешении. Для мелкой сетки потребуется больше времени. Сравните результат при масштабе 100%.
@@ -3719,37 +3753,3 @@ Support is voluntary and does not affect access to features.	Поддержка 
 A layer-based image editor for compositing and retouching.	Редактор изображений со слоями для композитинга и ретуши.
 Replace existing project?	Заменить существующий проект?
 A project already exists at {0}.	Проект по пути {0} уже существует.
-AI context	Контекст ИИ
-Choose a folder	Выбрать папку
-Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промптам AVS
-ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
-More AI operations	Другие операции ИИ
-Smart Mockup	Умный мокап
-Built-in Siax ×2	Встроенный Siax ×2
-Built-in Siax ×4	Встроенный Siax ×4
-Upscale via connection…	Апскейл через подключение…
-Install built-in model	Установка встроенной модели
-Model download failed	Модель не удалось скачать
-Download {0} ({1:0.0} MB) to run this operation on this device.	Скачайте {0} ({1:0.0} МБ), чтобы выполнить операцию на этом устройстве.
-Install depth model	Установить модель глубины
-Drag the light marker or direction handle on the canvas.	Перетащите маркер света или ручку направления на холсте.
-Scroll menu left	Прокрутить меню влево
-Scroll menu right	Прокрутить меню вправо
-Opening {0} requires ImageMagick 7 with support for this format. Install it in its default Program Files folder, restart Layka and reopen the file.	Для открытия {0} нужен ImageMagick 7 с поддержкой этого формата. Установите его в стандартную папку Program Files, перезапустите Layka и откройте файл снова.
-Get ImageMagick	Скачать ImageMagick
-The bundled image decoder could not load. Reinstall the complete Layka package or extract the entire Portable ZIP.	Не удалось загрузить встроенный декодер. Переустановите полную версию Layka или распакуйте весь архив Portable ZIP.
-Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile.	Редактирование идёт в RGB. Каналы CMYK доступны для предпросмотра. Для вывода CMYK без печатного ICC-профиля выберите TIFF и отключите преобразование в sRGB.
-CMYK TIFF with an opaque background and no press ICC profile.	TIFF в CMYK с непрозрачным фоном, без печатного ICC-профиля.
-This format and conversion setting export RGB.	Файл с текущими настройками будет сохранён в RGB.
-Install Photoshop scripts…	Установить скрипты Photoshop…
-Install Photoshop scripts	Установка скриптов Photoshop
-Choose the Photoshop version that should show the two Layka commands under File → Scripts.	Выберите версию Photoshop, в меню «Файл → Сценарии» которой нужны две команды Layka.
-Choose Photoshop’s Presets/Scripts folder	Выберите папку Presets/Scripts программы Photoshop
-Install Send-to-Layka and Send-layers-to-Layka in {0}?	Установить Send-to-Layka и Send-layers-to-Layka в {0}?
-Restart Photoshop, then open File → Scripts to send the active image or its layers to Layka.	Перезапустите Photoshop и откройте «Файл → Сценарии», чтобы отправить активное изображение или его слои в Layka.
-Photoshop’s Scripts folder is read-only for this account. In Photoshop, use File → Scripts → Browse and select the Layka script from the Layka installation.	У этой учётной записи нет доступа на запись в папку Scripts. В Photoshop откройте «Файл → Сценарии → Обзор» и выберите скрипт в папке Layka.
-Choose the Presets/Scripts folder inside a Photoshop installation.	Выберите папку Presets/Scripts установленной версии Photoshop.
-A Layka script already exists in this Photoshop version. Move it to a backup folder before installing.	В этой версии Photoshop уже есть скрипт Layka. Перед установкой переместите его в резервную папку.
-The Photoshop exchange cache must be a local folder without links.	Для обмена с Photoshop нужна локальная папка кэша без ссылок.
-GitHub has temporarily limited update checks. Try again after {0:g}, or open the Releases page.	GitHub временно ограничил проверку обновлений. Повторите после {0:g} или откройте страницу релизов.
-Open Releases	Открыть релизы

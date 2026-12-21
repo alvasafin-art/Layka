@@ -81,16 +81,21 @@ public sealed partial class MainWindow
             lines[index] = $"    var helper = new File({literal});" + (lines[index].EndsWith('\r') ? "\r" : "");
             return (Path: path, Text: string.Join('\n', lines));
         }).ToArray();
-        foreach (var item in files)
-            if (File.Exists(item.Path) && (File.GetAttributes(item.Path).HasFlag(FileAttributes.ReparsePoint) || File.ReadAllText(item.Path) != item.Text))
+        bool AlreadyInstalled(string path, string script)
+        {
+            if (!File.Exists(path)) return false;
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) || File.ReadAllText(path) != script)
                 throw new IOException("A Layka script already exists in this Photoshop version. Move it to a backup folder before installing.");
+            return true;
+        }
+        foreach (var (path, script) in files) AlreadyInstalled(path, script);
 
         var created = new List<string>();
         try
         {
             foreach (var (path, script) in files)
             {
-                if (File.Exists(path)) continue;
+                if (AlreadyInstalled(path, script)) continue;
                 using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 created.Add(path);
                 using var writer = new StreamWriter(file, new UTF8Encoding(false));

@@ -22,6 +22,7 @@ public class StudioWindow : Window
     protected IBrush CaptionBackground { get; set; } = Palette.Panel;
     private Border? frame;
     private Grid? caption;
+    private ContextMenu? captionMenu;
     private Button? minimize, maximize;
 
     public StudioWindow()
@@ -143,7 +144,45 @@ public class StudioWindow : Window
             else BeginMoveDrag(e);
             e.Handled = true;
         };
+        area.ContextRequested += (_, e) =>
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            OpenCaptionMenu(area);
+            e.Handled = true;
+        };
         return area;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || e.Key != Key.Space || e.KeyModifiers != KeyModifiers.Alt ||
+            !OperatingSystem.IsWindows() || caption == null) return;
+        OpenCaptionMenu(caption);
+        e.Handled = true;
+    }
+
+    private void OpenCaptionMenu(Control anchor)
+    {
+        captionMenu?.Close();
+        MenuItem Command(string label, bool enabled, Action action)
+        {
+            var item = new MenuItem { Header = Locale.T(label), IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            return item;
+        }
+        captionMenu = new ContextMenu
+        {
+            Items =
+            {
+                Command("Restore window", WindowState == WindowState.Maximized, ToggleMaximize),
+                Command("Minimize window", CanMinimize, () => WindowState = WindowState.Minimized),
+                Command("Maximize window", CanMaximize && WindowState == WindowState.Normal, ToggleMaximize),
+                new Separator(),
+                Command("Close", true, Close)
+            }
+        };
+        captionMenu.Open(anchor);
     }
 
     private void ToggleMaximize() =>
