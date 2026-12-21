@@ -365,7 +365,7 @@ internal static class RasterExportDialog
         return slider;
     }
 
-    private static DrawingBrush Checkerboard()
+    internal static DrawingBrush Checkerboard()
     {
         var dark = new SolidColorBrush(Color.Parse("#9FA4AC"));
         var light = new SolidColorBrush(Color.Parse("#E2E4E6"));

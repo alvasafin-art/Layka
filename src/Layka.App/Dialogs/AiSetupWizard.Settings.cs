@@ -75,17 +75,15 @@ internal sealed partial class AiSetupWizard
 #if DEBUG
     internal Control RegionSample(RegionDelivery method)
     {
-        var picture = Art("region");
-        picture.Width = 180;
-        picture.Height = 120;
+        var picture = Example("region", T("Область на изображении", "Image region"), 180);
         var box = new Grid { Width = 180, Height = 120, Children = { picture } };
         bool overlay = method == RegionDelivery.Overlay;
-        if (overlay) box.Children.Add(new Border { Margin = new Thickness(49, 4, 49, 4),
+        if (overlay) box.Children.Add(new Border { Margin = new Thickness(52, 12, 52, 12),
             BorderBrush = Brushes.Red, BorderThickness = new Thickness(2) });
         var copy = overlay ? T("Рамка будет нарисована на копии изображения.", "The frame is drawn on a copy of the image.")
             : T("В запрос передаются координаты. Изображение останется без разметки.", "The prompt includes coordinates. The image stays unmarked.");
         var legend = Ui.Column(6, Heading(T("1 · Сделать шар синим", "1 · Make the balloon blue"), 13),
-            Note(overlay ? copy : "[33, 272, 967, 728]  ·  " + copy, size: 12));
+            Note(overlay ? copy : "[100, 289, 900, 711]  ·  " + copy, size: 12));
         legend.VerticalAlignment = VerticalAlignment.Center;
         return Columns("Auto,*", box, legend);
     }
