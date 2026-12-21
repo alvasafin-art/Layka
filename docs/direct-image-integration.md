@@ -1,33 +1,10 @@
 # Совместная проверка PR #3 и #4
 
-Исходники [PR #3](https://github.com/alvasafin-art/Layka/pull/3) — `cdaa6ce90fbfe102724b9d831f84cbe22636499d`, [PR #4](https://github.com/alvasafin-art/Layka/pull/4) — `e92672150623e752f85ec48803c28cc7220b5b29`. Коммит с обновлённым патчем и инструкцией идёт следом за исходниками в PR #3.
+[PR #3](https://github.com/alvasafin-art/Layka/pull/3) содержит настройку и каталог. [PR #4](https://github.com/alvasafin-art/Layka/pull/4) основан на ветке #3 и содержит обе части. Для общей проверки используйте вершину `codex/layka-api-runtime`. Отдельный патч не нужен.
 
-Обе ветки основаны на main. Патч объединяет общие части API, сохраняет выбор BetterToken · Gemini в обоих селекторах и привязку параметров к профилю. Он применяется только к указанной паре версий и порядку веток. Стили редактора из PR #2 в это дерево не входят.
-
-Запустите из клона с двумя полученными ветками. Команды PowerShell создают отдельную временную рабочую копию. Скопируйте патч из ветки PR #3 до запуска.
+Сначала объединяйте #3 с сохранением истории коммитов, затем сверяйте базу #4 с main. После squash или rebase перепроверьте состав второго PR.
 
 ```powershell
-$setup = 'cdaa6ce90fbfe102724b9d831f84cbe22636499d'
-$runtime = 'e92672150623e752f85ec48803c28cc7220b5b29'
-$patch = (Resolve-Path docs/direct-image-integration.patch).Path
-git worktree add --detach ../layka-direct-api-review $setup
-Set-Location ../layka-direct-api-review
-git merge --no-commit --no-ff $runtime
-# Git обнаружит пересечения. Сверяем базовое дерево перед применением.
-$initial = (git merge-tree --write-tree $setup $runtime)[0]
-if ($initial -ne '7fb469b689665d3733ba7bba8db514fa85bf5edc') {
-    throw "Unexpected merge tree $initial"
-}
-git read-tree $initial
-git apply --cached --unidiff-zero --check $patch
-if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
-git apply --cached --unidiff-zero $patch
-if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
-if ((git write-tree) -ne 'fdd0b2cf5df119e40ca14f28a80557fc78e5cdd6') {
-    throw 'Resolved tree differs from the tested tree'
-}
-git checkout-index --all --force
-git diff --cached --check
 dotnet build Layka.slnx
 dotnet test Layka.slnx --no-build -m:1
 ```

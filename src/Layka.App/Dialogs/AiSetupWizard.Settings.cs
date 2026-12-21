@@ -318,8 +318,8 @@ internal sealed partial class AiSetupWizard
         if (!demo)
         {
             var presets = ProviderChoices;
-            var selectedProvider = Array.FindIndex(presets, item => item.Url.Length > 0 && endpoint.TrimEnd('/') == item.Url &&
-                item.Provider == (providerOverride ?? imageConnection?.Provider ?? destination.ImageApiProvider));
+            var selectedService = ImageApiProviders.ServiceAt(endpoint, providerOverride ?? imageConnection?.Provider ?? destination.ImageApiProvider);
+            var selectedProvider = Array.FindIndex(presets, item => item.Url == selectedService?.Address);
             if (selectedProvider < 0) selectedProvider = (providerOverride ?? imageConnection?.Provider) switch
             {
                 ImageApiProvider.OpenAiImages => 0, ImageApiProvider.Gemini => 1, _ => 2
@@ -409,7 +409,7 @@ internal sealed partial class AiSetupWizard
             var loadedScope = ImageScope();
             string? ImageScope()
             {
-                try { return ImageApi().CredentialEndpoint.AbsoluteUri + "|" + ImageApi().Provider; }
+                try { return ImageApi().CredentialEndpoint.AbsoluteUri + "|" + ImageApi().CatalogProvider; }
                 catch (FormatException) { return null; }
             }
             async Task Discover(bool debounce)

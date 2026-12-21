@@ -50,7 +50,7 @@ internal static class ImageApiCatalog
             if (next == null && Property(root, "has_more").ValueKind == JsonValueKind.True && after != null)
                 endpoint = WithQuery(api.CatalogEndpoint, "after", after);
             else if (next != null)
-                endpoint = WithQuery(api.CatalogEndpoint, api.Provider == ImageApiProvider.Gemini ? "pageToken" : "page_token", next);
+                endpoint = WithQuery(api.CatalogEndpoint, api.CatalogProvider == ImageApiProvider.Gemini ? "pageToken" : "page_token", next);
             else return models.Values.ToArray();
             if (!seen.Add(endpoint.AbsoluteUri) || models.Count == 5000) break;
         }
@@ -61,7 +61,7 @@ internal static class ImageApiCatalog
         CancellationToken token)
     {
         var list = api.CatalogEndpoint;
-        var endpoint = api.Provider switch
+        var endpoint = api.CatalogProvider switch
         {
             ImageApiProvider.Gemini => api.GeminiModelEndpoint(model),
             ImageApiProvider.OpenRouter => api.OpenRouterImageEndpoints(model),
@@ -77,7 +77,20 @@ internal static class ImageApiCatalog
             foreach (var provider in providers.EnumerateArray())
                 fields = Merge(fields, ReadParameters(provider));
         }
-        return fields;
+        return NormalizeEndpoints(api, model, fields);
+    }
+
+    // A gateway's family tag describes the catalog namespace. It is not an exhaustive
+    // list of wire protocols. Only expand it for documented models of that service.
+    internal static Dictionary<string, string[]>? NormalizeEndpoints(DirectImageApi api, string model,
+        Dictionary<string, string[]>? fields)
+    {
+        if (fields?.GetValueOrDefault(EndpointTypes) is not [var family] ||
+            ImageApiProviders.Match(api.CatalogEndpoint)?.CatalogFamily is not { } tag ||
+            !tag.Equals(family, StringComparison.OrdinalIgnoreCase) ||
+            ImageApiProviders.Describe(api, model)?.GetValueOrDefault(EndpointTypes) is not { } protocols)
+            return fields;
+        return new(fields, StringComparer.Ordinal) { [EndpointTypes] = protocols };
     }
 
     internal static Dictionary<string, string[]>? Merge(Dictionary<string, string[]>? fields,
@@ -103,7 +116,7 @@ internal static class ImageApiCatalog
         {
             if (key.Any(character => character <= ' ' || character >= 127))
                 throw new FormatException("The API key contains invalid characters. Paste the key again.");
-            if (api.Provider == ImageApiProvider.Gemini) request.Headers.Add("x-goog-api-key", key);
+            if (api.CatalogProvider == ImageApiProvider.Gemini) request.Headers.Add("x-goog-api-key", key);
             else request.Headers.Authorization = new(ImageApiProviders.Match(endpoint)?.FolderProject == true ? "Api-Key" : "Bearer", key);
         }
         using var response = await client.SendAsync(request, token);
@@ -124,11 +137,11 @@ internal static class ImageApiCatalog
 
     private static Model? ReadModel(DirectImageApi api, JsonElement row)
     {
-        var provider = api.Provider;
+        var provider = api.CatalogProvider;
         var id = String(row, "id") ?? (provider == ImageApiProvider.Gemini ? String(row, "name") : null);
         if (id == null || id.Length > 256) return null;
         if (provider == ImageApiProvider.Gemini && id.StartsWith("models/", StringComparison.Ordinal)) id = id[7..];
-        var advertised = ReadParameters(row);
+        var advertised = NormalizeEndpoints(api, id, ReadParameters(row));
         var parameters = ImageApiProviders.Describe(api, id) ?? new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (advertised != null)
             foreach (var (field, values) in advertised) parameters[field] = values;

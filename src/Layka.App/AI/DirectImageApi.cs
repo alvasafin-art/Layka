@@ -28,8 +28,12 @@ internal sealed partial class DirectImageApi
         try { return Parse(address, provider).UsesNativeMask; }
         catch (FormatException) { return false; }
     }
-    internal Uri CredentialEndpoint => Endpoint(edit: false);
-    internal Uri CatalogEndpoint => format == ImageApiProvider.Gemini ? new(baseAddress.AbsoluteUri + "/models?pageSize=1000") :
+    // A service can expose multiple generation protocols behind one model catalog and key.
+    private ImageApiProviders.Preset? SharedService => ImageApiProviders.ServiceAt(baseAddress.AbsoluteUri, format)
+        is { AlternateFormat: not null } service ? service : null;
+    internal ImageApiProvider CatalogProvider => SharedService?.Provider ?? format;
+    internal Uri CredentialEndpoint => SharedService is { } service ? new(service.Address + GenerationPath) : Endpoint(edit: false);
+    internal Uri CatalogEndpoint => CatalogProvider == ImageApiProvider.Gemini ? new(baseAddress.AbsoluteUri + "/models?pageSize=1000") :
         new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == ImageApiProvider.OpenRouter ? "/images/models" : "/models"));
     internal string Protocol => format switch
     {
@@ -95,25 +99,6 @@ internal sealed partial class DirectImageApi
             ImageApiProvider.Polza => new((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),
             _ => new(prefix + (edit ? EditPath : GenerationPath))
         };
-    }
-
-    internal async Task<Dictionary<string, string[]>?> ReadModelParametersAsync(string model, string key, CancellationToken token)
-    {
-        using var client = new HttpClient(new HttpClientHandler
-        {
-            AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(CatalogEndpoint)
-        }) { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogEndpoint);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var response = await client.SendAsync(request, token);
-        if (!response.IsSuccessStatusCode) return null;
-        using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
-        if (json?.RootElement.ValueKind != JsonValueKind.Object ||
-            !json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return null;
-        foreach (var entry in data.EnumerateArray())
-            if (TryProperty(entry, "id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() == model)
-                return ImageApiOptions.Read(entry);
-        return null;
     }
 
     internal static string DataUrl(byte[] image) => PngPrefix + Convert.ToBase64String(image);

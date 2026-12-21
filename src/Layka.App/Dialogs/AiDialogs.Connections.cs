@@ -326,11 +326,9 @@ public static partial class AiDialogs
         private bool switchingConnection;
         private string? editingScope;
 
-        private ImageApiConnection ConnectionDraft() => activeConnection with
+        private ImageApiConnection ConnectionDraft() => activeConnection.WithEndpoint(url.Text?.Trim() ?? "", apiProvider) with
         {
-            Name = displayName.Text?.Trim() ?? "", Address = url.Text?.Trim() ?? "", Provider = apiProvider,
-            ModelFamily = modelFamily, Legacy = activeConnection.Legacy &&
-                url.Text?.Trim() == activeConnection.Address && apiProvider == activeConnection.Provider
+            Name = displayName.Text?.Trim() ?? "", ModelFamily = modelFamily
         };
 
         private void RememberConnection()
@@ -342,7 +340,7 @@ public static partial class AiDialogs
             if (previous.Address.Length > 0 && (previous.Address != edited.Address || previous.Provider != edited.Provider))
             {
                 bool changed;
-                try { changed = previous.Api.Provider != edited.Api.Provider || previous.Api.CredentialEndpoint != edited.Api.CredentialEndpoint; }
+                try { changed = previous.CatalogScope(previous.Api.CredentialEndpoint) != edited.CatalogScope(edited.Api.CredentialEndpoint); }
                 catch (FormatException) { changed = true; }
                 if (changed)
                     foreach (var task in operationConnections.Where(item => item.Value == edited.Id).Select(item => item.Key))
@@ -617,7 +615,7 @@ public static partial class AiDialogs
             void PreventKeyTransfer()
             {
                 string? scope;
-                try { scope = ConnectionDraft().Api.CredentialEndpoint.AbsoluteUri + "|" + apiProvider; }
+                try { var api = ConnectionDraft().Api; scope = api.CredentialEndpoint.AbsoluteUri + "|" + api.CatalogProvider; }
                 catch (FormatException) { scope = null; }
                 if (!switchingConnection && scope != editingScope)
                 {
@@ -716,8 +714,8 @@ public static partial class AiDialogs
             bool syncingService = false;
             refreshServiceChoice = () =>
             {
-                var known = Array.FindIndex(presets, item => item.Item2.Length > 0 &&
-                    url.Text?.TrimEnd('/') == item.Item2 && apiProvider == item.Item3);
+                var service = ImageApiProviders.ServiceAt(url.Text, apiProvider);
+                var known = Array.FindIndex(presets, item => item.Url == service?.Address);
                 syncingService = true;
                 servicePicker.SelectedIndex = known >= 0 ? known : apiProvider switch
                 {

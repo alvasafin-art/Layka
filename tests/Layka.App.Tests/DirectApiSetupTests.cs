@@ -505,11 +505,13 @@ public sealed class DirectApiSetupTests
         finally { UserApiKeys.WriteSession(keyTarget, null); }
     }
 
-    [Fact]
-    public async Task BetterToken_preserves_the_literal_id_and_both_advertised_transports()
+    [Theory]
+    [InlineData(ImageApiProvider.OpenAiImages)]
+    [InlineData(ImageApiProvider.Gemini)]
+    public async Task BetterToken_preserves_the_literal_id_and_both_advertised_transports(ImageApiProvider format)
     {
         using var client = new HttpClient(new CatalogFixture());
-        var models = await ImageApiCatalog.ReadAsync(DirectImageApi.Parse("https://bettertoken.ai/v1"), "fixture-only",
+        var models = await ImageApiCatalog.ReadAsync(DirectImageApi.Parse("https://bettertoken.ai/v1", format), "fixture-only",
             TestContext.Current.CancellationToken, client);
         var model = Assert.Single(models);
         Assert.Equal("nano-banana-3", model.Id);
@@ -632,6 +634,34 @@ public sealed class DirectApiSetupTests
             window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
     }
 
+    [Fact]
+    public void Switching_transport_preserves_credential_and_catalog_only_for_the_same_gateway_and_profile()
+    {
+        const string address = "https://bettertoken.ai/v1";
+        var original = new ImageApiConnection("one", "Studio", address, ImageApiProvider.OpenAiImages);
+        var native = original.WithEndpoint(address, ImageApiProvider.Gemini);
+        var stored = System.Text.Json.JsonSerializer.Deserialize<ImageApiConnection>(
+            System.Text.Json.JsonSerializer.Serialize(native))!;
+        Assert.Equal(ImageApiProvider.Gemini, stored.Provider);
+        Assert.Equal(original.KeyTarget(original.Api.CredentialEndpoint), stored.KeyTarget(stored.Api.CredentialEndpoint));
+        Assert.Equal(original.CatalogScope(original.Api.CredentialEndpoint), stored.CatalogScope(stored.Api.CredentialEndpoint));
+        Assert.Equal(original, stored.WithEndpoint(address, original.Provider));
+        foreach (var other in new[] { stored with { Id = "two" }, stored.WithEndpoint("https://other.example/v1", stored.Provider) })
+            Assert.NotEqual(original.KeyTarget(original.Api.CredentialEndpoint), other.KeyTarget(other.Api.CredentialEndpoint));
+    }
+
+    [Theory]
+    [InlineData("https://unrelated.example/v1", "nano-banana-3", "openai")]
+    [InlineData("https://bettertoken.ai/v1", "unknown", "openai")]
+    [InlineData("https://bettertoken.ai/v1", "nano-banana-3", "openai-images")]
+    [InlineData("https://bettertoken.ai/v1", "nano-banana-3", null)]
+    public void Family_expansion_never_invents_capabilities_or_overrides_explicit_endpoints(string address, string model, string? type)
+    {
+        Dictionary<string, string[]> fields = new() { [ImageApiCatalog.EndpointTypes] = type == null ? [] : [type] };
+        var result = ImageApiCatalog.NormalizeEndpoints(DirectImageApi.Parse(address), model, fields);
+        Assert.Equal(fields[ImageApiCatalog.EndpointTypes], result![ImageApiCatalog.EndpointTypes]);
+    }
+
     private sealed class CatalogFixture : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -639,10 +669,11 @@ public sealed class DirectApiSetupTests
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("https://bettertoken.ai/v1/models", request.RequestUri!.AbsoluteUri);
             Assert.Equal("Bearer fixture-only", request.Headers.Authorization!.ToString());
+                Assert.False(request.Headers.Contains("x-goog-api-key"));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""
-                    {"data":[{"id":"nano-banana-3","supported_endpoint_types":["openai-images","gemini"]},
+                    {"data":[{"id":"nano-banana-3","supported_endpoint_types":["openai"]},
                         {"id":"studio-text","supported_endpoint_types":["openai"]}]}
                     """, Encoding.UTF8, "application/json")
             });

@@ -8,9 +8,21 @@ public sealed record ImageApiConnection(string Id, string Name, string Address, 
 {
     internal const string LegacyId = "legacy";
     internal DirectImageApi Api => DirectImageApi.Parse(Address, Provider);
-    internal string CatalogScope(Uri endpoint) => Legacy ? endpoint.AbsoluteUri : $"{Id}\n{(int)Provider}\n{endpoint.AbsoluteUri}";
+    // Preserve existing keychain targets (including profiles originally created with Gemini).
+    public ImageApiProvider? OriginalFormat { get; init; }
+    private ImageApiProvider ScopeFormat => OriginalFormat ?? Provider;
+    internal bool CanReuse(string address, ImageApiProvider format) =>
+        Address == address && (format == Provider || ImageApiProviders.ServiceAt(address, Provider)
+            is { AlternateFormat: not null } service && service.Accepts(format));
+    internal ImageApiConnection WithEndpoint(string address, ImageApiProvider format)
+    {
+        var reuse = CanReuse(address, format);
+        return this with { Address = address, Provider = format, Legacy = Legacy && reuse,
+            OriginalFormat = reuse && ScopeFormat != format ? ScopeFormat : null };
+    }
+    internal string CatalogScope(Uri endpoint) => Legacy ? endpoint.AbsoluteUri : $"{Id}\n{(int)ScopeFormat}\n{endpoint.AbsoluteUri}";
     internal string KeyTarget(Uri endpoint) => Legacy ? UserApiKeys.Target("ImageApi", endpoint) :
-        $"Layka/ImageApi/{Id}/{(int)Provider}/{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint.AbsoluteUri)))}";
+        $"Layka/ImageApi/{Id}/{(int)ScopeFormat}/{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint.AbsoluteUri)))}";
     internal string? ReadKey(Uri endpoint) => Enabled ? UserApiKeys.ReadSession(KeyTarget(endpoint)) ??
         (Legacy ? DirectImageGenerator.ReadKey(endpoint) : Settings.Persist ? UserApiKeys.Read(KeyTarget(endpoint)) : null) : null;
 
