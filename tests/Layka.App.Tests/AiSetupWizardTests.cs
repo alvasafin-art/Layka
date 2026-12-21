@@ -151,7 +151,7 @@ public class AiSetupWizardTests
     [AvaloniaFact]
     public async Task Reopening_api_retains_catalog_roles_and_keeps_credentials_out_of_fields()
     {
-        var settings = new Settings { ImageGenerationApiUrl = "https://example.org/v1", ImageApiDisplayName = "Studio" };
+        var settings = new Settings { ImageGenerationApiUrl = "http://127.0.0.1:1/v1", ImageApiDisplayName = "Studio" };
         var scope = DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri;
         settings.ImageApiCatalogs[scope] = new() { ["art"] = "Art", ["detail"] = "Detail" };
         settings.ImageApiUpscalers[scope] = ["detail"];
@@ -192,10 +192,12 @@ public class AiSetupWizardTests
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Start_api");
             Assert.True(string.IsNullOrEmpty(Find<TextBox>(dialog, "ImageServiceKey").Text));
+            Find<ToggleButton>(dialog, "ImageServiceAdvanced").IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
             Assert.False(Find<ToggleSwitch>(dialog, "EnablePromptApi").IsChecked);
             Press(dialog, "Next");
             Find<TextBox>(dialog, "ImageServiceName").Text = "Studio";
-            Find<TextBox>(dialog, "ImageServiceUrl").Text = "https://example.org/v1";
+            Find<TextBox>(dialog, "ImageServiceUrl").Text = "http://127.0.0.1:1/v1";
             Find<TextBox>(dialog, "ImageServiceKey").Text = "test-secret";
             Find<ToggleSwitch>(dialog, "EnablePromptApi").IsChecked = true;
             Find<TextBox>(dialog, "PromptModelId").Text = "text-id";

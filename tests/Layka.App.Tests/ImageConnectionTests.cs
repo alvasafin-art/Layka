@@ -381,7 +381,7 @@ public sealed class ImageConnectionTests
             while (await request.ReadLineAsync(timeout.Token) is { Length: > 0 }) { }
             var data = method?.Contains("/text/", StringComparison.Ordinal) == true
                 ? """{"data":[{"id":"text-example","supported_reasoning_efforts":["medium","high"]}]}"""
-                : """{"data":[{"id":"image-example","name":"Example image model"}]}""";
+                : """{"data":[{"id":"image-example","name":"Example image model","output_modalities":["image"]}]}""";
             var response = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n{data}");
             await stream.WriteAsync(response, timeout.Token);
             return method;
