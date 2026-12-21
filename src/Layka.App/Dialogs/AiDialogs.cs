@@ -306,13 +306,17 @@ public static partial class AiDialogs
         var directKey = new TextBox { Name = "TextApiKey", PasswordChar = '●', PlaceholderText = Locale.T("Enter a key to save or replace it") };
         var forgetDirect = false;
         var clearDirect = Ui.TextButton("Forget saved key", () => { directKey.Text = ""; forgetDirect = true; });
+        var sharedImageKey = settings.EnhancerImageConnectionId != null;
+        clearDirect.IsVisible = !sharedImageKey;
+        var sharedKeyNote = ConnectionNote(Locale.T("Manage the shared key in the image API connection."));
+        sharedKeyNote.IsVisible = sharedImageKey;
         var textCatalog = new ConnectionModelCatalog(settings.EnhancerApiCatalogs, apiUrl, directKey, apiModel, () =>
         {
             var endpoint = Assistant.ChatCompletionAssistantProvider.Endpoint(apiUrl.Text ?? "");
             return (endpoint, new Uri(endpoint.AbsoluteUri[..^"/chat/completions".Length] + "/models"));
         }, endpoint => !string.IsNullOrWhiteSpace(directKey.Text) ? directKey.Text.Trim()
-            : ((!forgetDirect && Settings.Persist ? UserApiKeys.Read(UserApiKeys.Target("Direct", endpoint)) : null)
-                ?? Environment.GetEnvironmentVariable("AVS_COMPATIBLE_API_KEY")), checkToken);
+            : (!forgetDirect && string.Equals(apiUrl.Text?.Trim(), settings.EnhancerApiUrl.Trim(), StringComparison.Ordinal)
+                ? ImageApiConnection.EnhancerKey(settings, endpoint) : null), checkToken);
         clearDirect.Click += (_, _) => textCatalog.InvalidateCheck();
         void UpdateDirectEfforts()
         {
@@ -322,9 +326,9 @@ public static partial class AiDialogs
         apiModel.TextChanged += (_, _) => UpdateDirectEfforts();
         textCatalog.CheckChanged += UpdateDirectEfforts;
         var apiFields = firstRun ? Ui.Column(12, SetupColumns(
-            SetupField("API base URL", SetupInput(apiUrl)), SetupField("API key", SetupInput(directKey))), clearDirect)
+            SetupField("API base URL", SetupInput(apiUrl)), SetupField("API key", SetupInput(directKey))), sharedKeyNote, clearDirect)
             : ApiConnectionForm(apiName, new TextBox { Text = "OpenAI Chat Completions", IsReadOnly = true },
-                apiUrl, directKey, clearDirect, textCatalog.View);
+                apiUrl, directKey, clearDirect, Ui.Column(6, sharedKeyNote, textCatalog.View));
         Locale.Tip(apiUrl, "Optional bearer key: AVS_COMPATIBLE_API_KEY");
         var serverApiFields = EnhancerFields(("Server API base URL", serverUrl), ("API mode", apiMode));
         var serverFields = Ui.Column(6, serverApiFields, serverHelp);
@@ -831,6 +835,10 @@ public static partial class AiDialogs
             target.EnhancerCodexModel = localCodex.Model.Text?.Trim() ?? "";
             target.EnhancerUseCompatibleApi = selectedProvider == "direct";
             target.EnhancerApiUrl = apiUrl.Text?.Trim() ?? "";
+            var keepsSharedKey = string.IsNullOrWhiteSpace(directKey.Text);
+            target.EnhancerImageConnectionId = keepsSharedKey ? settings.EnhancerImageConnectionId : null;
+            target.EnhancerImageCredentialScope = keepsSharedKey ? settings.EnhancerImageCredentialScope : null;
+            target.EnhancerSharedEndpoint = keepsSharedKey ? settings.EnhancerSharedEndpoint : null;
             target.EnhancerApiModel = apiModel.Text?.Trim() ?? "";
             target.EnhancerApiDisplayName = apiName.Text?.Trim() ?? "";
             target.EnhancerModel = model.SelectedItem as string ?? settings.EnhancerModel;
@@ -2221,7 +2229,7 @@ public static partial class AiDialogs
             { search.Focus(); search.SelectAll(); e.Handled = true; }
         }, RoutingStrategies.Tunnel);
         settingsDialog.Closed += (_, _) => lifetime.Cancel();
-        settingsDialog.ValidateAccept = () =>
+        settingsDialog.ValidateAcceptAsync = async () =>
         {
             if (preview) return false;
             Control field = url;
@@ -2253,11 +2261,7 @@ public static partial class AiDialogs
                 tab = 5; field = imageConnection.ApiUrl;
                 imageConnection.Validate(out field, changes);
                 launchSetup = restartSetup;
-                if (Settings.Persist)
-                {
-                    UserApiKeys.Apply(changes);
-                }
-                return true;
+                return await ApiCredentialSave.ConfirmAsync(settingsDialog, changes);
             }
             catch (Exception error)
             {

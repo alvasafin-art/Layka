@@ -279,7 +279,7 @@ internal sealed partial class AiSetupWizard
         foreach (var p in Generators.Where(p => chosen.Contains(p.Id)))
             if (p.PaidApi ? hasComfy || hasCloud : hasComfy && (installed.Contains(p.Id) || Pending(p.Id))) yield return p;
         if (hasApi)
-            foreach (var e in entries.Where(e => e.Role <= 1))
+            foreach (var e in entries.Where(e => e.Generates || e.Edits))
                 if (DirectChoiceFor("api:" + e.Id) is { } choice) yield return choice.Engine with { DisplayName = e.Name };
         if (hasCli && DirectChoiceFor("cli") is { } cli) yield return cli.Engine with { DisplayName = CodexLabel };
     }
@@ -296,12 +296,7 @@ internal sealed partial class AiSetupWizard
             foreach (var tool in Additional.Where(t => installed.Contains(t.Key) && t.Background == (task == AiTaskKind.ObjectSelection)))
                 yield return new(tool.Key, tool.Title, "ComfyUI");
         if (hasApi)
-            foreach (var e in entries.Where(e => e.Role switch
-            {
-                2 => task == AiTaskKind.Upscale, 3 => task == AiTaskKind.ObjectSelection,
-                1 => task == AiTaskKind.GenerateImage, _ => task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit ||
-                    NativeGemini(e) && task is AiTaskKind.GenerativeFill or AiTaskKind.Upscale
-            })) yield return new("api:" + e.Id, e.Name, "API · " + apiName);
+            foreach (var e in entries.Where(e => e.Roles.HasFlag(ImageModelCapabilities.ForTask(task)))) yield return new("api:" + e.Id, e.Name, "API · " + apiName);
         if (hasCli && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit) yield return new("cli", CodexLabel, "Codex CLI");
         if (task == AiTaskKind.Upscale && installed.Contains("4x NMKD Siax 200k") && tools.Contains("4x NMKD Siax 200k")) yield return new("siax", "NMKD Siax", "Layka");
         if (task == AiTaskKind.ObjectSelection) yield return new("base", "MagicTouch V2 + BiRefNet V1", "Layka");

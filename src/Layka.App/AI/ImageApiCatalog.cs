@@ -11,12 +11,20 @@ internal static class ImageApiCatalog
     internal const string ImageOutput = "image_output";
     internal const string Operations = "operations";
     internal const string ConfiguredRoles = "configured_roles";
+    internal const string MissingFromCatalog = "catalog_missing";
+    internal const string Discovered = "catalog_discovered";
 
     internal sealed record Model(string Id, string Name, bool? AcceptsImages, Dictionary<string, string[]>? Parameters,
-        ImageApiRate? Rate);
+        ImageApiRate? Rate)
+    {
+        internal bool? ProducesImages => Parameters?.GetValueOrDefault(ImageOutput)?.FirstOrDefault() switch
+        {
+            "true" => true, "false" => false, _ => null
+        };
+    }
 
     internal static async Task<Model[]> ReadAsync(DirectImageApi api, string? key, CancellationToken token,
-        HttpClient? transport = null)
+        HttpClient? transport = null, bool includeUnknown = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
@@ -33,7 +41,7 @@ internal static class ImageApiCatalog
             if (rows.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("The API returned an invalid model catalog.");
             foreach (var row in rows.EnumerateArray())
-                if (ReadModel(api, row) is { } model && models.Count < 500)
+                if (ReadModel(api, row) is { } model && (includeUnknown || model.ProducesImages == true) && models.Count < 5000)
                     models.TryAdd(model.Id, model);
 
             var next = String(root, "nextPageToken", "next_page_token");
@@ -43,7 +51,7 @@ internal static class ImageApiCatalog
             else if (next != null)
                 endpoint = WithQuery(api.CatalogEndpoint, api.Provider == ImageApiProvider.Gemini ? "pageToken" : "page_token", next);
             else return models.Values.ToArray();
-            if (!seen.Add(endpoint.AbsoluteUri) || models.Count == 500) break;
+            if (!seen.Add(endpoint.AbsoluteUri) || models.Count == 5000) break;
         }
         return models.Values.ToArray();
     }
@@ -95,7 +103,7 @@ internal static class ImageApiCatalog
             if (key.Any(character => character <= ' ' || character >= 127))
                 throw new FormatException("The API key contains invalid characters. Paste the key again.");
             if (api.Provider == ImageApiProvider.Gemini) request.Headers.Add("x-goog-api-key", key);
-            else request.Headers.Authorization = new("Bearer", key);
+            else request.Headers.Authorization = new(ImageApiProviders.Match(endpoint)?.FolderProject == true ? "Api-Key" : "Bearer", key);
         }
         using var response = await client.SendAsync(request, token);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -119,73 +127,48 @@ internal static class ImageApiCatalog
         var id = String(row, "id") ?? (provider == ImageApiProvider.Gemini ? String(row, "name") : null);
         if (id == null || id.Length > 256) return null;
         if (provider == ImageApiProvider.Gemini && id.StartsWith("models/", StringComparison.Ordinal)) id = id[7..];
-        var parameters = ReadParameters(row);
-        var knownGatewayImage = ReadServiceProfile(api, id, ref parameters);
+        var advertised = ReadParameters(row);
+        var parameters = ImageApiProviders.Describe(api, id) ?? new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (advertised != null)
+            foreach (var (field, values) in advertised) parameters[field] = values;
         var architecture = Property(row, "architecture", "capabilities");
         var output = Modality(row, architecture, "output_modalities", "outputModalities");
-        if (output == null && String(row, "type", "model_type") is { } kind)
-            output = kind.ToLowerInvariant() switch { "image" or "image_generation" => true, "text" or "embedding" => false, _ => null };
-        var input = Modality(row, architecture, "input_modalities", "inputModalities");
+        if (output == null && String(row, "type", "model_type", "kind") is { } kind)
+            output = kind.ToLowerInvariant() switch
+            {
+                "image" or "image_generation" => true,
+                "text" or "chat" or "embedding" or "video" or "audio" => false,
+                _ => null
+            };
+        output ??= Boolean(row, architecture, ImageOutput);
+        var input = Modality(row, architecture, "input_modalities", "inputModalities") ?? Boolean(row, architecture, ImageInput);
         var types = parameters?.GetValueOrDefault(EndpointTypes) ?? [];
         bool imageEndpoint = types.Any(IsImageEndpoint);
-        var leaf = id.Split('/').Last();
-        var geminiImage = provider == ImageApiProvider.Gemini && IsDocumentedGeminiImage(id);
-        // Google lists language and image models with the same generateContent method.
-        // Gemini text-to-image models served only by predict use a different request contract.
+        // Google's list contains both predict and generateContent models.
         var methods = ImageApiOptions.Strings(Property(row, "supportedGenerationMethods"));
-        if (provider == ImageApiProvider.Gemini && methods.Length > 0 && !methods.Contains("generateContent")) return null;
-        if (output == false || output != true && !imageEndpoint && !geminiImage && !knownGatewayImage &&
-            provider != ImageApiProvider.OpenRouter &&
-            !leaf.StartsWith("gpt-image-", StringComparison.Ordinal) &&
-            leaf is not ("dall-e-2" or "dall-e-3") &&
-            parameters?.GetValueOrDefault(Operations)?.Length is not > 0) return null;
-        if (provider == ImageApiProvider.OpenRouter && parameters != null && input != false)
-            input = parameters.ContainsKey("input_references");
-        if (geminiImage || knownGatewayImage ||
-            api.CatalogEndpoint.IdnHost == "api.openai.com" && leaf.StartsWith("gpt-image-", StringComparison.Ordinal)) input ??= true;
-        if (output == true && provider == ImageApiProvider.Gemini)
-            (parameters ??= new(StringComparer.Ordinal))[ImageOutput] = ["true"];
-        if (input != null)
-        {
-            parameters ??= new(StringComparer.Ordinal);
-            parameters[ImageInput] = [input.Value ? "true" : "false"];
-        }
+        if (provider == ImageApiProvider.Gemini && methods.Length > 0 && !methods.Contains("generateContent"))
+            output = false;
+        if (output == null && (imageEndpoint || provider == ImageApiProvider.OpenRouter ||
+            parameters.GetValueOrDefault(Operations)?.Length > 0)) output = true;
+        if (output != null) parameters[ImageOutput] = [output.Value ? "true" : "false"];
+        if (provider == ImageApiProvider.OpenRouter && advertised != null && input != false)
+            input ??= advertised.ContainsKey("input_references");
+        if (input != null) parameters[ImageInput] = [input.Value ? "true" : "false"];
+        else if (parameters.GetValueOrDefault(ImageInput) is { } knownInput) input = knownInput.Contains("true");
+        parameters[Discovered] = ["true"];
         return new(id, String(row, "displayName", "display_name") ??
             (provider == ImageApiProvider.Gemini ? null : String(row, "name")) ?? id,
             input, parameters, ImageApiRate.FromCatalog(row));
     }
 
-    internal static bool IsDocumentedGeminiImage(string id) => id is
-        "gemini-nano-banana-3" or "gemini-nano-banana-2.1" or "gemini-3.1-flash-image" or
-        "gemini-3.1-flash-image-preview" or "gemini-3-pro-image-preview" or "gemini-3-pro-image" or
-        "gemini-2.5-flash-image" or "gemini-2.5-flash-image-preview";
+    internal static bool IsDocumentedGeminiImage(string id) =>
+        ImageApiProviders.Services.Any(service => service.Provider == ImageApiProvider.Gemini && service.Generate.Contains(id));
 
     private static bool IsImageEndpoint(string endpoint) => endpoint.Trim().ToLowerInvariant().Replace('_', '-') is
         "image" or "images" or "openai-image" or "openai-images" or "image-generation" or "openrouter-images" or
         "images/generations" or "images/edits" or "/v1/images/generations" or "/v1/images/edits";
 
-    private static bool ReadServiceProfile(DirectImageApi api, string model, ref Dictionary<string, string[]>? metadata)
-    {
-        if (api.CatalogEndpoint.IdnHost != "bettertoken.ai" ||
-            model is not ("nano-banana-3" or "nano-banana-2.1" or "nano-banana-2" or "nano-banana-pro")) return false;
-        metadata ??= new(StringComparer.Ordinal);
-        // The gateway documents native Gemini and Images contracts for these literal aliases.
-        metadata.TryAdd(EndpointTypes, ["openai-images", "gemini"]);
-        metadata.TryAdd("image_size", ["1K", "2K", "4K"]);
-        if (model == "nano-banana-3")
-        {
-            metadata.TryAdd("background", ["auto", "opaque", "transparent"]);
-            metadata.TryAdd("aspect_ratio", ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"]);
-            metadata.TryAdd("mask_protocols", ["gemini"]);
-            metadata.TryAdd("transparent_protocols", ["gemini"]);
-            metadata.TryAdd("layers_protocols", ["gemini"]);
-            metadata.TryAdd("svg_protocols", ["gemini"]);
-            metadata.TryAdd(Operations, ["generate", "edit", "remove_background"]);
-        }
-        return true;
-    }
-
-    private static Dictionary<string, string[]>? ReadParameters(JsonElement row)
+    internal static Dictionary<string, string[]>? ReadParameters(JsonElement row)
     {
         var parameters = ImageApiOptions.Read(row);
         var caps = Property(row, "capabilities");
@@ -194,9 +177,18 @@ internal static class ImageApiCatalog
             ("mask_protocols", "maskProtocols"), ("transparent_protocols", "transparentProtocols"),
             ("layers_protocols", "layersProtocols"), ("svg_protocols", "svgProtocols") })
         {
-            var values = ImageApiOptions.Strings(Property(row, field, alt));
-            if (values.Length == 0) values = ImageApiOptions.Strings(Property(caps, field, alt));
-            if (values.Length == 0) continue;
+            var node = Property(row, field, alt);
+            if (node.ValueKind != JsonValueKind.Array) node = Property(caps, field, alt);
+            if (field == EndpointTypes && node.ValueKind != JsonValueKind.Array) node = Property(row, "endpoints");
+            if (node.ValueKind != JsonValueKind.Array) continue;
+            var values = ImageApiOptions.Strings(node);
+            if (field == Operations) values = values.Select(value => value.Replace('-', '_').ToLowerInvariant() switch
+            {
+                "generate_image" or "image_generation" => "generate",
+                "image_edit" or "edit_image" => "edit",
+                "selection" or "object_selection" or "cutout" => "remove_background",
+                _ => value.Replace('-', '_').ToLowerInvariant()
+            }).ToArray();
             (parameters ??= new(StringComparer.Ordinal))[field] = values;
         }
         return parameters;
@@ -208,6 +200,13 @@ internal static class ImageApiCatalog
         if (values.ValueKind != JsonValueKind.Array) values = Property(architecture, name, alias);
         return values.ValueKind == JsonValueKind.Array
             ? ImageApiOptions.Strings(values).Contains("image", StringComparer.OrdinalIgnoreCase) : null;
+    }
+
+    private static bool? Boolean(JsonElement row, JsonElement caps, string key)
+    {
+        var field = Property(row, key);
+        if (field.ValueKind == JsonValueKind.Undefined) field = Property(caps, key);
+        return field.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
     }
 
     private static string? String(JsonElement node, params string[] names) =>

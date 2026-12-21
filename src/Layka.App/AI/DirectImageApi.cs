@@ -144,6 +144,9 @@ internal sealed class DirectImageApi
         var parameters = options.Request(model, requested.Width, requested.Height, settings);
         var input = new JsonObject { ["prompt"] = prompt };
         foreach (var (field, value) in parameters) input[field] = value;
+        ImageApiFields.Apply(input, settings, advertised, files is { Images.Count: > 0 });
+        var service = ImageApiProviders.Match(CatalogEndpoint);
+        if (ImageApiProviders.IsInlineResult(service)) input["response_format"] = "b64_json";
         if (format == ImageApiProvider.OpenRouter || format == ImageApiProvider.Polza && (nano || files is { Images.Count: > 0 }))
         {
             if (!hasOptions && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
@@ -161,13 +164,13 @@ internal sealed class DirectImageApi
             input["model"] = model;
             return JsonContent.Create(input);
         }
-        if (!hasOptions && !input.ContainsKey("size")) input["size"] = size;
+        if (!hasOptions && !input.ContainsKey("size") && (service?.Parameters == null || service.Parameters.Contains("size"))) input["size"] = size;
         if (files is not { Images.Count: > 0 })
         {
             input["model"] = model;
-            if (!hasOptions || advertised?.ContainsKey("n") == true) input["n"] = 1;
+            if (!hasOptions && service?.Parameters?.Contains("n") != false || advertised?.ContainsKey("n") == true) input["n"] = 1;
             if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
-            else if (!input.ContainsKey("output_format") && (!hasOptions || advertised?.ContainsKey("output_format") == true))
+            else if (!input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
                 input["output_format"] = "png";
             return JsonContent.Create(input);
         }
@@ -175,8 +178,8 @@ internal sealed class DirectImageApi
         var form = new MultipartFormDataContent();
         form.Add(new StringContent(model), "model");
         foreach (var (field, value) in input)
-            if (value?.GetValue<string>() is { } text) form.Add(new StringContent(text), field);
-        if (!input.ContainsKey("output_format") && (!hasOptions || advertised?.ContainsKey("output_format") == true))
+            if (value != null) form.Add(new StringContent(value is JsonValue node && node.TryGetValue<string>(out var text) ? text : value.ToJsonString()), field);
+        if (!input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
             form.Add(new StringContent("png"), "output_format");
         for (var i = 0; i < files.Images.Count; i++)
             AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");
@@ -194,12 +197,13 @@ internal sealed class DirectImageApi
     internal async Task<SKBitmap> GenerateAsync(string key, string model, string prompt, int width, int height, DirectImageFiles? files,
         CancellationToken token, Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
         IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
-        (int Width, int Height)? target = null)
+        (int Width, int Height)? target = null, HttpClient? transport = null)
     {
         var nano = GeminiImageProfile.GatewayEngineId(format) != null && GeminiImageProfile.IsNanoBanana3Model(model);
         var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nano;
         return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target),
-            token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes);
+            token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes, transport,
+            ImageApiProviders.Project(ImageApiProviders.Match(CatalogEndpoint), model));
     }
 
     internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token, IProgress<TransferProgress>? progress = null) =>
@@ -216,21 +220,23 @@ internal sealed class DirectImageApi
 
     private async Task<SKBitmap> GenerateAsync(string key, bool edit, HttpContent body, CancellationToken token,
         Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
-        int maximumBytes = MaximumResponseBytes)
+        int maximumBytes = MaximumResponseBytes, HttpClient? transport = null, string? project = null)
     {
         var endpoint = Endpoint(edit);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = progress == null ? body : new MeasuredHttpContent(body, progress, "Waiting for image provider…")
         };
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(endpoint) })
+        using var ownedClient = transport == null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(endpoint) })
         {
             MaxResponseContentBufferSize = maximumBytes,
             Timeout = Timeout.InfiniteTimeSpan
-        };
+        } : null;
+        var client = transport ?? ownedClient!;
         try
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+            request.Headers.Authorization = new AuthenticationHeaderValue(project == null ? "Bearer" : "Api-Key", key.Trim());
+            if (project != null) request.Headers.Add("OpenAI-Project", project);
             using var json = await SendAsync(client, request, token, progress, maximumBytes);
             if (format == ImageApiProvider.Polza && edit)
                 return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress, maximumBytes);
@@ -297,7 +303,10 @@ internal sealed class DirectImageApi
     private async Task<SKBitmap> ReadImageAsync(HttpClient client, JsonElement response, CancellationToken token,
         IProgress<TransferProgress>? progress, int maximumBytes)
     {
-        if (!TryProperty(response, "data", out var entry)) throw new InvalidDataException("The image API returned no image.");
+        var resultArray = ImageApiProviders.Match(CatalogEndpoint)?.ResultArray;
+        if (!TryProperty(response, "data", out var entry) &&
+            (resultArray == null || !TryProperty(response, resultArray, out entry)))
+            throw new InvalidDataException("The image API returned no image.");
         if (entry.ValueKind == JsonValueKind.Array)
         {
             if (entry.GetArrayLength() != 1) throw new InvalidDataException("The image API did not return exactly one image.");
@@ -325,6 +334,7 @@ internal sealed class DirectImageApi
         if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
         var sameOrigin = uri.GetLeftPart(UriPartial.Authority) == baseAddress.GetLeftPart(UriPartial.Authority);
         if (sameOrigin) return true;
+        if (uri.Scheme == "https" && uri.IsDefaultPort && ImageApiProviders.Match(CatalogEndpoint)?.ResultHost == uri.IdnHost) return true;
         return format == ImageApiProvider.Polza && uri.Scheme == "https" && uri.IsDefaultPort
             && uri.IdnHost is "storage.polza.ai" or "s3.polza.ai" or "cdn.polza.ai";
     }

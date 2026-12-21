@@ -1287,6 +1287,7 @@ public sealed partial class MainWindow
                 [ImageApiOptions.ReasoningSetting] = profile.ApiReasoning,
                 [ImageApiOptions.AspectSetting] = profile.ApiAspect,
                 [ImageApiOptions.FormatSetting] = profile.ApiOutputFormat,
+                [ImageApiFields.Setting] = profile.ApiProviderFields,
                 [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode,
                 [GeminiImageProfile.BackgroundSetting] = profile.NanoBananaBackground,
                 [GeminiImageProfile.WebSearchSetting] = profile.GeminiWebSearch,

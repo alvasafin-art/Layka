@@ -38,13 +38,13 @@ public sealed class DirectApiSetupTests
         using var timeout = Timeout();
         var catalog = ImageApiCatalog.ReadAsync(DirectImageApi.Parse(server.Address, ImageApiProvider.Gemini), "test-google", timeout.Token);
         await server.Reply("GET /proxy/v1beta/models?pageSize=1000", "x-goog-api-key", "test-google", """
-            {"models":[{"name":"models/gemini-2.5-flash-image","supportedGenerationMethods":["generateContent"]},
+            {"models":[{"name":"models/gemini-2.5-flash-image","outputModalities":["IMAGE"],"supportedGenerationMethods":["generateContent"]},
                 {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
                 {"name":"models/imagen-test","outputModalities":["IMAGE"],"supportedGenerationMethods":["predict"]}],
               "nextPageToken":"a+b"}
             """, timeout.Token);
         await server.Reply("GET /proxy/v1beta/models?pageSize=1000&pageToken=a%2Bb", "x-goog-api-key", "test-google", """
-            {"models":[{"name":"models/gemini-nano-banana-3","supportedGenerationMethods":["generateContent"]},
+            {"models":[{"name":"models/gemini-nano-banana-3","outputModalities":["IMAGE"],"supportedGenerationMethods":["generateContent"]},
                 {"name":"models/image-preview-x","outputModalities":["IMAGE"],"supportedGenerationMethods":["generateContent"]}]}
             """, timeout.Token);
         var models = await catalog;
@@ -113,7 +113,8 @@ public sealed class DirectApiSetupTests
             Assert.Equal(1, await fastRequest);
             release.SetResult();
             Assert.Equal(0, await slowRequest);
-            Assert.Equal("current", Assert.Single(catalog.Models).Id);
+            Assert.Empty(catalog.Models);
+            Assert.Equal("current", Assert.Single(catalog.Detected).Id);
         }
         finally
         {
@@ -240,7 +241,7 @@ public sealed class DirectApiSetupTests
 
     [AvaloniaTheory]
     [InlineData("en", EditorTheme.Classic, 900)]
-    [InlineData("ru", EditorTheme.LightNeutral, 820)]
+    [InlineData("ru", EditorTheme.LightNeutral, 760)]
     public async Task Clean_setup_recovers_after_catalog_failure_and_stages_graphic_model_roles(string language, EditorTheme theme, int width)
     {
         using var failed = new Server("/old/v1");
@@ -272,15 +273,32 @@ public sealed class DirectApiSetupTests
             await ready.Reply("GET /gateway/v1/models", "Authorization", "Bearer test-new", """
                 {"data":[{"id":"nano-banana-3","display_name":"Nano Banana 3","supported_endpoint_types":["openai-images","gemini"],
                     "capabilities":{"output_modalities":["image"],"input_modalities":["text","image"],
-                    "operations":["upscale","remove_background"]},
-                    "supported_parameters":{"quality":{"enum":["good","best"]},"size":["1024x1024"],"output_format":["png","webp"]}},
-                    {"id":"ordinary-text","output_modalities":["text"]}]}
+                    "operations":["generate","edit","upscale","remove_background"]},
+                    "supported_parameters":{"upscale_factor":[2,4],"quality":{"enum":["good","best"]},"size":["1024x1024"],"output_format":["png","webp"]}},
+                    {"id":"ordinary-text","output_modalities":["text"]},{"id":"experimental-asset","name":"Experimental asset"}]}
                 """, timeout.Token);
+            await WaitFor(() => Find<Button>("UseRecommendedModels").IsEffectivelyVisible);
+            Snapshot("recommendations");
+            Press("ChooseImageModels");
+            var chooser = Assert.Single(window.OwnedWindows);
+            var search = chooser.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageCatalogSearch");
+            search.Text = "experimental";
+            var matches = chooser.GetVisualDescendants().OfType<ListBox>().Single(box => box.Name == "ImageCatalogResults");
+            matches.SelectedIndex = 0;
+            Assert.True(Screenshots.Save(chooser, $"direct-setup-{language}-{theme}-selection"));
+            chooser.Close(false);
+            Dispatcher.UIThread.RunJobs();
+            Press("UseRecommendedModels");
             await WaitFor(() => window.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Nano Banana 3"));
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), label => label.Text?.Contains("ordinary-text") == true);
             Snapshot("ready");
             Press("Next");
             Assert.True(string.IsNullOrEmpty(settings.ImageGenerationApiUrl));
+            Press("Next");
+            Press("Finish");
+            await WaitFor(() => !window.IsVisible);
+            Assert.Equal("nano-banana-3", DirectImageGenerator.For(settings, AiTaskKind.GenerateImage).Model);
+            Assert.Equal("nano-banana-3", DirectImageGenerator.For(settings, AiTaskKind.ImageEdit).Model);
         }
         finally
         {

@@ -140,8 +140,10 @@ public sealed partial class AiTaskService
         using var client = new HttpClient(new HttpClientHandler { UseProxy = !endpoint.IsLoopback, AllowAutoRedirect = false })
             { Timeout = TimeSpan.FromMinutes(5) };
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        if ((draftKey ?? (Settings.Persist ? UserApiKeys.Read(UserApiKeys.Target("Direct", endpoint)) : null) ?? Environment.GetEnvironmentVariable("AVS_COMPATIBLE_API_KEY")) is { Length: > 0 } key)
+        if ((draftKey ?? ImageApiConnection.EnhancerKey(settings, endpoint)) is { Length: > 0 } key)
             request.Headers.Authorization = new("Bearer", key);
+        else if (settings.EnhancerImageConnectionId != null)
+            throw new InvalidOperationException("The shared image API key is unavailable. Update the connection in AI Settings.");
         var payload = new Dictionary<string, object> { ["model"] = settings.EnhancerApiModel.Trim(),
             ["max_tokens"] = Math.Clamp(settings.EnhancerMaxTokens, 16, 16384),
             ["messages"] = new[] { new { role = "system", content = instructions }, new { role = "user", content = message } } };

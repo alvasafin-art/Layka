@@ -152,7 +152,7 @@ public class AuditDb5UiTests
             Find<ToggleButton>(dialog,"ImageServiceAdvanced").IsChecked = true;
             Press(dialog,"AddById");
             Find<TextBox>(dialog,"ApiId").Text="new";
-            Find<ComboBox>(dialog,"ApiRole").SelectedIndex=1;
+            Find<CheckBox>(dialog,"ApiRoleEdit").IsChecked = false;
             Press(dialog,"AddModel");
             Press(dialog,"Next");
             Press(dialog,"Next");

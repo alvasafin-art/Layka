@@ -272,6 +272,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         // The provider's live model check runs when the operation starts.
         try
         {
+            if (Route == ImageGenerationRoute.DirectApi && !ImageModelCapabilities.IsAvailable(this, task))
+                return "This operation is unavailable for the selected model. Choose another model in AI Settings.";
             if (UsesGeminiProtocol && !HasGeminiImageOutput)
                 return "Choose a Gemini model that supports image output.";
             return string.IsNullOrWhiteSpace(ConnectionKey(Api.CredentialEndpoint))
@@ -291,6 +293,9 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
         try
         {
+            if (Route == ImageGenerationRoute.DirectApi &&
+                !ImageModelCapabilities.IsAvailable(this, edit && Task == AiTaskKind.GenerateImage ? AiTaskKind.ImageEdit : Task))
+                throw new InvalidOperationException("This operation is unavailable for the selected model. Choose another model in AI Settings.");
             var gateway = GatewayProfileId != null;
             var (requestWidth, requestHeight) = edit || gateway ? (width, height) : GenerationSize(width, height);
             if (Route == ImageGenerationRoute.LocalCodex)

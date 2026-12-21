@@ -322,9 +322,8 @@ public static partial class AiDialogs
         private readonly List<ImageApiConnection> connections;
         private readonly Dictionary<AiTaskKind, string> operationConnections;
         private readonly Dictionary<string, string?> stagedKeys = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, string?> stagedSessions = new(StringComparer.Ordinal);
         private ImageApiConnection activeConnection;
-        private bool switchingConnection, sessionOnly;
+        private bool switchingConnection;
         private string? editingScope;
 
         private ImageApiConnection ConnectionDraft() => activeConnection with
@@ -357,7 +356,6 @@ public static partial class AiDialogs
             var target = connection.KeyTarget(endpoint);
             if (connection.Id == activeConnection.Id && !string.IsNullOrWhiteSpace(key.Text)) return key.Text.Trim();
             if (connection.Id == activeConnection.Id && forgetKey) return null;
-            if (stagedSessions.TryGetValue(target, out var session) && session != null) return session;
             if (stagedKeys.TryGetValue(target, out var pending)) return pending;
             return connection.ReadKey(endpoint);
         }
@@ -368,12 +366,7 @@ public static partial class AiDialogs
             if (!forgetKey && string.IsNullOrEmpty(value)) return;
             var connection = ConnectionDraft();
             var target = connection.KeyTarget(connection.Api.CredentialEndpoint);
-            if (sessionOnly && !string.IsNullOrEmpty(value)) stagedSessions[target] = value;
-            else
-            {
-                stagedKeys[target] = string.IsNullOrEmpty(value) ? null : value;
-                stagedSessions[target] = null;
-            }
+            stagedKeys[target] = string.IsNullOrEmpty(value) ? null : value;
         }
         internal StackPanel View { get; }
         internal Control ApiUrl => url;
@@ -552,7 +545,7 @@ public static partial class AiDialogs
                 lifetime, images: true, compactSetup: firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
                 savedCutouts: settings.ImageApiCutouts, savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates,
                 savedImageParameters: settings.ImageApiParameters, imageApi: () => ConnectionDraft().Api,
-                catalogScope: endpoint => ConnectionDraft().CatalogScope(endpoint));
+                catalogScope: endpoint => ConnectionDraft().CatalogScope(endpoint), engines: service.Engines);
             void ForgetKey()
             {
                 forgetKey = true;
@@ -611,7 +604,6 @@ public static partial class AiDialogs
                 ? "Запросы оплачиваются отдельно по тарифам подключённого API-провайдера."
                 : "Your connected API provider bills requests separately at its own rates.");
             var profilePicker = new ContentControl();
-            var sessionToggle = Ui.Switch("Session key", false, value => sessionOnly = value);
             var enabledToggle = Ui.Switch("Enable connection", activeConnection.Enabled, value =>
             {
                 activeConnection = activeConnection with { Enabled = value };
@@ -637,7 +629,6 @@ public static partial class AiDialogs
                 modelFamily = connection.ModelFamily;
                 key.Text = "";
                 forgetKey = false;
-                sessionToggle.IsChecked = sessionOnly = false;
                 enabledToggle.IsChecked = connection.Enabled;
                 displayName.Text = connection.Name;
                 url.Text = connection.Address;
@@ -685,7 +676,7 @@ public static partial class AiDialogs
                     try
                     {
                         var target = connection.KeyTarget(connection.Api.CredentialEndpoint);
-                        stagedKeys[target] = stagedSessions[target] = null;
+                        stagedKeys[target] = null;
                     }
                     catch (FormatException) { }
                 }
@@ -703,18 +694,41 @@ public static partial class AiDialogs
                 PreventKeyTransfer();
                 catalog.SelectEndpoint();
             };
+            var presets = new[]
+            {
+                (Locale.T("OpenAI-compatible"), "", ImageApiProvider.OpenAiImages),
+                (Locale.T("Gemini-compatible"), "", ImageApiProvider.Gemini),
+                (Locale.T("Custom API"), "", ImageApiProvider.Automatic)
+            }.Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider))).ToArray();
+            var addressField = StudioSettingsLayout.SetupField("API base URL", StudioSettingsLayout.SetupInput(url));
+            var editAddress = StudioSettingsLayout.SetupLink("Change API URL", () => addressField.IsVisible = true);
+            var servicePicker = new ComboBox { Name = "ImageConnectionService", ItemsSource = presets.Select(item => item.Item1).ToArray() };
+            servicePicker.SelectionChanged += (_, _) =>
+            {
+                if (servicePicker.SelectedIndex < 0) return;
+                var preset = presets[servicePicker.SelectedIndex];
+                key.Text = "";
+                forgetKey = false;
+                providerPicker.SelectedIndex = (int)preset.Item3;
+                displayName.Text = preset.Item2.Length > 0 ? preset.Item1 : "";
+                url.Text = preset.Item2;
+                addressField.IsVisible = preset.Item2.Length == 0;
+                editAddress.IsVisible = !addressField.IsVisible;
+                catalog.SelectEndpoint();
+                RefreshProtocol();
+            };
             var profileActions = new WrapPanel { ItemSpacing = 8, LineSpacing = 4, Children = { create, remove, enabledToggle } };
             var api = firstRun ? Ui.Column(9, connectionProfile, StudioSettingsLayout.SetupColumns(
                     StudioSettingsLayout.SetupField("Base URL", StudioSettingsLayout.SetupInput(url)),
                     StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), billing, catalog.View)
-                : Ui.Column(14, profilePicker, profileActions,
+                : Ui.Column(14, profilePicker, profileActions, StudioSettingsLayout.SetupField("Service", StudioSettingsLayout.SetupInput(servicePicker)),
                     StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
                         StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
-                    StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("API base URL", StudioSettingsLayout.SetupInput(url)),
-                        StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))),
+                    StudioSettingsLayout.SetupColumns(addressField, StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))),
+                    editAddress,
                     billing,
                     StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Провайдер и профиль модели" : "Provider and model profile",
-                        Ui.Column(10, connectionProfile, sessionToggle, forget), out _),
+                        Ui.Column(10, connectionProfile, forget), out _),
                     catalog.View,
                     ConnectionNote(Locale.T("Assign models on the Operations page.")));
 
@@ -1038,7 +1052,6 @@ public static partial class AiDialogs
             settings.ImageOperationApiConnections = new(operationConnections);
             settings.ImageApiConnections = connections.Where(item => item.Address.Length > 0).ToList();
             settings.ImageApiConnectionsConfigured = true;
-            foreach (var (target, value) in stagedSessions) UserApiKeys.WriteSession(target, value);
             settings.ImageApiCatalogs = catalog.Save();
             settings.ImageApiGenerationOnly = catalog.SaveImageCapabilities();
             settings.ImageApiUpscalers = catalog.SaveUpscalers();

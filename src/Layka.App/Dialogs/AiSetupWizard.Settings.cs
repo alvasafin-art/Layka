@@ -60,30 +60,25 @@ internal sealed partial class AiSetupWizard
         heading.VerticalAlignment = VerticalAlignment.Center;
         return Ui.Column(11, Columns("*,Auto", heading, enable), fields);
     }
-    private sealed record Entry(string Id, string Name, int Role, bool Upscale = false, bool Cutout = false)
+    private sealed record Entry(string Id, string Name, ImageModelRoles Roles)
     {
-        internal bool Generates => Role <= 1;
-        internal bool Edits => Role == 0;
-        internal bool Scales => Upscale || Role == 2;
-        internal bool RemovesBackground => Cutout || Role == 3;
+        internal bool Generates => Roles.HasFlag(ImageModelRoles.Generate);
+        internal bool Edits => Roles.HasFlag(ImageModelRoles.Edit);
+        internal bool Scales => Roles.HasFlag(ImageModelRoles.Upscale);
+        internal bool RemovesBackground => Roles.HasFlag(ImageModelRoles.Cutout);
     }
     private readonly Dictionary<string, ImageApiCatalog.Model> discoveredImages = new(StringComparer.Ordinal);
-    private bool sessionImageKey;
     private ImageApiConnection? imageConnection;
-    private static readonly (string Name, string Url, ImageApiProvider Provider)[] ProviderChoices =
-    [
-        ("", "", ImageApiProvider.Automatic),
-        ("BetterToken", "https://bettertoken.ai/v1", ImageApiProvider.Automatic),
-        ("OpenAI", "https://api.openai.com/v1", ImageApiProvider.OpenAiImages),
-        ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta", ImageApiProvider.Gemini),
-        ("OpenRouter", "https://openrouter.ai/api/v1", ImageApiProvider.OpenRouter),
-        ("Polza AI", "https://polza.ai/api/v1", ImageApiProvider.Polza)
-    ];
+    private static (string Name, string Url, ImageApiProvider Provider)[] ProviderChoices =>
+        new[] { (T("Совместимый с OpenAI", "OpenAI-compatible"), "", ImageApiProvider.OpenAiImages),
+            (T("Совместимый с Gemini", "Gemini-compatible"), "", ImageApiProvider.Gemini),
+            (T("Свой API", "Custom API"), "", ImageApiProvider.Automatic) }
+            .Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider))).ToArray();
     private static readonly (string Provider, string Url, Entry Model)[] Samples =
     [
-        ("OpenRouter", "https://openrouter.ai/api/v1", new("google/gemini-nano-banana-3", "Nano Banana 3", 0)),
-        ("OpenAI", "https://api.openai.com/v1", new("gpt-image-2", "GPT Image", 0)),
-        ("Google Gemini", "https://generativelanguage.googleapis.com", new("gemini-nano-banana-3", "Nano Banana 3", 0))
+        ("OpenRouter", "https://openrouter.ai/api/v1", new("google/gemini-nano-banana-3", "Nano Banana 3", ImageModelRoles.Generate | ImageModelRoles.Edit)),
+        ("OpenAI", "https://api.openai.com/v1", new("gpt-image-2", "GPT Image", ImageModelRoles.Generate | ImageModelRoles.Edit)),
+        ("Google Gemini", "https://generativelanguage.googleapis.com", new("gemini-nano-banana-3", "Nano Banana 3", ImageModelRoles.Generate | ImageModelRoles.Edit))
     ];
     private readonly List<Entry> entries = [];
     private bool NativeGemini(Entry e) => protocol == 2 && e.Id == Samples[2].Model.Id &&
@@ -126,18 +121,16 @@ internal sealed partial class AiSetupWizard
     {
         editingEntry = false;
         var models = Ui.Column(22);
-        var roles = new[] { T("Создание и редактирование", "Generate and edit"), T("Только создание", "Generate only"),
-            T("Апскейл", "Upscale"), T("Выделение и отделение от фона", "Selection and background removal") };
+
         var id = Input(demo ? "studio/image-v2" : "", "provider/model-id", _ => {});
         var alias = Input(demo ? T("Моя модель", "My model") : "", T("Название в Layka", "Name in Layka"), _ => {});
-        var role = Pick(roles, 0, _ => {});
+        var roleHost = new ContentControl { Name = "ApiRoles" };
+        ImageModelRoles selectedRoles = ImageModelRoles.None;
         var warning = Note("", Palette.SettingsWarningText, 12);
         warning.IsVisible = false;
         alias.Name = "ApiAlias";
         id.Name = "ApiId";
-        role.Name = "ApiRole";
-        var upside = new CheckBox { Content = T("Также апскейл", "Also upscale") };
-        var cutout = new CheckBox { Content = T("Также удаление фона", "Also remove background") };
+
         Entry? editing = null;
         var add = Ui.Column(16);
         add.IsVisible = false;
@@ -148,9 +141,11 @@ internal sealed partial class AiSetupWizard
             editing = entry;
             alias.Text = entry?.Name ?? (demo ? T("Моя модель", "My model") : "");
             id.Text = entry?.Id ?? (demo ? "studio/image-v2" : "");
-            role.SelectedIndex = entry?.Role ?? 0;
-            upside.IsChecked = entry?.Upscale == true;
-            cutout.IsChecked = entry?.Cutout == true;
+            selectedRoles = entry?.Roles ?? (ImageModelRoles.Generate | ImageModelRoles.Edit);
+            roleHost.Content = ImageApiModelPicker.RolePicker("ApiRole", selectedRoles,
+                role => entry != null && discoveredImages.TryGetValue(entry.Id, out var item)
+                    ? ImageModelCapabilities.Supports(item.Parameters, ImageApi().Provider, role) : null,
+                roles => selectedRoles = roles);
             warning.IsVisible = false;
             add.IsVisible = true;
             if (!inSettings && wizard.WindowState == WindowState.Normal && Math.Abs(wizard.Height - lastHeight) < 2 && lastHeight < 720)
@@ -187,11 +182,10 @@ internal sealed partial class AiSetupWizard
                     Refresh();
                 });
                 var row = Columns("*,Auto,Auto", Ui.Column(6, Heading(entry.Name, 14),
-                    Note(entry.Id + "   ·   " + roles[entry.Role] +
-                        (entry.Upscale ? T("   ·   Апскейл", "   ·   Upscale") : "") +
-                        (entry.Cutout ? T("   ·   Удаление фона", "   ·   Remove background") : "") +
+                    Note(string.Join(" · ", new[] { entry.Id }.Concat(ImageModelCapabilities.RoleFields
+                        .Where(item => entry.Roles.HasFlag(item.Role)).Select(item => Locale.T(item.Label)))) +
                         (discoveredImages.TryGetValue(entry.Id, out var item) && item.AcceptsImages == null
-                            ? T("   ·   Поддержка референсов не заявлена", "   ·   Reference support unspecified") : ""), size: 12)), edit, remove);
+                            ? T(" · Поддержка референсов не заявлена", " · Reference support unspecified") : ""), size: 12)), edit, remove);
                 row.ColumnSpacing = 20;
                 models.Children.Add(row);
             }
@@ -205,7 +199,7 @@ internal sealed partial class AiSetupWizard
         open.Name = "AddById";
         add.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) open.IsVisible = !add.IsVisible; };
         add.Children.Add(SetupColumns(Field(T("Название в Layka", "Name in Layka"), alias), Field(T("Идентификатор модели", "Model ID"), id)));
-        add.Children.Add(Field(T("Поддерживаемые операции", "Supported operations"), Ui.Column(6, role, upside, cutout)));
+        add.Children.Add(Field(T("Поддерживаемые операции", "Supported operations"), roleHost));
         add.Children.Add(Note(T("Проверьте возможности модели у сервиса. Для апскейла и удаления фона нужен совместимый формат запроса.",
             "Check the provider’s model capabilities. Upscaling and background removal require compatible requests."), size: 12));
         add.Children.Add(warning);
@@ -219,8 +213,7 @@ internal sealed partial class AiSetupWizard
                 warning.IsVisible = true;
                 return;
             }
-            var updated = new Entry(key, label.Length == 0 ? key : label, role.SelectedIndex,
-                upside.IsChecked == true, cutout.IsChecked == true);
+            var updated = new Entry(key, label.Length == 0 ? key : label, selectedRoles);
             if (editing is { } previous)
             {
                 entries[entries.IndexOf(previous)] = updated;
@@ -286,16 +279,24 @@ internal sealed partial class AiSetupWizard
         var keyField = Field(T("Ключ API", "API key"), keyInput);
         if (!demo)
         {
-            var providerNames = ProviderChoices.Select(item => item.Name.Length == 0 ? T("Свой API", "Custom API") : item.Name).ToArray();
-            var selectedProvider = Array.FindIndex(ProviderChoices, item => item.Url.Length > 0 &&
-                endpoint.TrimEnd('/') == item.Url);
-            var provider = Pick(providerNames, Math.Max(0, selectedProvider), index =>
+            var presets = ProviderChoices;
+            var selectedProvider = Array.FindIndex(presets, item => item.Url.Length > 0 && endpoint.TrimEnd('/') == item.Url);
+            if (selectedProvider < 0) selectedProvider = 2;
+            var editAddress = SetupLink(T("Изменить адрес API", "Change API URL"), () => url.IsVisible = true);
+            url.IsVisible = presets[selectedProvider].Url.Length == 0;
+            editAddress.IsVisible = !url.IsVisible;
+            TextBlock recommend = null!;
+            Button applySuggested = null!;
+            Button choose = null!;
+            var provider = Pick(presets.Select(item => item.Name).ToArray(), selectedProvider, index =>
             {
-                var selected = ProviderChoices[index];
+                var selected = presets[index];
+                keyInput.Text = apiKey = "";
                 providerOverride = selected.Provider;
-                if (selected.Url.Length == 0) return;
-                nameInput.Text = selected.Name;
-                urlInput.Text = selected.Url;
+                nameInput.Text = apiName = selected.Url.Length > 0 ? selected.Name : "";
+                urlInput.Text = endpoint = selected.Url;
+                url.IsVisible = selected.Url.Length == 0;
+                editAddress.IsVisible = !url.IsVisible;
                 if (formatControl is ComboBox picker) picker.SelectedIndex = (int)selected.Provider;
             });
             provider.Name = "ImageServiceProvider";
@@ -305,11 +306,48 @@ internal sealed partial class AiSetupWizard
             var check = SetupLink(T("Обновить модели", "Refresh models"), () => { });
             check.Click += (_, _) => _ = Discover(false);
             check.Name = "CheckImageService";
-            var session = Toggle("ImageSessionKey", T("Ключ только на сеанс", "Session key"), sessionImageKey,
-                value => sessionImageKey = value);
-            var extra = Disclosure(T("Дополнительно", "Advanced"), Ui.Column(9, name, format,
-                Ui.Row(8, session, Note(T("Хранить ключ только до закрытия Layka", "Keep the key until Layka closes"), size: 12)),
-                open, add, textService), out var extraToggle);
+            ImageApiCatalog.Model[] suggestions = [];
+            recommend = Note("", size: 12);
+            applySuggested = SetupLink(T("Добавить рекомендации", "Add recommendations"), () =>
+            {
+                AddSelected(suggestions);
+                UpdateRecommendations();
+            });
+            applySuggested.Name = "UseRecommendedModels";
+            choose = SetupLink(T("Выбрать модели", "Choose models"), () => _ = PickModels());
+            choose.Name = "ChooseImageModels";
+            var extra = Disclosure(T("Дополнительно", "Advanced"),
+                Ui.Column(9, name, format, open, add, textService), out var extraToggle);
+
+            void AddSelected(IEnumerable<ImageApiCatalog.Model> selection)
+            {
+                var api = ImageApi();
+                foreach (var model in selection)
+                    if (entries.All(entry => entry.Id != model.Id))
+                        entries.Add(new(model.Id, model.Name, ImageModelCapabilities.Confirmed(model.Parameters, api.Provider)));
+                Refresh();
+            }
+
+            async Task PickModels()
+            {
+                if (ImageScope() is not { } scope) return;
+                var api = ImageApi();
+                var selected = await ImageApiModelPicker.Show(wizard, api.Provider, apiName, discoveredImages.Values,
+                    entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal));
+                if (selected == null || ImageScope() != scope) return;
+                AddSelected(selected);
+                UpdateRecommendations();
+            }
+
+            void UpdateRecommendations()
+            {
+                applySuggested.IsVisible = recommend.IsVisible = suggestions.Any(item => entries.All(entry => entry.Id != item.Id));
+                recommend.Text = applySuggested.IsVisible ? T("Рекомендации · ", "Recommended · ") +
+                    string.Join(" · ", suggestions.Where(item => entries.All(entry => entry.Id != item.Id)).Select(item => item.Name)) : "";
+                choose.IsEnabled = discoveredImages.Values.Any(model => model.ProducesImages != false &&
+                    model.Parameters?.ContainsKey(ImageApiCatalog.MissingFromCatalog) != true);
+            }
+            UpdateRecommendations();
             var loadedScope = ImageScope();
             string? ImageScope()
             {
@@ -337,23 +375,30 @@ internal sealed partial class AiSetupWizard
                     if (debounce) await Task.Delay(450, token);
                     information.Text = T("Читаем каталог моделей…", "Reading model catalog…");
                     var api = ImageApi();
-                    var found = await ImageApiCatalog.ReadAsync(api, secret, token);
+                    var found = await ImageApiCatalog.ReadAsync(api, secret, token, includeUnknown: true);
                     token.ThrowIfCancellationRequested();
-                    foreach (var model in found)
+                    if (ImageScope() != currentScope) return;
+                    foreach (var previous in discoveredImages.Where(pair => entries.Any(entry => entry.Id == pair.Key) &&
+                        found.All(model => model.Id != pair.Key)).ToArray())
                     {
-                        discoveredImages[model.Id] = model;
-                        if (entries.Any(entry => entry.Id == model.Id)) continue;
-                        var operations = model.Parameters?.GetValueOrDefault(ImageApiCatalog.Operations) ?? [];
-                        bool native = api.Provider == ImageApiProvider.Gemini && GeminiImageProfile.IsHost(api.CatalogEndpoint) &&
-                            GeminiImageProfile.IsNanoBanana3Model(model.Id);
-                        entries.Add(new(model.Id, model.Name, model.AcceptsImages == false ? 1 : 0,
-                            native || operations.Contains("upscale"), native || operations.Contains("remove_background")));
+                        var fields = new Dictionary<string, string[]>(previous.Value.Parameters ?? new(), StringComparer.Ordinal)
+                            { [ImageApiCatalog.MissingFromCatalog] = ["true"] };
+                        discoveredImages[previous.Key] = previous.Value with { Parameters = fields };
                     }
+                    var seen = found.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
+                    var registered = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+                    foreach (var stale in discoveredImages.Keys.Where(id => !seen.Contains(id) && !registered.Contains(id)).ToArray())
+                        discoveredImages.Remove(stale);
+                    foreach (var model in found) discoveredImages[model.Id] = model;
+                    suggestions = ImageApiModelPicker.Recommend(found, api.Provider, service.Engines);
                     if (string.IsNullOrWhiteSpace(apiName)) nameInput.Text = apiName = api.CredentialEndpoint.IdnHost;
+                    var graphics = found.Count(item => item.ProducesImages == true);
                     information.Text = found.Length == 0
-                        ? T("Графические модели не найдены. Добавьте модель по ID в дополнительных настройках.",
-                            "No image models found. Add a model by ID in Advanced.")
-                        : T($"Каталог проверен. Графических моделей: {found.Length}.", $"Catalog verified. Image models found: {found.Length}.");
+                        ? T("Каталог пуст. Добавьте модель по ID в дополнительных настройках.",
+                            "The catalog is empty. Add a model by ID in Advanced.")
+                        : T($"Каталог получен. Подтверждённых графических моделей: {graphics}.",
+                            $"Catalog loaded. Confirmed image models: {graphics}.");
+                    UpdateRecommendations();
                     Refresh();
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -381,6 +426,8 @@ internal sealed partial class AiSetupWizard
                     keyInput.Text = apiKey = "";
                     entries.Clear();
                     discoveredImages.Clear();
+                    suggestions = [];
+                    UpdateRecommendations();
                     Refresh();
                 }
                 _ = Discover(true);
@@ -401,11 +448,11 @@ internal sealed partial class AiSetupWizard
                 apiKey = keyInput.Text ?? "";
                 _ = Discover(true);
             };
-            var form = Ui.Column(12, Field(T("Сервис", "Service"), provider), SetupColumns(url, keyField),
-                Ui.Column(4, information, check),
+            var form = Ui.Column(12, Field(T("Сервис", "Service"), provider), SetupColumns(keyField, url), editAddress,
+                Ui.Column(4, information, Ui.Row(10, check, choose)),
                 Note(T("Проверка читает каталог без генерации и списаний.",
                     "Checking reads the catalog without generating images or charging for them."), size: 12),
-                Ui.Column(8, models, extra));
+                Ui.Column(8, recommend, applySuggested, models, extra));
             form.AttachedToVisualTree += (_, _) => _ = Discover(true);
             form.DetachedFromVisualTree += (_, _) => pendingCheck?.Cancel();
             extraToggle.Name = "ImageServiceAdvanced";
@@ -658,7 +705,7 @@ internal sealed partial class AiSetupWizard
             {
                 var areas = SetupLink(T("Области", "Regions"), () => openFiles("api:" + entry.Id, null), 13);
                 areas.Name = "ApiRegions_" + entries.IndexOf(entry);
-                areas.IsVisible = entry.Role <= 1;
+                areas.IsVisible = entry.Edits;
                 list.Children.Add(Card(Columns("*,Auto,Auto", Ui.Column(4, Heading(entry.Name), Note(entry.Id)), areas,
                     SetupLink(T("Изменить", "Edit"), () => Manage(entry), 13))));
             }

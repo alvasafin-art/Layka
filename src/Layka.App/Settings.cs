@@ -216,6 +216,9 @@ public sealed class Settings
     public string EffectiveEnhancerProvider() => EnhancerProvider ?? (EnhancerUseCompatibleApi ? "direct" : "comfy");
     public bool EnhancerUseCompatibleApi { get; set; }
     public string EnhancerApiUrl { get; set; } = "http://127.0.0.1:1234/v1";
+    public string? EnhancerImageConnectionId { get; set; }
+    public string? EnhancerImageCredentialScope { get; set; }
+    public string? EnhancerSharedEndpoint { get; set; }
     public string EnhancerApiModel { get; set; } = "";
     public string EnhancerApiDisplayName { get; set; } = "";
     public Dictionary<string, Dictionary<string, string>> EnhancerApiCatalogs { get; set; } = [];
@@ -612,6 +615,7 @@ public sealed record AiOperationSettings
     public string ApiReasoning { get; init; } = "auto";
     public string ApiAspect { get; init; } = "auto";
     public string ApiOutputFormat { get; init; } = "auto";
+    public Dictionary<string, string> ApiProviderFields { get; init; } = [];
     public bool GeminiWebSearch { get; init; }
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";

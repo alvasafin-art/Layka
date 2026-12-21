@@ -477,15 +477,22 @@ public class QwenImageTests
     public void User_credentials_roundtrip_replace_and_forget()
     {
         var target = UserApiKeys.Target("UnitTest", new Uri("https://unused.invalid/" + Guid.NewGuid().ToString("N")));
+        bool wrote = false;
         try
         {
             Assert.Null(UserApiKeys.Read(target));
             UserApiKeys.Write(target, "test sample");
+            wrote = true;
             Assert.Equal("test sample", UserApiKeys.Read(target));
             UserApiKeys.Write(target, "test replacement");
             Assert.Equal("test replacement", UserApiKeys.Read(target));
         }
-        finally { UserApiKeys.Write(target, null); }
+        catch (ApiKeyringUnavailableException) when (OperatingSystem.IsLinux() && !wrote)
+        {
+            Assert.Null(UserApiKeys.Read(target));
+            Assert.Null(UserApiKeys.ReadSession(target));
+        }
+        finally { if (wrote) UserApiKeys.Write(target, null); }
         Assert.Null(UserApiKeys.Read(target));
     }
 

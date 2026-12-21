@@ -90,10 +90,13 @@ internal static class AiGenerationControls
     internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false)
     {
         // Items carry the route and server identifier even when two files share a display name.
+        var duplicated = models.Where(model => model.Direct?.Connection != null)
+            .GroupBy(model => model.Identifier).Where(group => group.Select(model => model.Direct!.Connection!.Id).Distinct().Count() > 1)
+            .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         Control Row(ImageModelChoice? model, bool details)
         {
             if (model == null) return new TextBlock();
-            var description = details || compactSelection ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
+            var description = (details || compactSelection) && !duplicated.Contains(model.Identifier) ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;

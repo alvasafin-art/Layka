@@ -74,6 +74,7 @@ public static partial class AiDialogs
         var apiReasoning = profile.ApiReasoning;
         var apiAspect = profile.ApiAspect;
         var apiFormat = profile.ApiOutputFormat;
+        var providerFields = new Dictionary<string, string>(profile.ApiProviderFields ?? [], StringComparer.Ordinal);
         var maskMode = profile.NanoBananaMaskMode;
         var magicPrompt = profile.IdeogramMagicPrompt;
         var webSearch = profile.GeminiWebSearch;
@@ -112,6 +113,8 @@ public static partial class AiDialogs
                 AddApiOptions("Aspect ratio", api.Choices("aspect_ratio"), apiAspect, value => apiAspect = value);
             AddApiOptions("Output format", api.Choices("output_format"), apiFormat, value => apiFormat = value);
             AddApiOptions("Background", api.Choices("background"), background, value => background = value);
+            foreach (var field in api.ProviderFields.Where(item => item.Applies(task != AiTaskKind.GenerateImage, task == AiTaskKind.Upscale)))
+                AddProviderField(field);
             if (api.ReasoningField is { } reason)
             {
                 if (gateway && reason == "thinking_level")
@@ -188,10 +191,52 @@ public static partial class AiDialogs
             IdeogramMagicPrompt = magicPrompt,
             NanoBananaBackground = background, GeminiWebSearch = webSearch, GeminiImageSearch = imageSearch,
             ApiResolution = apiResolution, ApiImageQuality = apiQuality, ApiReasoning = apiReasoning,
-            ApiAspect = apiAspect, ApiOutputFormat = apiFormat,
+            ApiAspect = apiAspect, ApiOutputFormat = apiFormat, ApiProviderFields = providerFields,
             Loras = supportsLoras ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
         return sections;
+
+        void AddProviderField(ImageApiField field)
+        {
+            var current = providerFields.GetValueOrDefault(field.Name) ?? "";
+            if (field.Value(current) == null) current = "";
+            void Update(string value)
+            {
+                if (field.Value(value) == null) providerFields.Remove(field.Name);
+                else providerFields[field.Name] = value;
+            }
+
+            Control input;
+            if (field.Values.Length > 0 || field.Type == "boolean")
+            {
+                var values = field.Values.Length > 0 ? field.Values : ["true", "false"];
+                input = Ui.Combo(values.Prepend(""), current, value => value switch
+                {
+                    "" => Locale.T("Auto"), "true" => Locale.T("On"), "false" => Locale.T("Off"), _ => value
+                }, Update, double.NaN);
+            }
+            else if (field.Type is "integer" or "number")
+            {
+                var number = new NumericUpDown
+                {
+                    Minimum = field.Minimum ?? decimal.MinValue, Maximum = field.Maximum ?? decimal.MaxValue,
+                    Increment = field.Step is > 0 ? field.Step.Value : field.Type == "integer" ? 1 : 0.05m,
+                    Value = decimal.TryParse(current, System.Globalization.NumberStyles.Number,
+                        System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
+                    PlaceholderText = field.Default ?? Locale.T("Auto"), FormatString = field.Type == "integer" ? "0" : "0.####"
+                };
+                number.ValueChanged += (_, _) => Update(number.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+                input = number;
+            }
+            else
+            {
+                var text = new TextBox { Text = current, MaxLength = 4096, PlaceholderText = field.Default ?? Locale.T("Auto") };
+                text.TextChanged += (_, _) => Update(text.Text ?? "");
+                input = text;
+            }
+            input.Name = "ImageApiParameter_" + field.Name;
+            rows.Add((field.Label, input));
+        }
 
         void AddApiOptions(string label, IReadOnlyList<string> advertised, string current, Action<string> change)
         {

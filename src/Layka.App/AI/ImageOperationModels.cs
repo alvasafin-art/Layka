@@ -156,7 +156,8 @@ internal static class ImageOperationModels
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if (candidate.HasGeminiProfile) yield return DirectChoice(candidate, label, apiName);
+                    if (candidate.HasGeminiProfile && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
+                        yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
         }
@@ -168,14 +169,15 @@ internal static class ImageOperationModels
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if (cutouts?.Contains(id) == true || candidate.HasGeminiProfile)
+                    if ((cutouts?.Contains(id) == true || candidate.HasGeminiProfile) && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
                         yield return DirectChoice(candidate, label, apiName);
                 }
             if (apiEnabled && draft.Task == AiTaskKind.Upscale)
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if (candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true)
+                    if ((candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true) &&
+                        ImageModelCapabilities.IsAvailable(candidate, draft.Task))
                         yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
@@ -187,7 +189,7 @@ internal static class ImageOperationModels
             var configuredRoles = candidate.AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
             var legacyUtilityOnly = configuredRoles == null && candidate.Connection is null or { Legacy: true } &&
                 !candidate.IsNanoBanana3 && (cutouts?.Contains(id) == true || upscalers?.Contains(id) == true);
-            if (configuredRoles?.Contains(draft.Task == AiTaskKind.GenerateImage ? "generate" : "edit") == false ||
+            if (!ImageModelCapabilities.IsAvailable(candidate, draft.Task) ||
                 legacyUtilityOnly || candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;

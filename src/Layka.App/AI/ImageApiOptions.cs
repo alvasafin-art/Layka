@@ -21,9 +21,11 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 
     internal static Dictionary<string, string[]>? Read(JsonElement model)
     {
-        if (model.ValueKind != JsonValueKind.Object ||
-            !(model.TryGetProperty("supported_parameters", out var parameters) ||
-              model.TryGetProperty("supportedParameters", out parameters) || model.TryGetProperty("parameters", out parameters))) return null;
+        if (model.ValueKind != JsonValueKind.Object) return null;
+        _ = model.TryGetProperty("supported_parameters", out var parameters) ||
+            model.TryGetProperty("supportedParameters", out parameters) || model.TryGetProperty("parameters", out parameters);
+        _ = model.TryGetProperty("parameter_schema", out var definition) || model.TryGetProperty("input_schema", out definition);
+        if (parameters.ValueKind == JsonValueKind.Undefined && definition.ValueKind == JsonValueKind.Undefined) return null;
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (parameters.ValueKind == JsonValueKind.Array)
         {
@@ -44,7 +46,13 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
                 result[field.Name] = Strings(values);
             }
         }
-        else return null;
+        var schema = ImageApiFields.Extract(definition).Concat(ImageApiFields.Extract(parameters)).Distinct().ToArray();
+        if (schema.Length > 0)
+        {
+            result[ImageApiFields.Schema] = schema;
+            var scale = ImageApiFields.Read(result).FirstOrDefault(field => field.Name == "upscale_factor" && field.Container == null);
+            if (scale != null) result["upscale_factor"] = scale.Values;
+        }
         return result;
     }
 
@@ -54,7 +62,8 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         : [];
 
     internal static bool HasOptions(IReadOnlyDictionary<string, string[]>? advertised) =>
-        advertised != null && (advertised.Count == 0 || FieldNames.Any(advertised.ContainsKey));
+        advertised != null && (advertised.Count == 0 || advertised.ContainsKey(ImageApiFields.Schema) ||
+            advertised.Keys.Any(field => FieldNames.Contains(field) || ImageApiFields.IsKnown(field)));
 
     internal static ImageApiOptions For(ImageApiProvider provider, string model, IReadOnlyDictionary<string, string[]>? advertised)
     {
@@ -74,6 +83,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return new(new Dictionary<string, string[]>());
     }
 
+    internal ImageApiField[] ProviderFields => ImageApiFields.Read(fields);
     internal string? ResolutionField => new[] { "image_size", "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
     internal string? ReasoningField => new[] { "thinking_level", "reasoning_effort" }.FirstOrDefault(fields.ContainsKey);
     internal string[] ResolutionChoices => ResolutionField is { } parameter

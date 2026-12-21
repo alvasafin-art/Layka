@@ -14,6 +14,22 @@ public sealed record ImageApiConnection(string Id, string Name, string Address, 
     internal string? ReadKey(Uri endpoint) => Enabled ? UserApiKeys.ReadSession(KeyTarget(endpoint)) ??
         (Legacy ? DirectImageGenerator.ReadKey(endpoint) : Settings.Persist ? UserApiKeys.Read(KeyTarget(endpoint)) : null) : null;
 
+    internal static string? EnhancerKey(Settings settings, Uri endpoint)
+    {
+        if (settings.EnhancerImageConnectionId == null)
+        {
+            var target = UserApiKeys.Target("Direct", endpoint);
+            return UserApiKeys.ReadSession(target) ?? (Settings.Persist ? UserApiKeys.Read(target) : null)
+                ?? Environment.GetEnvironmentVariable("AVS_COMPATIBLE_API_KEY");
+        }
+        var connection = All(settings).FirstOrDefault(item => item.Id == settings.EnhancerImageConnectionId && item.Enabled);
+        if (connection == null || settings.EnhancerSharedEndpoint != endpoint.AbsoluteUri) return null;
+        var credential = connection.Api.CredentialEndpoint;
+        return credential.GetLeftPart(UriPartial.Authority) == endpoint.GetLeftPart(UriPartial.Authority) &&
+            settings.EnhancerImageCredentialScope == connection.CatalogScope(credential)
+            ? connection.ReadKey(credential) : null;
+    }
+
     internal static IReadOnlyList<ImageApiConnection> All(Settings settings)
     {
         if (settings.ImageApiConnections.Count > 0 || settings.ImageApiConnectionsConfigured ||

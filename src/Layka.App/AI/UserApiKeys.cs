@@ -33,6 +33,7 @@ internal static class UserApiKeys
                 UserApiKeys.Write(target, value);
                 previous[target] = old;
             }
+            foreach (var target in changes.Keys) WriteSession(target, null);
         }
         catch
         {
@@ -76,22 +77,7 @@ internal static class UserApiKeys
     internal static string? Read(string target)
     {
         if (!OperatingSystem.IsWindows())
-        {
-            var path = UnixFile(target);
-            try
-            {
-                if (SecretTool("lookup", target) is { } stored) return stored;
-                if (!File.Exists(path)) return null;
-                var legacy = File.ReadAllText(path);
-                Write(target, legacy);
-                return legacy;
-            }
-            catch (IOException)
-            {
-                // Keep pre-existing credentials usable while the keyring is unavailable.
-                return File.Exists(path) ? File.ReadAllText(path) : null;
-            }
-        }
+            return ReadAndMigrateUnix(UnixFile(target), () => SecretTool("lookup", target), key => Write(target, key));
         if (!CredReadW(target, Generic, 0, out var data))
         {
             var error = Marshal.GetLastWin32Error();
@@ -104,6 +90,23 @@ internal static class UserApiKeys
             return Marshal.PtrToStringUni(value.Blob, checked((int)value.Size / 2));
         }
         finally { CredFree(data); }
+    }
+
+    internal static string? ReadAndMigrateUnix(string legacyPath, Func<string?> lookup, Action<string> store)
+    {
+        try
+        {
+            if (lookup() is { } stored) return stored;
+            if (!File.Exists(legacyPath)) return null;
+            var legacy = File.ReadAllText(legacyPath);
+            store(legacy);
+            if (File.Exists(legacyPath)) File.Delete(legacyPath);
+            return legacy;
+        }
+        catch (ApiKeyringUnavailableException)
+        {
+            return File.Exists(legacyPath) ? File.ReadAllText(legacyPath) : null;
+        }
     }
 
     internal static void Write(string target, string? key)
@@ -136,8 +139,7 @@ internal static class UserApiKeys
 
     private static string? SecretTool(string action, string target, string? key = null)
     {
-        const string unavailable = "The system keyring is unavailable. Unlock it or use a session key.";
-        if (!OperatingSystem.IsLinux()) throw new IOException(unavailable);
+        if (!OperatingSystem.IsLinux()) throw new ApiKeyringUnavailableException();
         var info = new ProcessStartInfo("secret-tool")
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
@@ -151,14 +153,14 @@ internal static class UserApiKeys
         info.ArgumentList.Add(target);
         try
         {
-            using var process = Process.Start(info) ?? throw new IOException(unavailable);
+            using var process = Process.Start(info) ?? throw new ApiKeyringUnavailableException();
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
             try
             {
                 if (key != null) process.StandardInput.Write(key);
                 process.StandardInput.Close();
-                if (!process.WaitForExit(3000)) throw new IOException(unavailable);
+                if (!process.WaitForExit(action == "lookup" ? 750 : 3000)) throw new ApiKeyringUnavailableException();
                 if (process.ExitCode == 0) return output.GetAwaiter().GetResult().TrimEnd('\r', '\n');
                 if (process.ExitCode == 1 && key == null && string.IsNullOrWhiteSpace(error.GetAwaiter().GetResult())) return null;
             }
@@ -167,7 +169,10 @@ internal static class UserApiKeys
                 if (!process.HasExited) process.Kill();
             }
         }
-        catch (Win32Exception) { throw new IOException(unavailable); }
-        throw new IOException(unavailable);
+        catch (Exception error) when (error is IOException or Win32Exception) { throw new ApiKeyringUnavailableException(); }
+        throw new ApiKeyringUnavailableException();
     }
 }
+
+internal sealed class ApiKeyringUnavailableException() :
+    IOException("The system keyring is unavailable. Unlock it or use a session key.");

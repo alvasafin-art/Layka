@@ -333,8 +333,8 @@ public sealed class ImageConnectionTests
             var modelNames = Fields("Display name").Where(box => string.IsNullOrEmpty(box.PlaceholderText)).ToArray();
             var keys = Fields("API key");
             Assert.Equal(2, protocols.Length);
-            Assert.Equal(2, modelNames.Length);
-            for (var i = 0; i < protocols.Length; i++)
+            Assert.Single(modelNames); // Fetched image models require an explicit selection.
+            for (var i = 0; i < modelNames.Length; i++)
             {
                 Assert.Equal(Position(protocols[i]).X, Position(keys[i]).X, precision: 2);
                 Assert.True(Position(keys[i]).X > Position(modelIds[i]).X);

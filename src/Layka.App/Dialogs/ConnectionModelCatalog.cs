@@ -12,12 +12,13 @@ namespace Layka.App.Dialogs;
 /// <summary>Connection-scoped model names and IDs are staged until the settings window is saved.</summary>
 internal sealed class ConnectionModelCatalog
 {
-    private sealed class Entry(string id, string name, bool upscale = false, bool cutout = false)
+    private sealed class Entry(string id, string name, ImageModelRoles roles = ImageModelRoles.Generate | ImageModelRoles.Edit)
     {
         internal string Id = id;
         internal string Name = name;
-        internal bool Upscale = upscale;
-        internal bool Cutout = cutout;
+        internal ImageModelRoles Roles = roles;
+        internal bool Upscale => Roles.HasFlag(ImageModelRoles.Upscale);
+        internal bool Cutout => Roles.HasFlag(ImageModelRoles.Cutout);
     }
 
     private readonly Dictionary<string, Dictionary<string, string>> saved;
@@ -26,6 +27,9 @@ internal sealed class ConnectionModelCatalog
     private readonly Func<Uri, string?> credential;
     private readonly Func<DirectImageApi>? imageApi;
     private readonly Func<Uri, string>? catalogScope;
+    private readonly EngineCatalog? engines;
+    private readonly Dictionary<string, ImageApiCatalog.Model[]> discovery = new(StringComparer.Ordinal);
+    private readonly Button? recommend, choose;
     private CancellationTokenSource? activeFetch;
     private readonly bool images;
     private readonly bool compactSetup;
@@ -79,11 +83,12 @@ internal sealed class ConnectionModelCatalog
         Dictionary<string, HashSet<string>>? savedUpscalers = null,
         Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null,
         Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>? savedImageParameters = null,
-        Func<DirectImageApi>? imageApi = null, Func<Uri, string>? catalogScope = null)
+        Func<DirectImageApi>? imageApi = null, Func<Uri, string>? catalogScope = null, EngineCatalog? engines = null)
     {
         this.saved = saved;
         this.imageApi = imageApi;
         this.catalogScope = catalogScope;
+        this.engines = engines;
         this.address = address;
         this.credential = credential;
         this.images = images;
@@ -131,10 +136,23 @@ internal sealed class ConnectionModelCatalog
         };
         fetch.Classes.Add("flat");
         if (compactSetup) add.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var toolbar = new WrapPanel { ItemSpacing = 5, LineSpacing = 4, Children = { reset, fetch } };
+        var toolbar = new WrapPanel { ItemSpacing = 5, LineSpacing = 4 };
+        if (!images) toolbar.Children.Add(reset);
+        toolbar.Children.Add(fetch);
+        if (images)
+        {
+            choose = Ui.TextButton("Choose models", () => _ = ChooseModels());
+            choose.Name = "ChooseImageModels";
+            recommend = Ui.TextButton("Add recommendations", AddRecommendations);
+            recommend.Name = "UseRecommendedModels";
+            toolbar.Children.Add(choose);
+            toolbar.Children.Add(recommend);
+        }
         if (compactSetup)
         {
             toolbar.Children.Clear();
+            if (choose != null) toolbar.Children.Add(choose);
+            if (recommend != null) toolbar.Children.Add(recommend);
             Locale.Tip(fetch, "Check connection");
             add.Classes.Add("flat");
             add.Height = 32;
@@ -150,7 +168,7 @@ internal sealed class ConnectionModelCatalog
             {
                 BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(0, 9, 0, 0),
-                Child = Ui.Column(7, Columns("*,Auto", Heading("Models", 11), fetch), status, rows, addFrame)
+                Child = Ui.Column(7, Columns("*,Auto", Heading("Models", 11), fetch), status, toolbar, rows, addFrame)
             };
         }
         else
@@ -197,10 +215,10 @@ internal sealed class ConnectionModelCatalog
             var (endpoint, list) = address();
             if (imageApi != null)
             {
-                var models = await ImageApiCatalog.ReadAsync(imageApi(), credential(endpoint), token);
+                var models = await ImageApiCatalog.ReadAsync(imageApi(), credential(endpoint), token, includeUnknown: true);
                 token.ThrowIfCancellationRequested();
                 if (version != revision || activeFetch != requestLifetime) return 0;
-                ImportImages(current!, models, import);
+                ImportImages(current!, models);
                 return models.Length;
             }
             using var client = new HttpClient(new HttpClientHandler { UseProxy = !list.IsLoopback, AllowAutoRedirect = false })
@@ -253,15 +271,51 @@ internal sealed class ConnectionModelCatalog
         }
     }
 
-    internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> DraftParameters() => imageParameters;
+    internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> DraftParameters() => SaveImageParameters();
 
-    private void ImportImages(string scope, ImageApiCatalog.Model[] models, bool import)
+    internal IReadOnlyList<ImageApiCatalog.Model> Detected => current == null ? [] : discovery.GetValueOrDefault(current) ?? [];
+
+    private ImageApiCatalog.Model[] Recommendations()
+    {
+        if (imageApi == null || engines == null || current == null) return [];
+        var assigned = Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
+        return ImageApiModelPicker.Recommend(Detected, imageApi().Provider, engines)
+            .Where(item => !assigned.Contains(item.Id)).ToArray();
+    }
+
+    private void AddRecommendations() => AddDetected(Recommendations());
+
+    private async Task ChooseModels()
+    {
+        if (imageApi == null || current == null || TopLevel.GetTopLevel(View) is not Window owner) return;
+        var scope = current;
+        var api = imageApi();
+        var choices = await ImageApiModelPicker.Show(owner, api.Provider, api.CredentialEndpoint.IdnHost,
+            Detected, Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal));
+        if (choices != null && current == scope) AddDetected(choices);
+    }
+
+    private void AddDetected(IEnumerable<ImageApiCatalog.Model> choices)
+    {
+        if (imageApi == null || current == null) return;
+        var api = imageApi();
+        var entries = Entries();
+        foreach (var item in choices)
+            if (entries.All(row => row.Id != item.Id))
+                entries.Add(new(item.Id, item.Name, ImageModelCapabilities.Confirmed(item.Parameters, api.Provider)));
+        ImportImages(current, Detected.ToArray());
+    }
+
+    private void ImportImages(string scope, ImageApiCatalog.Model[] models)
     {
         var entries = Entries();
+        discovery[scope] = models;
+        var seen = models.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
         var generation = new HashSet<string>(generationOnly.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
         var prices = new Dictionary<string, ImageApiRate>(rates.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
         var parameters = new Dictionary<string, Dictionary<string, string[]>>(imageParameters.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
-        foreach (var model in models)
+        var registered = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var model in models.Where(model => registered.Contains(model.Id)))
         {
             if (model.AcceptsImages == false) generation.Add(model.Id);
             else if (model.AcceptsImages == true) generation.Remove(model.Id);
@@ -273,17 +327,18 @@ internal sealed class ConnectionModelCatalog
                 parameters[model.Id] = refreshed;
             }
             if (model.Rate is { } rate) prices[model.Id] = rate;
-            if (import && entries.Count < 500 && !entries.Any(entry => entry.Id == model.Id))
-            {
-                var operations = model.Parameters?.GetValueOrDefault(ImageApiCatalog.Operations) ?? [];
-                entries.Add(new(model.Id, model.Name, operations.Contains("upscale"), operations.Contains("remove_background")));
-            }
+
+        }
+        foreach (var entry in entries.Where(entry => !seen.Contains(entry.Id)))
+        {
+            if (!parameters.TryGetValue(entry.Id, out var previous) || !previous.ContainsKey(ImageApiCatalog.Discovered)) continue;
+            parameters[entry.Id] = new Dictionary<string, string[]>(previous, StringComparer.Ordinal) { [ImageApiCatalog.MissingFromCatalog] = ["true"] };
         }
         generationOnly[scope] = generation;
         rates[scope] = prices;
         imageParameters[scope] = parameters;
         var message = models.Length == 0 ? Locale.T("No image models found. Add a model by ID.") :
-            string.Format(Locale.T("Catalog verified. Image models found: {0}."), models.Length);
+            string.Format(Locale.T("Catalog loaded. Confirmed image models: {0}."), models.Count(model => model.ProducesImages == true));
         SetCheckStatus(message, checkedConnection: models.Length > 0);
         Render();
     }
@@ -319,8 +374,23 @@ internal sealed class ConnectionModelCatalog
     }
 
     internal Dictionary<string, Dictionary<string, ImageApiRate>> SaveRates() => new(rates, StringComparer.Ordinal);
-    internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> SaveImageParameters() =>
-        new(imageParameters, StringComparer.Ordinal);
+    internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> SaveImageParameters()
+    {
+        var result = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>(imageParameters, StringComparer.Ordinal);
+        foreach (var (scope, rows) in drafts)
+        {
+            var values = new Dictionary<string, Dictionary<string, string[]>>(result.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
+            foreach (var row in rows.Where(row => !string.IsNullOrWhiteSpace(row.Id)))
+            {
+                if (!images) continue;
+                var id = row.Id.Trim();
+                values[id] = new Dictionary<string, string[]>(values.GetValueOrDefault(id) ?? [], StringComparer.Ordinal)
+                    { [ImageApiCatalog.ConfiguredRoles] = ImageModelCapabilities.WriteRoles(row.Roles) };
+            }
+            result[scope] = values;
+        }
+        return result;
+    }
 
     internal void SelectEndpoint()
     {
@@ -370,7 +440,10 @@ internal sealed class ConnectionModelCatalog
         {
             var upscalers = savedUpscalers.GetValueOrDefault(current!);
             drafts[current!] = entries = saved.GetValueOrDefault(current!)?
-                .Select(pair => new Entry(pair.Key, pair.Value, upscalers?.Contains(pair.Key) == true, savedCutouts.GetValueOrDefault(current!)?.Contains(pair.Key) == true)).ToList() ?? [];
+                .Select(pair => new Entry(pair.Key, pair.Value, ImageModelCapabilities.SavedRoles(
+                    imageParameters.GetValueOrDefault(current!)?.GetValueOrDefault(pair.Key)?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles),
+                    generationOnly.GetValueOrDefault(current!)?.Contains(pair.Key) == true,
+                    upscalers?.Contains(pair.Key) == true, savedCutouts.GetValueOrDefault(current!)?.Contains(pair.Key) == true))).ToList() ?? [];
             if (current == legacyScope && legacyModel.Length > 0 && !entries.Any(entry => entry.Id == legacyModel))
                 entries.Add(new(legacyModel, ""));
         }
@@ -380,6 +453,8 @@ internal sealed class ConnectionModelCatalog
     private void Render()
     {
         rows.Children.Clear();
+        if (choose != null) choose.IsEnabled = Detected.Any(model => model.ProducesImages != false);
+        if (recommend != null) recommend.IsVisible = Recommendations().Length > 0;
         if (current == null) return;
         var entries = Entries();
         var allowUpscalers = images && !compactSetup;
@@ -419,9 +494,12 @@ internal sealed class ConnectionModelCatalog
             Control? upscale = null;
             if (allowUpscalers)
             {
-                var scale = Ui.Switch("Upscale", row.Upscale, selected => { row.Upscale = selected; Changed?.Invoke(); });
-                var cutout = Ui.Switch("Remove background", row.Cutout, selected => { row.Cutout = selected; Changed?.Invoke(); });
-                upscale = Ui.Column(0, scale, cutout);
+                var metadata = imageParameters.GetValueOrDefault(current)?.GetValueOrDefault(row.Id);
+                var roles = ImageApiModelPicker.RolePicker("CatalogRole", row.Roles,
+                    role => imageApi != null ? ImageModelCapabilities.Supports(metadata, imageApi().Provider, role) : null,
+                    selected => { row.Roles = selected; Changed?.Invoke(); });
+                upscale = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true
+                    ? Ui.Column(3, roles, Caption(Locale.T("Model no longer listed. Choose another model."))) : roles;
             }
             rows.Children.Add(CatalogRow(id, name, remove, upscale));
         }

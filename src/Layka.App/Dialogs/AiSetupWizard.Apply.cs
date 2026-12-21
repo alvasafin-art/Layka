@@ -121,14 +121,16 @@ internal sealed partial class AiSetupWizard
             var cutouts = ImageOperationModels.ApiCutouts(settings, generator);
             foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings, generator))
                 entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name,
-                    generation?.Contains(id) == true ? 1 : 0, upscalers?.Contains(id) == true, cutouts?.Contains(id) == true));
+                    ImageModelCapabilities.SavedRoles(generator.ModelParameters.GetValueOrDefault(generator.CatalogScope)?
+                        .GetValueOrDefault(id)?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles),
+                        generation?.Contains(id) == true, upscalers?.Contains(id) == true, cutouts?.Contains(id) == true)));
             if (entries.Count == 0 && !string.IsNullOrWhiteSpace(settings.ImageGenerationApiModel))
-                entries.Add(new Entry(settings.ImageGenerationApiModel, settings.ImageGenerationApiModel, 0));
+                entries.Add(new Entry(settings.ImageGenerationApiModel, settings.ImageGenerationApiModel, ImageModelRoles.Generate | ImageModelRoles.Edit));
             if (settings.EffectiveEnhancerProvider() == "direct")
             {
                 textAddress = settings.EnhancerApiUrl;
                 textModel = settings.EnhancerApiModel;
-                useImageService = TextEndpoint == textAddress;
+                useImageService = settings.EnhancerImageConnectionId == imageConnection.Id;
                 enhancePrompts = !string.IsNullOrWhiteSpace(textModel);
             }
         }
@@ -238,14 +240,14 @@ internal sealed partial class AiSetupWizard
         {
             var target = UserApiKeys.Target(type, uri);
             if (!string.IsNullOrWhiteSpace(value)) changes[target] = value.Trim();
-            else if (!sameEndpoint || !Settings.Persist || string.IsNullOrWhiteSpace(UserApiKeys.Read(target)))
+            else if (!sameEndpoint || !Settings.Persist || string.IsNullOrWhiteSpace(UserApiKeys.ReadSession(target) ?? UserApiKeys.Read(target)))
                 throw new FormatException(T("Введите ключ API.", "Enter an API key."));
         }
         var connection = ApiConnection();
         var endpoint = connection.Api.CredentialEndpoint;
         if (apiKey.Trim() is { Length: > 0 } imageKey)
         {
-            if (!sessionImageKey) changes[connection.KeyTarget(endpoint)] = imageKey;
+            changes[connection.KeyTarget(endpoint)] = imageKey;
         }
         else if (string.IsNullOrWhiteSpace(connection.ReadKey(endpoint)))
             throw new FormatException(T("Введите ключ API.", "Enter an API key."));
@@ -254,7 +256,10 @@ internal sealed partial class AiSetupWizard
             if (!TextConfigured)
                 throw new FormatException(T("Проверьте ID модели, адрес и ключ для текста.", "Check the text model ID, URL and key."));
             var chat = Assistant.ChatCompletionAssistantProvider.Endpoint(TextEndpoint);
-            Credential("Direct", chat, useImageService ? apiKey : textKey, TextEndpoint.Trim() == destination.EnhancerApiUrl);
+            if (!useImageService)
+                Credential("Direct", chat, textKey, TextEndpoint.Trim() == destination.EnhancerApiUrl);
+            else if (chat.GetLeftPart(UriPartial.Authority) != endpoint.GetLeftPart(UriPartial.Authority))
+                throw new FormatException(T("Укажите отдельный ключ для текстового API на другом адресе.", "Enter a separate text API key for the other server."));
         }
         return changes;
     }
@@ -320,7 +325,12 @@ internal sealed partial class AiSetupWizard
             var changes = source == "api" ? ValidateApi() : new Dictionary<string, string?>();
             if (source == "comfy" && UsesCredits)
                 changes[UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(address).HttpBase)] = cloudKey.Trim();
-            AcceptChoices(changes, source == "comfy" && comfy == "install");
+            if (source == "api")
+            {
+                if (!await ApiCredentialSave.ConfirmAsync(wizard, changes)) return;
+                ApplyChoices();
+            }
+            else AcceptChoices(changes, source == "comfy" && comfy == "install");
             wizard.Close(true);
         }
         catch (Exception error) { status.Text = Locale.Message(error.Message); }
@@ -335,11 +345,6 @@ internal sealed partial class AiSetupWizard
     private void CommitChoices(Dictionary<string, string?> credentials)
     {
         if (Settings.Persist) UserApiKeys.Apply(credentials);
-        if (source == "api" && sessionImageKey && apiKey.Trim() is { Length: > 0 } imageKey)
-        {
-            var connection = ApiConnection();
-            UserApiKeys.WriteSession(connection.KeyTarget(connection.Api.CredentialEndpoint), imageKey);
-        }
         ApplyChoices();
     }
 
@@ -382,12 +387,7 @@ internal sealed partial class AiSetupWizard
                 }
                 if (!parameters.TryGetValue(entry.Id, out var fields))
                     parameters[entry.Id] = fields = new(StringComparer.Ordinal);
-                var roles = new List<string>(4);
-                if (entry.Generates) roles.Add("generate");
-                if (entry.Edits) roles.Add("edit");
-                if (entry.Scales) roles.Add("upscale");
-                if (entry.RemovesBackground) roles.Add("remove_background");
-                fields[ImageApiCatalog.ConfiguredRoles] = roles.ToArray();
+                fields[ImageApiCatalog.ConfiguredRoles] = ImageModelCapabilities.WriteRoles(entry.Roles);
             }
             if (TextConfigured)
             {
@@ -395,6 +395,9 @@ internal sealed partial class AiSetupWizard
                 s.EnhancerUseCompatibleApi = true;
                 s.EnhancerApiUrl = TextEndpoint.Trim();
                 s.EnhancerApiModel = textModel;
+                s.EnhancerImageConnectionId = useImageService ? connection.Id : null;
+                s.EnhancerImageCredentialScope = useImageService ? scope : null;
+                s.EnhancerSharedEndpoint = useImageService ? Assistant.ChatCompletionAssistantProvider.Endpoint(TextEndpoint).AbsoluteUri : null;
                 s.EnhancerApiDisplayName = useImageService ? s.ImageApiDisplayName : T("API для текста", "Text API");
             }
         }
@@ -411,8 +414,11 @@ internal sealed partial class AiSetupWizard
             {
                 var connection = ApiConnection();
                 var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
-                if (s.ImageOperationApiConnections.TryGetValue(task, out var assigned) && assigned != connection.Id) continue;
-                var entry = entries.Where(e => task switch
+                var alreadyAssigned = s.ImageOperationApiConnections.TryGetValue(task, out var assigned);
+                if (alreadyAssigned && assigned != connection.Id) continue;
+                var entry = entries.Where(e => (!alreadyAssigned || e.Id == prior) &&
+                    ImageModelCapabilities.Supports(discoveredImages.GetValueOrDefault(e.Id)?.Parameters,
+                        connection.Api.Provider, ImageModelCapabilities.ForTask(task)) != false).Where(e => task switch
                     {
                         AiTaskKind.ObjectSelection => e.RemovesBackground,
                         AiTaskKind.Upscale => e.Scales,
@@ -425,7 +431,7 @@ internal sealed partial class AiSetupWizard
                     .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();
                 if (entry == null)
                 {
-                    if (!ReusingApi && imageConnection is { Legacy: true } &&
+                    if (alreadyAssigned || !ReusingApi && imageConnection is { Legacy: true } &&
                         s.ImageRouteFor(task) == ImageGenerationRoute.DirectApi && !ImageOperationModels.IsUtility(task))
                     {
                         s.ImageOperationApiConnections[task] = connection.Id;
