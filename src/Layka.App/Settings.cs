@@ -328,6 +328,7 @@ public sealed class Settings
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>When the release lookup last failed, so rapid relaunches don't repeat a failing request.</summary>
     public DateTime? LastFailedUpdateCheck { get; set; }
+    public DateTimeOffset? UpdateRateLimitedUntil { get; set; }
     /// <summary>A version the user dismissed. Only that one stays quiet; the next is announced.</summary>
     public string? SkippedVersion { get; set; }
 

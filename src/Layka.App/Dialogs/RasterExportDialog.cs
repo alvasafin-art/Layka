@@ -129,10 +129,14 @@ internal static class RasterExportDialog
         var qualityRow = Row("Quality", Ui.Row(10, qualitySlider, quality));
         qualityRow.Name = "ExportQualityRow";
         var dimensions = Ui.Row(8, Ui.Column(5, Caption("Width, px"), width), link, Ui.Column(5, Caption("Height, px"), height));
+        var inkNote = Ui.Label("", Palette.Secondary, 11);
+        inkNote.Name = "ExportInkMode";
+        inkNote.TextWrapping = TextWrapping.Wrap;
+        inkNote.IsVisible = document.ColorMode == CanvasColorMode.CMYK;
         var settings = Ui.Column(20,
             Ui.Column(11, Ui.Column(7, Ui.Label(Locale.T("Format"), weight: FontWeight.SemiBold), formatRow), qualityRow),
             Ui.Column(10, dimensions, Row("Scale", scale), sizeError),
-            Ui.Column(8, Ui.Row(13, Caption("Background"), Ui.Row(8, backgrounds)), convert, metadata));
+            Ui.Column(8, Ui.Row(13, Caption("Background"), Ui.Row(8, backgrounds)), convert, inkNote, metadata));
         settings.Width = 336;
         settings.VerticalAlignment = VerticalAlignment.Top;
         var previewHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
@@ -229,6 +233,9 @@ internal static class RasterExportDialog
             generation++;
             timer.Stop();
             var options = Options();
+            inkNote.Text = Locale.T(options.OutputMode(document.ColorMode) == CanvasColorMode.CMYK
+                ? "CMYK TIFF with an opaque background and no press ICC profile."
+                : "This format and conversion setting export RGB.");
             var transparent = options.AllowsTransparency(document.ColorMode);
             backgrounds[2].IsEnabled = transparent;
             rings[2].Opacity = transparent ? 1 : .4;

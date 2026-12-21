@@ -10,6 +10,8 @@ namespace Layka.App;
 internal sealed class DeltaGithubSource(ReleaseVersion running, string channel, IFileDownloader? downloader = null)
     : GithubSource("https://github.com/" + AppInfo.GitHubRepository, null, running.IsPreRelease, downloader)
 {
+    private readonly bool usesInjectedDownloader = downloader != null;
+
     protected override async Task<GithubRelease[]> GetReleases(bool includePrereleases)
     {
         var releases = await ReadReleases(CancellationToken.None).ConfigureAwait(false);
@@ -38,12 +40,20 @@ internal sealed class DeltaGithubSource(ReleaseVersion running, string channel, 
     {
         // The standard source reads only ten releases, which drops intermediate patches for infrequent users.
         var result = new List<(ReleaseVersion Version, GithubRelease Release)>();
+        using var client = usesInjectedDownloader ? null : new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         for (int page = 1; ; page++)
         {
             cancel.ThrowIfCancellationRequested();
             var url = $"https://api.github.com/repos/{AppInfo.GitHubRepository}/releases?per_page=100&page={page}";
-            var json = await Downloader.DownloadString(url, GetRequestHeaders("application/vnd.github+json"), timeout: 0.25)
-                .WaitAsync(cancel).ConfigureAwait(false);
+            string json;
+            if (client == null)
+                json = await Downloader.DownloadString(url, GetRequestHeaders("application/vnd.github+json"), timeout: 0.25)
+                    .WaitAsync(cancel).ConfigureAwait(false);
+            else
+            {
+                using var response = await GitHubReleaseSource.ReadReleaseResponse(client, url, cancel).ConfigureAwait(false);
+                json = await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
+            }
             using var releases = JsonDocument.Parse(json);
             var reachedInstalled = false;
             foreach (var item in releases.RootElement.EnumerateArray())

@@ -73,6 +73,24 @@ public class UpdateCheckTests
         => new(source, settings ?? Fresh(), now, running);
 
     [Fact]
+    public async Task Manual_update_checks_respect_the_server_retry_deadline()
+    {
+        var start = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var time = start.UtcDateTime;
+        var source = new Source(throws: new ReleaseRateLimitedException(start.AddMinutes(2)));
+        var settings = Fresh();
+        var check = Check(source, settings, now: () => time);
+        var limited = await check.Run(manual: true);
+        Assert.Equal(UpdateOutcome.RateLimited, limited.Outcome);
+        Assert.Equal(start.AddMinutes(2), limited.RetryAfter);
+        Assert.Equal(limited, await Check(source, settings, now: () => time).Run(manual: true));
+        Assert.Equal(1, source.Calls);
+        time = time.AddMinutes(2);
+        Assert.Equal(UpdateOutcome.Available, (await Check(new Source(Release("v1.1.0")), settings, now: () => time)
+            .Run(manual: true)).Outcome);
+    }
+
+    [Fact]
     public async Task A_newer_release_is_offered()
     {
         var result = await Check(new Source(Release("v1.1.0")), running: "1.0.0").Run(manual: false);
