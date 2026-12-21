@@ -8,7 +8,7 @@ using SkiaSharp;
 namespace Layka.Rendering;
 
 /// <summary>Atmospheric attenuation and depth-aware defocus for relative photographic depth.</summary>
-internal static class RelativeDepthRenderer
+internal static partial class RelativeDepthRenderer
 {
     private static readonly Vector3 DefaultAir = new(.78f, .82f, .86f);
     private static readonly ConditionalWeakTable<MoGeMap, AirColor> AirByMap = new();
@@ -17,6 +17,11 @@ internal static class RelativeDepthRenderer
     internal static void Apply(SceneDepthEffect effect, SKBitmap backdrop, SKBitmap output,
         double x0, double y0, double step, bool parallel)
     {
+        if (effect.Kind == SceneDepthKind.Fog)
+        {
+            ApplyFog(effect, backdrop, output, x0, y0, step, parallel);
+            return;
+        }
         var input = new PixelBuffer(backdrop);
         var destination = new PixelBuffer(output);
         var sampler = effect.Sampler();
@@ -42,35 +47,6 @@ internal static class RelativeDepthRenderer
             var reference = new Vector3(straight.R, straight.G, straight.B);
             if (toSrgb != null) reference = toSrgb.Map(reference);
             return SampleDepth(map, point, reference, (float)settings.EdgeSmoothing);
-        }
-
-        if (effect.Kind == SceneDepthKind.Fog)
-        {
-            var tint = settings.AutoFogColor && settings.SampledAirColor == null ? AirByMap.GetValue(map, m => EstimateAir(m, null)).Color :
-                Rgb(settings.AutoFogColor ? settings.SampledAirColor!.Value : settings.FogColor);
-            if (!profile.Equals(RgbProfile.Srgb)) tint = new EncodedRgbTransform(RgbProfile.Srgb, profile).Map(tint);
-            var start = (float)settings.FogStart;
-            var denominator = Math.Max(1e-3f, 1 - start);
-            ForRows(y =>
-            {
-                for (var x = 0; x < input.Width; x++)
-                {
-                    var pixel = input.Read(x, y);
-                    if (pixel.A <= 0) continue;
-                    var z = Depth(x, y, pixel);
-                    if (!float.IsFinite(z)) continue;
-                    var distance = Math.Clamp((z - start) / denominator, 0, 1);
-                    var opacity = 1 - MathF.Exp(-(float)settings.Density * MathF.Pow(distance, (float)settings.FogFalloff));
-                    var fog = sampler.WithBrush(DocX(x), DocY(y), opacity);
-                    if (fog <= 0) continue;
-                    var p = pixel.Straight;
-                    var color = new Vector3(p.R, p.G, p.B);
-                    var rgb = Vector3.Lerp(color, new Vector3(Vector3.Dot(color, RelativeSceneDepth.Luma)), (float)settings.FogDesaturation * fog);
-                    rgb = Vector3.Lerp(rgb, tint, fog) * pixel.A;
-                    destination.Write(x, y, new(rgb.X, rgb.Y, rgb.Z, pixel.A));
-                }
-            });
-            return;
         }
 
         var radius = (float)(settings.Radius / step);
