@@ -60,6 +60,28 @@ public class StudioWindowTests
                 Assert.InRange(search.TranslatePoint(default, window)!.Value.X - helpRight, 0, 12);
             }
             Assert.InRange(tabs.TranslatePoint(default, window)!.Value.Y - caption.Bounds.Bottom, 0, 3);
+            var activeTab = Part<Border>(window, "ActiveDocumentTab");
+            var options = Part<Border>(window, "ToolOptionsPanel");
+            Assert.Same(options.Background, activeTab.Background);
+            Assert.InRange(activeTab.CornerRadius.TopLeft, 6, 10);
+            Assert.Equal(0, activeTab.CornerRadius.BottomLeft);
+            Assert.InRange(options.TranslatePoint(default, window)!.Value.Y -
+                activeTab.TranslatePoint(new Point(0, activeTab.Bounds.Height), window)!.Value.Y, -.5, .5);
+            var joins = Assert.IsType<Grid>(activeTab.Parent).Children.OfType<ShapePath>().ToArray();
+            Assert.Equal(2, joins.Length);
+            Assert.All(joins, join =>
+            {
+                Assert.Same(options.Background, join.Fill);
+                Assert.False(join.IsHitTestVisible);
+                Assert.InRange(options.TranslatePoint(default, window)!.Value.Y -
+                    join.TranslatePoint(new Point(0, join.Bounds.Height), window)!.Value.Y, -.5, .5);
+            });
+            foreach (var id in new[] { "TransformX", "TransformY", "TransformW", "TransformH" })
+            {
+                var text = Part<NumericUpDown>(window, id).GetVisualDescendants().OfType<TextBox>().Single();
+                Assert.Equal(Avalonia.Media.TextAlignment.Right, text.TextAlignment);
+                Assert.True(text.Bounds.Width >= 28);
+            }
             Assert.True(Screenshots.Save(window, $"layka-editor-header-{language}-{width}"));
         }
         finally

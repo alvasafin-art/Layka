@@ -499,11 +499,12 @@ public sealed partial class MainWindow
             label.Foreground = Palette.Weak;
         }
         value.FontWeight = Avalonia.Media.FontWeight.Normal;
+        value.Classes.Add("geometry-value");
         value.FontSize = 13;
         value.MinWidth = 0;
         value.Width = double.NaN;
         value.HorizontalAlignment = HorizontalAlignment.Stretch;
-        value.Padding = default;
+        value.Padding = new Thickness(0, 0, 5, 0);
         value.Background = Avalonia.Media.Brushes.Transparent;
         value.BorderThickness = default;
         var rotation = value.Name?.EndsWith("Rotation", StringComparison.Ordinal) == true;

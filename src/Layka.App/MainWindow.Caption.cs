@@ -12,6 +12,8 @@ namespace Layka.App;
 public sealed partial class MainWindow
 {
     private static readonly Lazy<Geometry> CaptionWordmark = new(LoadWordmark);
+    private static readonly Lazy<Geometry> TabJoinLeft = new(() => Geometry.Parse("M6 0 A6 6 0 0 1 0 6 H6 Z"));
+    private static readonly Lazy<Geometry> TabJoinRight = new(() => Geometry.Parse("M0 0 A6 6 0 0 0 6 6 H0 Z"));
 
     private ScrollViewer? captionMenuScroll;
 
@@ -65,5 +67,23 @@ public sealed partial class MainWindow
         // The original lettering uses even-odd fill for the counters in both a's.
         return Geometry.Parse("F0 " + string.Join(" ", lettering.Elements(ns + "path")
             .Select(path => path.Attribute("d")!.Value)));
+    }
+
+    private static Grid AttachDocumentTab(Control title, Thickness padding)
+    {
+        var result = new Grid { ColumnDefinitions = new ColumnDefinitions("6,Auto,6") };
+        Path Join(Geometry curve) => new()
+        {
+            Data = curve, Fill = Palette.Panel, Width = 6, Height = 6,
+            VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false
+        };
+        result.Children.Add(Join(TabJoinLeft.Value));
+        AddAt(result, new Border
+        {
+            Name = "ActiveDocumentTab", CornerRadius = new CornerRadius(8, 8, 0, 0),
+            Child = title, Padding = padding, Background = Palette.Panel
+        }, 1);
+        AddAt(result, Join(TabJoinRight.Value), 2);
+        return result;
     }
 }

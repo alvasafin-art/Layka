@@ -59,7 +59,7 @@ public static class Palette
     public static readonly SolidColorBrush Selected = Brush("#414345", "#D5D7DA", "#3B3D41");
     internal static readonly SolidColorBrush RaisedIconWell = Brush("#36383A", "#E3E5E7", "#2D2F31");
     public static readonly SolidColorBrush Hover = Brush("#393B3D", "#E0E2E4", "#393B3E");
-    public static readonly SolidColorBrush Field = Brush("#323436", "#E9EAEB", "#303235");
+    public static readonly SolidColorBrush Field = Brush("#323436", "#D5D9DE", "#303235");
     internal static readonly SolidColorBrush ArtboardHeader = Brush("#191A1C", "#DFE1E3", "#1A1B1D");
     internal static readonly SolidColorBrush PaintInput = Brush("#222426", "#E5E6E8", "#202224");
     internal static readonly SolidColorBrush FieldEditing = Brush("#18191A", "#FFFFFF", "#141516");
@@ -163,6 +163,8 @@ public static class Palette
         Set(UiTypography.Family, "ContentControlThemeFontFamily");
         Set(Weak, "ComboBoxDropDownGlyphForeground");
         Set(Foreground, "ComboBoxDropDownGlyphForegroundPointerOver");
+        Set(Foreground, "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused",
+            "ComboBoxForeground", "ComboBoxForegroundPointerOver", "ComboBoxForegroundFocused");
         Set(ActiveIndicator, "TextControlBorderBrushFocused", "SystemControlHighlightAccentBrush");
         Set(Selected, "MenuFlyoutItemBackgroundSelected", "ComboBoxItemBackgroundSelected");
         Set(Hover, "MenuFlyoutItemBackgroundPointerOver");
@@ -320,7 +322,8 @@ public static class Palette
         });
         styles.Add(new Style(x => x.Is<TextBox>())
         {
-            Setters = { new Setter(TextBox.SelectionBrushProperty, Accent), new Setter(TextBox.SelectionForegroundBrushProperty, OnPrimary) }
+            Setters = { new Setter(TextBox.SelectionBrushProperty, Accent), new Setter(TextBox.SelectionForegroundBrushProperty, OnPrimary),
+                new Setter(TextBox.PlaceholderForegroundProperty, Secondary) }
         });
         styles.Add(new Style(x => x.Is<TextBox>().PropertyEquals(TextBox.AcceptsReturnProperty, false))
         {
@@ -337,6 +340,10 @@ public static class Palette
                 new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius),
                 new Setter(NumericUpDown.VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }
+        });
+        styles.Add(new Style(x => x.Is<NumericUpDown>().Class("geometry-value").Template().Is<TextBox>().Name("PART_TextBox"))
+        {
+            Setters = { new Setter(TextBox.TextAlignmentProperty, TextAlignment.Right) }
         });
         foreach (var (state, brush) in new[] { (":pointerover", Hover), (":focus-within", FieldEditing) })
             styles.Add(new Style(x => x.Is<NumericUpDown>().Class(state))
