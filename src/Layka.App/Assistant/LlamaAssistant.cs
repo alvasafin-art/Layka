@@ -361,8 +361,6 @@ public sealed class ChatCompletionAssistantProvider(Settings settings, bool loca
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(payload) };
         var key = local || settings.AssistantApiKeyEndpoint != null && settings.AssistantApiKeyEndpoint != endpoint
             ? "" : settings.AssistantApiKey;
-        if (!local && string.IsNullOrWhiteSpace(key) && Settings.Persist)
-            key = UserApiKeys.Read(UserApiKeys.Target("Assistant", endpoint)) ?? "";
         if (string.IsNullOrWhiteSpace(key) && !local && !string.IsNullOrWhiteSpace(settings.AssistantApiKeyEnvironment))
             key = Environment.GetEnvironmentVariable(settings.AssistantApiKeyEnvironment) ?? "";
         if (!string.IsNullOrWhiteSpace(key)) httpRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);

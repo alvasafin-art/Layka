@@ -392,18 +392,9 @@ public static class AssistantDialogs
         var apiModel = new TextBox { Text = settings.AssistantApiModel, Width = 340, PlaceholderText = Locale.T("Model ID from your provider") };
         var apiKey = new TextBox { Name = "AssistantApiKey", Width = 340, PasswordChar = '●',
             PlaceholderText = Locale.T("Enter a new key to save or replace it") };
-        var persistKey = new Controls.EditorSwitch { Content = Locale.T("Save key in the system keyring"), IsChecked = false };
-        var forgetKey = new Controls.EditorSwitch { Content = Locale.T("Forget saved key"), IsChecked = false };
         apiUrl.PropertyChanged += (_, e) =>
         {
-            if (e.Property != TextBox.TextProperty) return;
-            apiKey.Text = "";
-            forgetKey.IsChecked = false;
-        };
-        var keyHelp = new TextBlock
-        {
-            Text = Locale.T("New keys last for this session unless saved. On Linux, saving requires an unlocked Secret Service keyring."),
-            TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Foreground = Palette.Secondary
+            if (e.Property == TextBox.TextProperty) apiKey.Text = "";
         };
         var environment = new TextBox { Text = settings.AssistantApiKeyEnvironment, Width = 340 };
         async Task Pick(TextBox target, string title, string pattern)
@@ -469,7 +460,7 @@ public static class AssistantDialogs
             ("", auto), ("Connection", Ui.Column(6, Ui.TextButton("Test model and tools", () => _ = Probe()), diagnostics)),
             ("Bonsai PQ2_0", new TextBlock { Text = Locale.T("Requires PrismML llama.cpp. Medium reasoning improves multi-step work; none is faster. Increase the reply budget for long scripts. Vision requires the matching projector."), TextWrapping = TextWrapping.Wrap, MaxWidth = 340 }));
         var remote = CanvasDialogs.Form(("API URL", apiUrl), ("Model", apiModel),
-            ("API key", Ui.Column(6, apiKey, persistKey, forgetKey, keyHelp)), ("Key environment variable", environment), ("", json));
+            ("API key", apiKey), ("Key environment variable", environment), ("", json));
         void Refresh() { local.IsVisible = provider.SelectedIndex == 0; remote.IsVisible = !local.IsVisible; }
         provider.SelectionChanged += (_, _) => Refresh(); Refresh();
         var form = Ui.Column(10, CanvasDialogs.Form(("Provider", provider)), local, remote,
@@ -493,13 +484,9 @@ public static class AssistantDialogs
         {
             var endpoint = ChatCompletionAssistantProvider.Endpoint(apiUrl.Text ?? "");
             var value = apiKey.Text?.Trim() ?? "";
-            var save = persistKey.IsChecked == true && value.Length > 0;
-            var forget = forgetKey.IsChecked == true;
-            if (Layka.App.Settings.Persist && (save || forget))
-                UserApiKeys.Write(UserApiKeys.Target("Assistant", endpoint), save ? value : null);
-            if (value.Length > 0 || forget || settings.AssistantApiKeyEndpoint != endpoint)
+            if (value.Length > 0 || settings.AssistantApiKeyEndpoint != endpoint)
             {
-                settings.AssistantApiKey = save && Layka.App.Settings.Persist ? "" : value;
+                settings.AssistantApiKey = value;
                 settings.AssistantApiKeyEndpoint = endpoint;
             }
         }

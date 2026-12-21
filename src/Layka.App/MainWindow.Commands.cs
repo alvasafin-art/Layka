@@ -239,8 +239,6 @@ public sealed partial class MainWindow
                 Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
                 Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify)]);
 
-        var assistantItem = Item("Assistant…", ShowAssistant, enabled: () => false, needsDocument: false);
-        assistantItem.IsEnabled = false;
         aiObjectSelectionEntry = Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection));
         aiRelightEntry = Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight));
         MenuItem Parameters(AiTaskKind task) =>
@@ -261,8 +259,7 @@ public sealed partial class MainWindow
             Sub("Operation settings", Parameters(AiTaskKind.Harmonize), Parameters(AiTaskKind.RemoveObject),
                 Parameters(AiTaskKind.GenerativeExpand), Parameters(AiTaskKind.DecomposeImage)),
             new MenuItem { Header = Locale.T("Presets"), IsEnabled = false },
-            Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false),
-            assistantItem);
+            Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false));
 
         var layerCommandStart = commands.Count;
         mergeItem = Item("Merge Down", () => session!.MergeLayers(), Key.E, ctrl, () => session!.CanMerge);

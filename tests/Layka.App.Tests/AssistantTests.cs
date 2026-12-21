@@ -548,7 +548,7 @@ public class AssistantTests
     }
 
     [AvaloniaFact]
-    public void Disabled_assistant_is_listed_in_menu_only()
+    public void Disabled_assistant_has_no_public_entry()
     {
         var window = new MainWindow();
         window.AddSession(EditorSession.NewCanvas(80, 60, SKColors.White));
@@ -556,9 +556,7 @@ public class AssistantTests
         try
         {
             var ai = Assert.Single(window.GetVisualDescendants().OfType<MenuItem>(), menu => menu.Header?.ToString()?.Replace("_", "") == "AI");
-            var item = Assert.Single(ai.Items.OfType<MenuItem>(), menu => menu.Header?.ToString() == "Assistant…");
-            Assert.True(item.IsVisible);
-            Assert.False(item.IsEnabled);
+            Assert.DoesNotContain(ai.Items.OfType<MenuItem>(), menu => menu.Header?.ToString() == "Assistant…");
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
                 button => Avalonia.Automation.AutomationProperties.GetName(button) == "Assistant");
         }

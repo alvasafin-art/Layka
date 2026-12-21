@@ -45,7 +45,6 @@ In **Settings → Prompt enhancer**, choose the text connection separately. A lo
 
 To replace part of a photograph, select the area, open **AI** in the toolbar, choose **Fill**, describe the change and start the operation. For Generative Expand, extend the crop beyond the canvas. Masked expansion keeps the original outside the blend margin. When assigning an imported expansion workflow, bind the prepared canvas and grayscale expansion mask, and return a frame that matches the prepared canvas. You can compare variants and undo the expansion in one step. ComfyUI workflows require their server nodes and model files. Cloud routes may incur charges. [Image models and connections](https://github.com/alvasafin-art/Layka/blob/main/docs/ai-models.md)
 
-The **Assistant** panel connects separately to a local model through llama.cpp or to an OpenAI-compatible API. The assistant can inspect the current document and run editor commands. Its settings control which folders it can access and whether it receives a canvas preview. [Assistant setup](https://github.com/alvasafin-art/Layka/blob/main/docs/assistant-setup.md)
 
 ## Batch cards
 
