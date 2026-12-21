@@ -13,6 +13,8 @@ public sealed partial class MainWindow
     private static readonly Lazy<Bitmap> DarkWordmark = new(() => LoadWordmark("dark"));
     private static readonly Lazy<Bitmap> LightWordmark = new(() => LoadWordmark("light"));
 
+    private ScrollViewer? captionMenuScroll;
+
     protected override Control CreateCaptionContent()
     {
         var wordmark = new Image
@@ -29,19 +31,28 @@ public sealed partial class MainWindow
             wordmark.ActualThemeVariant == ThemeVariant.Light ? LightWordmark.Value : DarkWordmark.Value;
         wordmark.ActualThemeVariantChanged += (_, _) => UpdateWordmark();
         UpdateWordmark();
-        var menu = new ScrollViewer
+        Locale.Refresh(commandMenu);
+        if (captionMenuScroll != null) captionMenuScroll.Content = null;
+        var menu = captionMenuScroll = new ScrollViewer
         {
             Content = commandMenu, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalAlignment = HorizontalAlignment.Left
         };
         var strip = ScrollStrip(menu, "Scroll menu left", "Scroll menu right", "CommandMenu");
-        strip.HorizontalAlignment = HorizontalAlignment.Left;
         strip.VerticalAlignment = VerticalAlignment.Center;
+        var actions = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        actions.Children.Add(strip);
+        AddAt(actions, BuildCommandSearch(), 1);
         var caption = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,32") };
         caption.Children.Add(CaptionDragArea(wordmark));
         // The unoccupied part of the middle column remains draggable at wide window sizes.
         AddAt(caption, CaptionDragArea(), 1);
-        AddAt(caption, strip, 1);
+        AddAt(caption, actions, 1);
         AddAt(caption, CaptionDragArea(), 2);
         return caption;
     }

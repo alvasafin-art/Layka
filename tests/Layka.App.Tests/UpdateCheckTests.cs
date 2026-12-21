@@ -72,6 +72,39 @@ public class UpdateCheckTests
     private static UpdateCheck Check(Source source, Settings? settings = null, string running = "1.0.0", Func<DateTime>? now = null)
         => new(source, settings ?? Fresh(), now, running);
 
+    [Theory]
+    [InlineData(403, "x-ratelimit-remaining: 0\r\nx-ratelimit-reset: {0}\r\n")]
+    [InlineData(429, "Retry-After: 120\r\n")]
+    public async Task Release_http_request_reads_the_rate_limit_headers(int status, string headers)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        var reset = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(2).ToUnixTimeSeconds());
+        var exchange = Task.Run(async () =>
+        {
+            using var socket = await server.AcceptTcpClientAsync(token);
+            using var stream = socket.GetStream();
+            using var reader = new StreamReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
+            var request = new List<string>();
+            while (await reader.ReadLineAsync(token) is { Length: > 0 } line) request.Add(line);
+            var response = $"HTTP/1.1 {status} Limited\r\n{string.Format(headers, reset.ToUnixTimeSeconds())}Content-Length: 0\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(response), token);
+            return request;
+        }, token);
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+        var endpoint = (System.Net.IPEndPoint)server.LocalEndpoint;
+        var error = await Assert.ThrowsAsync<ReleaseRateLimitedException>(() => GitHubReleaseSource.ReadReleaseResponse(client,
+            $"http://127.0.0.1:{endpoint.Port}/repos/alvasafin-art/Layka/releases/latest", token));
+        var sent = await exchange;
+        Assert.Equal("GET /repos/alvasafin-art/Layka/releases/latest HTTP/1.1", sent[0]);
+        Assert.Contains("User-Agent: Layka", sent);
+        Assert.Contains("Accept: application/vnd.github+json", sent);
+        Assert.DoesNotContain(sent, line => line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
+        if (status == 403) Assert.Equal(reset, error.RetryAfter);
+        else Assert.InRange(error.RetryAfter, reset, reset.AddSeconds(12));
+    }
+
     [Fact]
     public async Task Manual_update_checks_respect_the_server_retry_deadline()
     {

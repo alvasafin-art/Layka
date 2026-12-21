@@ -21,6 +21,7 @@ public class StudioWindow : Window
     protected IBrush FrameBackground { get; set; } = Palette.Panel;
     protected IBrush CaptionBackground { get; set; } = Palette.Panel;
     private Border? frame;
+    private VisualLayerManager? frameHost;
     private Grid? caption;
     private ContextMenu? captionMenu;
     private Button? minimize, maximize;
@@ -121,9 +122,12 @@ public class StudioWindow : Window
         };
         UpdateCaption();
         // TopLevel looks up this part for popups, tooltips, drag adorners and text handles.
-        var layers = new VisualLayerManager { Name = "PART_VisualLayerManager", Child = frame };
-        scope.Register(layers.Name, layers);
-        return layers;
+        if (frameHost != null) LogicalChildren.Remove(frameHost);
+        frameHost = new VisualLayerManager { Name = "PART_VisualLayerManager", Child = frame };
+        // Caption controls participate in the window's logical tree just like its content.
+        LogicalChildren.Add(frameHost);
+        scope.Register(frameHost.Name, frameHost);
+        return frameHost;
     }
 
     protected virtual Control CreateCaptionContent() => CaptionDragArea(new TextBlock

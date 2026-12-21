@@ -47,7 +47,7 @@ public sealed partial class MainWindow
     {
         var menu = new Menu
         {
-            Name = "EditorMenu", Background = Palette.Window, IsVisible = !settings.CanvasOnly,
+            Name = "EditorMenu", Background = Palette.Window,
             Height = double.NaN, MinHeight = 30,
             ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center })
         };

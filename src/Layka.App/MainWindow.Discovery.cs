@@ -22,6 +22,7 @@ public sealed partial class MainWindow
         search.Name = "FindCommandButton";
         search.Width = 32;
         search.Height = 28;
+        search.Classes.Add("flat");
         search.Padding = default;
         search.Margin = new Thickness(0, 0, 6, 0);
         search.VerticalAlignment = VerticalAlignment.Center;

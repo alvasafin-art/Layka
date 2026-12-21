@@ -1238,7 +1238,7 @@ public sealed partial class MainWindow : StudioWindow
         zoomText.Margin = new Thickness(6, 0);
         zoomText.Width = 48;
         zoomText.TextAlignment = Avalonia.Media.TextAlignment.Right;
-        var zoomControls = Ui.Row(2, BuildCommandSearch(), LayoutViewButtons(), zoomText,
+        var zoomControls = Ui.Row(2, LayoutViewButtons(), zoomText,
             Ui.TextButton("Fit", () => canvas.Fit()), Ui.TextButton("100%", () => canvas.ZoomTo(1)),
             Ui.IconButton(Icons.ZoomOut, "Zoom out (Ctrl+-)", canvas.ZoomOut), Ui.IconButton(Icons.ZoomIn, "Zoom in (Ctrl++)", canvas.ZoomIn));
         foreach (var button in zoomControls.Children.OfType<Button>()) { button.MinWidth = 0; button.Classes.Add("flat"); }

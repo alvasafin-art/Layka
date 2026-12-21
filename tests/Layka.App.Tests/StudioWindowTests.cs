@@ -47,7 +47,15 @@ public class StudioWindowTests
             var tabs = Part<Grid>(window, "DocumentTabBar");
             var caption = Part<Grid>(window, "WindowCaption");
             Assert.Contains(caption, menu.GetVisualAncestors());
-            Assert.Contains(tabs, search.GetVisualAncestors());
+            Assert.Contains(caption, search.GetVisualAncestors());
+            Assert.DoesNotContain(tabs, search.GetVisualAncestors());
+            Assert.True(search.IsEffectivelyVisible);
+            if (width >= 1000)
+            {
+                var help = menu.Items.OfType<MenuItem>().Last();
+                var helpRight = help.TranslatePoint(new Point(help.Bounds.Width, 0), window)!.Value.X;
+                Assert.InRange(search.TranslatePoint(default, window)!.Value.X - helpRight, 0, 12);
+            }
             Assert.InRange(tabs.TranslatePoint(default, window)!.Value.Y - caption.Bounds.Bottom, 0, 3);
             Assert.True(Screenshots.Save(window, $"layka-editor-header-{language}-{width}"));
         }

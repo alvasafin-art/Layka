@@ -14,7 +14,6 @@ public sealed partial class MainWindow
     {
         if (settings.CanvasOnly == enabled) return;
         settings.CanvasOnly = enabled;
-        commandMenu.IsVisible = !enabled;
         UpdateFitInset();
         if (persist) settings.Save();
         foreach (var host in canvasChrome) host.IsVisible = !enabled;
