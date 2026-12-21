@@ -195,6 +195,36 @@ public sealed class DirectApiSetupTests
             Assert.Contains("2:3", body);
             Assert.Contains("webp", body);
             using var edited = await pending;
+
+            using var source = SKBitmap.Decode(image);
+            var upscaling = DirectImageUtilities.UpscaleAsync(scale, source, 2, timeout.Token);
+            var scaledResponse = JsonSerializer.Serialize(new
+            {
+                data = new[] { new { b64_json = Convert.ToBase64String(Png(64)) } }
+            });
+            body = await second.Reply("POST /service/v1/images/edits", "Authorization", "Bearer test-b",
+                scaledResponse, timeout.Token);
+            Assert.Contains(model, body);
+            Assert.Contains("64x64", body);
+            using var scaled = await upscaling;
+            Assert.Equal(64, scaled.Width);
+
+            using var cutout = new SKBitmap(32, 32);
+            cutout.Erase(SKColors.Transparent);
+            cutout.SetPixel(16, 16, SKColors.SteelBlue);
+            var cutoutResponse = JsonSerializer.Serialize(new
+            {
+                data = new[] { new { b64_json = Convert.ToBase64String(DirectImageEdit.EncodePng(cutout)) } }
+            });
+            var selecting = DirectImageUtilities.SelectAsync(select, source, timeout.Token);
+            body = await second.Reply("POST /service/v1/images/edits", "Authorization", "Bearer test-b",
+                cutoutResponse, timeout.Token);
+            Assert.Contains(model, body);
+            Assert.Contains("Remove the background.", body);
+            using var selected = await selecting;
+            Assert.Equal((byte)255, selected.GetPixelSpan()[16 * selected.RowBytes + 16]);
+            Assert.Equal((byte)0, selected.GetPixelSpan()[0]);
+
             settings.ImageApiConnections[1] = b with { Address = first.Address };
             var changed = DirectImageGenerator.For(settings, AiTaskKind.ImageEdit);
             Assert.Null(changed.ConnectionKey(changed.Api.CredentialEndpoint));
@@ -390,9 +420,9 @@ public sealed class DirectApiSetupTests
         return timeout;
     }
 
-    private static byte[] Png()
+    private static byte[] Png(int side = 32)
     {
-        using var bitmap = new SKBitmap(32, 32);
+        using var bitmap = new SKBitmap(side, side);
         bitmap.Erase(SKColors.SteelBlue);
         return DirectImageEdit.EncodePng(bitmap);
     }
