@@ -218,10 +218,13 @@ internal sealed partial class AiSetupWizard
                 var title = Heading(entry.Name, 14);
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
                 title.TextWrapping = TextWrapping.NoWrap;
-                var row = Columns("*,Auto,Auto", Ui.Column(6, title,
-                    Note(ImageApiModelPicker.RoleSummary(entry.Roles) +
-                        (discoveredImages.TryGetValue(entry.Id, out var item) && item.AcceptsImages == null
-                            ? T(" · Поддержка референсов не заявлена", " · Reference support unspecified") : ""), size: 12)), edit, remove);
+                var detail = Note(ImageApiModelPicker.RoleSummary(entry.Roles) +
+                    (discoveredImages.TryGetValue(entry.Id, out var item) && item.AcceptsImages == null
+                        ? T(" · Поддержка референсов не заявлена", " · Reference support unspecified") : "") +
+                    (entry.Name == entry.Id ? "" : " · " + entry.Id), size: 12);
+                detail.MaxLines = 2;
+                detail.TextTrimming = TextTrimming.CharacterEllipsis;
+                var row = Columns("*,Auto,Auto", Ui.Column(6, title, detail), edit, remove);
                 ToolTip.SetTip(row, entry.Name + "\n" + entry.Id);
                 row.ColumnSpacing = 20;
                 models.Children.Add(demo ? row : SettingsGroup(row, 16));
