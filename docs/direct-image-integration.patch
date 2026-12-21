@@ -1,24 +1,24 @@
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 853bb494..5b4e5bd0 100644
+index e18c6d05..5b4e5bd0 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -47,3 +46,0 @@ jobs:
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -        run: dotnet test --configuration Release --no-build -m:1
 -=======
 @@ -60 +56,0 @@ jobs:
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -101,2 +96,0 @@ jobs:
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -=======
 @@ -111 +104,0 @@ jobs:
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 diff --git a/src/Layka.App/AI/DirectImageApi.cs b/src/Layka.App/AI/DirectImageApi.cs
-index e6d23f26..f9f77660 100644
+index 0b8380d7..f9f77660 100644
 --- a/src/Layka.App/AI/DirectImageApi.cs
 +++ b/src/Layka.App/AI/DirectImageApi.cs
 @@ -70,4 +69,0 @@ internal sealed partial class DirectImageApi
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -        var nativeModelPath = path.LastIndexOf("/models/", StringComparison.Ordinal);
 -        var isGenerateContent = nativeModelPath >= 0 && path.EndsWith(":generateContent", StringComparison.Ordinal);
 -=======
@@ -27,7 +27,7 @@ index e6d23f26..f9f77660 100644
 @@ -87 +81,0 @@ internal sealed partial class DirectImageApi
 -            if (isGenerateContent) path = path[..nativeModelPath];
 @@ -90,6 +83,0 @@ internal sealed partial class DirectImageApi
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -            if (path.Split('/').LastOrDefault() is not ("v1" or "v1beta")) path += "/v1beta";
 -            return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + path), format);
 -        }
@@ -36,7 +36,7 @@ index e6d23f26..f9f77660 100644
 @@ -100 +87,0 @@ internal sealed partial class DirectImageApi
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -197,269 +183,0 @@ internal sealed partial class DirectImageApi
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -
 -    internal static string DataUrl(byte[] image) => PngPrefix + Convert.ToBase64String(image);
 -
@@ -331,11 +331,11 @@ index c752f990..68ca5992 100644
 +        if (Route == ImageGenerationRoute.DirectApi && Connection != null && Model.Length == 0)
 +            return "Choose the image model in AI Settings → Image generation.";
 diff --git a/src/Layka.App/AI/DirectImageGenerator.cs b/src/Layka.App/AI/DirectImageGenerator.cs
-index 7e152cbe..f4c35d37 100644
+index b2ccbf85..f4c35d37 100644
 --- a/src/Layka.App/AI/DirectImageGenerator.cs
 +++ b/src/Layka.App/AI/DirectImageGenerator.cs
 @@ -36,16 +35,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -    internal bool IsGemini => IsNanoBanana3 && UsesGeminiProtocol;
 -    internal bool HasGeminiImageOutput => AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("false") != true &&
 -        (IsGemini || ImageApiCatalog.IsDocumentedGeminiImage(Model) ||
@@ -369,7 +369,7 @@ index 7e152cbe..f4c35d37 100644
 @@ -71 +59,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -121,7 +108,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -            var metadata = AdvertisedParameters;
 -            if (metadata?.GetValueOrDefault(ImageApiCatalog.ImageInput) is { Length: > 0 } input)
 -                return input[0] != "false";
@@ -379,7 +379,7 @@ index 7e152cbe..f4c35d37 100644
 @@ -129 +109,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -147,8 +126,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -    internal bool UsesNativeMask => Route == ImageGenerationRoute.DirectApi && Api.UsesNativeMask &&
 -        !ImageApiOptions.IsDenied(AdvertisedParameters, "mask") &&
 -        AdvertisedParameters?.GetValueOrDefault("mask_protocols") is not { Length: 0 } &&
@@ -390,7 +390,7 @@ index 7e152cbe..f4c35d37 100644
 @@ -156 +127,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -184,113 +154,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -
 -    internal string? Availability(AiTaskKind task, int references = 0)
 -    {
@@ -504,18 +504,18 @@ index 7e152cbe..f4c35d37 100644
 -=======
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 diff --git a/src/Layka.App/AI/DirectImageUtilities.cs b/src/Layka.App/AI/DirectImageUtilities.cs
-index 703b09c7..8f58f426 100644
+index 383fc161..8f58f426 100644
 --- a/src/Layka.App/AI/DirectImageUtilities.cs
 +++ b/src/Layka.App/AI/DirectImageUtilities.cs
 @@ -65,4 +64,0 @@ internal static class DirectImageUtilities
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress,
 -                connection.AdvertisedParameters);
 -=======
 @@ -82 +77,0 @@ internal static class DirectImageUtilities
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -95 +89,0 @@ internal static class DirectImageUtilities
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -97 +90,0 @@ internal static class DirectImageUtilities
 -=======
 @@ -101 +93,0 @@ internal static class DirectImageUtilities
@@ -526,7 +526,7 @@ index 703b09c7..8f58f426 100644
 -            ? new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" }
 -            : new Dictionary<string, object?> { [ImageApiCatalog.MaskOutput] = separateMask };
 @@ -112,16 +99,0 @@ internal static class DirectImageUtilities
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -                ? await connection.GenerateAsync(
 -                    "Remove the background. Return the original subject on transparent pixels at the exact original dimensions, without moving or rescaling it.",
 -                    source.Width, source.Height, token, files: new DirectImageFiles([png]), edit: true, progress: progress,
@@ -548,11 +548,11 @@ index 703b09c7..8f58f426 100644
 -            connection.Model.Length > 0 && !ImageModelCapabilities.IsAvailable(connection, task))
 +            connection.Model.Length > 0 && connection.Contract(task) == null)
 diff --git a/src/Layka.App/AI/ImageApiOptions.cs b/src/Layka.App/AI/ImageApiOptions.cs
-index aa98aaf3..6ba9a7c7 100644
+index 9a196226..6ba9a7c7 100644
 --- a/src/Layka.App/AI/ImageApiOptions.cs
 +++ b/src/Layka.App/AI/ImageApiOptions.cs
 @@ -16 +15,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -22 +21 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 -            "input_references", "n", "output_format", "mask", "image"];
 +            "input_references", "n", "output_format", "mask", "image", "image[]"];
@@ -570,7 +570,7 @@ index aa98aaf3..6ba9a7c7 100644
 -        var hasParameters = model.TryGetProperty("supported_parameters", out var parameters);
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -58 +44,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -75 +61,3 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 -        return result;
 +        DirectImageCatalogMetadata.AddDeclarations(model, result);
@@ -586,7 +586,7 @@ index aa98aaf3..6ba9a7c7 100644
 -        return result.Count > 0 || hasParameters && parameters.ValueKind is JsonValueKind.Array or JsonValueKind.Object ? result : null;
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -113 +92,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -119,5 +97,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 -=======
 -        if (advertised != null)
@@ -594,28 +594,28 @@ index aa98aaf3..6ba9a7c7 100644
 -                .ToDictionary(StringComparer.Ordinal));
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -139 +112,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -162,2 +134,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 -=======
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -213,4 +183,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -=======
 -        Add("output_format", FormatSetting);
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 diff --git a/src/Layka.App/AI/ImageOperationModels.cs b/src/Layka.App/AI/ImageOperationModels.cs
-index 398ad81c..e627d8ff 100644
+index ac36c5cd..e627d8ff 100644
 --- a/src/Layka.App/AI/ImageOperationModels.cs
 +++ b/src/Layka.App/AI/ImageOperationModels.cs
 @@ -159,4 +158,0 @@ internal static class ImageOperationModels
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 -                    if (candidate.HasGeminiProfile && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
 -                        yield return DirectChoice(candidate, label, apiName);
 -=======
 @@ -164 +159,0 @@ internal static class ImageOperationModels
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -171 +165,0 @@ internal static class ImageOperationModels
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -173,15 +166,0 @@ internal static class ImageOperationModels
 -            if (apiEnabled && draft.Task == AiTaskKind.ObjectSelection)
 -                foreach (var (id, label) in availableApiModels)
@@ -635,7 +635,7 @@ index 398ad81c..e627d8ff 100644
 @@ -193 +171,0 @@ internal static class ImageOperationModels
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 @@ -202 +179,0 @@ internal static class ImageOperationModels
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -206,6 +183 @@ internal static class ImageOperationModels
 -            if (!ImageModelCapabilities.IsAvailable(candidate, draft.Task) ||
 -                legacyUtilityOnly || candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
@@ -645,11 +645,11 @@ index 398ad81c..e627d8ff 100644
 ->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
 +            if (candidate.Contract(draft.Task) == null || legacyUtilityOnly ||
 diff --git a/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs b/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs
-index 99d02061..a990d6df 100644
+index b2e6881b..a990d6df 100644
 --- a/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs
 +++ b/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs
 @@ -27 +26,0 @@ public static partial class AiDialogs
--<<<<<<< a8c9909978129532287ae21d5d0878b13db9c9f8
+-<<<<<<< 227d8fb23126d89226e13cca228b2008630958f7
 @@ -29,3 +27,0 @@ public static partial class AiDialogs
 -        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, api);
 -=======

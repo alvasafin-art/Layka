@@ -1,13 +1,13 @@
 # Совместная проверка PR #3 и #4
 
-Исходники настройки — `a8c9909978129532287ae21d5d0878b13db9c9f8`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `97899b3c99a299cb96184f05b6afd44cded7cc6d`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
+Исходники настройки — `227d8fb23126d89226e13cca228b2008630958f7`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `40449ab88b9963dc5563b590ce1113f7bdab0984`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
 
 Трёхстороннее объединение этих версий затрагивает общие части API, параметры и выбор моделей. Патч ниже восстанавливает проверенное дерево из результата `git merge-tree`. Применение проверено в отдельном индексе. Документация и патч в дальнейшем коммите PR #3 не входят в проверяемые исходники.
 
 Запустите из клона с двумя полученными ветками. Команды PowerShell создают отдельную временную рабочую копию. Скопируйте патч из ветки PR #3 до запуска.
 
 ```powershell
-$setup = 'a8c9909978129532287ae21d5d0878b13db9c9f8'
+$setup = '227d8fb23126d89226e13cca228b2008630958f7'
 $runtime = '155f3bf1cacc8577508d0fcbec493863202bb8c6'
 $patch = (Resolve-Path docs/direct-image-integration.patch).Path
 git worktree add --detach ../layka-direct-api-review $setup
@@ -15,7 +15,7 @@ Set-Location ../layka-direct-api-review
 git merge --no-commit --no-ff $runtime
 # Git обнаружит пересечения. Сверяем базовое дерево перед применением.
 $initial = (git merge-tree --write-tree $setup $runtime)[0]
-if ($initial -ne 'ae008f51bfcf7b9f7da88c8e4ac1e6dfa211bc7e') {
+if ($initial -ne '4de3f8b0c54ffdd01d320b25d9c8008c1bfe661a') {
     throw "Unexpected merge tree $initial"
 }
 git read-tree $initial
@@ -23,7 +23,7 @@ git apply --cached --unidiff-zero --check $patch
 if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
 git apply --cached --unidiff-zero $patch
 if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
-if ((git write-tree) -ne 'b3c0e30eb456de30e54baccd33ac83d866ef233e') {
+if ((git write-tree) -ne '66f69aac28734016893a349ddb0d9e4485ccc6f3') {
     throw 'Resolved tree differs from the tested tree'
 }
 git checkout-index --all --force
