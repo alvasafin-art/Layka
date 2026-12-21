@@ -119,22 +119,20 @@ jobs:
         run: |
           project=tests/Layka.Core.Tests/Layka.Core.Tests.csproj
           dotnet build "$project" --configuration Release -m:1
-          # Release native surfaces between batches. The final complement also
-          # includes tests in other namespaces or with nonalphabetic class names.
+          # ONNX Runtime retains model arenas for the life of the host. Release
+          # each before loading another model or exercising large RGB16 images.
+          # Generate the complementary filter so new tests always run by default.
+          isolated=(LocalSelectionGeometryTests PreciseObjectSelectionTests SubjectModelTests PyramidPatchTests LayerEffectsPerformanceTests)
           remaining=''
           result=0
           run_tests() {
             dotnet test "$project" --configuration Release --no-build -m:1 \
               --filter "$1" --logger 'console;verbosity=normal' || result=1
           }
-          for group in ABC DEFGHI JKLMNOP QRS; do
-            batch=''
-            for ((i=0; i<${#group}; i++)); do
-              prefix="Layka.Core.Tests.${group:i:1}"
-              batch="${batch:+$batch|}FullyQualifiedName~$prefix"
-              remaining="${remaining:+$remaining&}FullyQualifiedName!~$prefix"
-            done
-            run_tests "$batch"
+          for suite in "${isolated[@]}"; do
+            pattern="Layka.Core.Tests.$suite."
+            run_tests "FullyQualifiedName~$pattern"
+            remaining="${remaining:+$remaining&}FullyQualifiedName!~$pattern"
           done
           run_tests "$remaining"
           exit "$result"
