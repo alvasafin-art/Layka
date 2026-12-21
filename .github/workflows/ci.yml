@@ -44,7 +44,16 @@ jobs:
         run: dotnet build --configuration Release
 
       - name: Test
-        run: dotnet test --configuration Release --no-build
+        # Avoid running both Skia-heavy test hosts at the same time on one runner.
+        run: dotnet test --configuration Release --no-build -m:1
+
+      - name: Upload direct image API screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-image-api-linux
+          path: artifacts/screenshots/api-runtime-*.png
+          if-no-files-found: ignore
 
       # Screenshots are how a UI regression is inspected without a display, so they are worth
       # keeping when something failed.
@@ -84,7 +93,15 @@ jobs:
         run: dotnet build --configuration Release
 
       - name: Test
-        run: dotnet test --configuration Release --no-build
+        run: dotnet test --configuration Release --no-build -m:1
+
+      - name: Upload direct image API screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-image-api-windows
+          path: artifacts/screenshots/api-runtime-*.png
+          if-no-files-found: ignore
 
       - name: Upload screenshots
         if: failure()
