@@ -46,7 +46,8 @@ internal static class DirectImageHttp
         catch { result.Dispose(); throw; }
     }
 
-    internal static async Task<InvalidOperationException> FailureAsync(HttpResponseMessage response, CancellationToken token)
+    internal static async Task<InvalidOperationException> FailureAsync(HttpResponseMessage response, CancellationToken token,
+        bool geminiCapability = false)
     {
         var status = (int)response.StatusCode;
         var detail = "";
@@ -61,8 +62,11 @@ internal static class DirectImageHttp
 
         // Provider messages may echo credentials, signed URLs, prompts or image bytes.
         // Classify the bounded JSON internally and show only fixed descriptions.
+        var capabilityUnavailable = geminiCapability &&
+            NanoBananaProviderErrors.GeminiCapabilityUnavailable(response.StatusCode, detail);
         var reason = detail switch
         {
+            _ when capabilityUnavailable => "The image provider does not support this image operation.",
             _ when status == 402 || Contains("insufficient_user_quota", "pre_consume_token_quota_failed", "insufficient_quota", "insufficient balance", "billing_hard_limit", "insufficient credits") => "The image API balance or spending limit is insufficient.",
             _ when Contains("content_policy", "safety", "moderation", "responsible_ai") => "The image provider blocked this request with its content filter.",
             _ when Contains("model_not_found", "no_eligible_image_service", "endpoint_not_supported") || status is 404 or 405 => "The image provider does not offer this endpoint or model at the configured address.",
@@ -74,7 +78,9 @@ internal static class DirectImageHttp
             _ when status >= 500 => "The image provider reported a server error.",
             _ => "The image API rejected the request."
         };
-        return new InvalidOperationException($"{Locale.T(reason)} (HTTP {status})");
+        var message = $"{Locale.T(reason)} (HTTP {status})";
+        return geminiCapability ? new AiProviderRejectedException(message, capabilityUnavailable)
+            : new InvalidOperationException(message);
 
         bool Contains(params string[] values) => values.Any(value => detail.Contains(value, StringComparison.Ordinal));
     }

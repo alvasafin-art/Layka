@@ -2195,6 +2195,7 @@ The image API request exceeds the provider's size limit.	Размер запро
 The image API rejected an unsupported or invalid parameter.	API изображений отклонил неподдерживаемый или неверный параметр.
 The image API rejected the request. Check the selected model and image settings.	API изображений отклонил запрос. Проверьте модель и настройки изображения.
 The image provider reported a server error.	Провайдер изображений сообщил об ошибке сервера.
+The image provider does not support this image operation.	Провайдер не поддерживает эту операцию с изображением.
 The image API rejected the request.	API изображений отклонил запрос.
 The document changed while the image request was in the queue.	Документ изменился, пока запрос ожидал в очереди.
 The document changed while the image request was in progress.	Документ изменился во время выполнения запроса.

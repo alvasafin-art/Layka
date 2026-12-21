@@ -1,5 +1,4 @@
 using System.Net.Http.Json;
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Layka.AI;
@@ -198,13 +197,8 @@ internal static class GeminiImageApi
         {
             using var response = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
-            {
-                var failure = await DirectImageHttp.FailureAsync(response, deadline.Token);
-                if (!native && GeminiImageProfile.IsSpecialOperation(task))
-                    throw new AiProviderRejectedException(failure.Message,
-                        NanoBananaProviderErrors.GeminiCapabilityUnavailable(response.StatusCode, failure.Message));
-                throw failure;
-            }
+                throw await DirectImageHttp.FailureAsync(response, deadline.Token,
+                    geminiCapability: !native && GeminiImageProfile.IsSpecialOperation(task));
             const int maximumBytes = 256 * 1024 * 1024;
             using var stream = await DirectImageHttp.ReadBoundedAsync(response.Content, progress, maximumBytes, deadline.Token);
             using var json = await JsonDocument.ParseAsync(stream, cancellationToken: deadline.Token);
