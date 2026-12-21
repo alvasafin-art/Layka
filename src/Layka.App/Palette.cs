@@ -50,7 +50,7 @@ public static class Palette
     internal static readonly SolidColorBrush Subheading = Brush("#D3D5D8", "#414347", "#CFD1D3");
     internal static readonly SolidColorBrush SampleEdge = Brush("#50FFFFFF", "#55000000");
     internal static readonly SolidColorBrush IconForeground = Brush("#D0D1D3", "#404346", "#C9CBCD");
-    internal static readonly SolidColorBrush Weak = Brush("#9FA3A8", "#606367", "#A0A4A9");
+    internal static readonly SolidColorBrush Weak = Brush("#9FA3A8", "#5C5C5C", "#A0A4A9");
     internal static readonly SolidColorBrush ActiveIndicator = Brush("#E0E2E3", "#383A3D", "#D1D4D6");
     internal static readonly SolidColorBrush Rule = Brush("#3B3D3F", "#D7D9DB", "#3A3C3F");
     internal static readonly SolidColorBrush SegmentTrack = Brush("#212223", "#DFE1E3", "#1F2022");

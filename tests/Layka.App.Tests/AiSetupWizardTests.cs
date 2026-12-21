@@ -115,11 +115,10 @@ public class AiSetupWizardTests
             var url = Find<TextBox>(window, "ImageServiceUrl");
             var key = Find<TextBox>(window, "ImageServiceKey");
             url.Text = "https://example.invalid/v1";
-            key.Text = "test-only";
             Assert.Same(Palette.Field, url.Background);
             Assert.Same(Palette.Foreground, url.Foreground);
             Assert.Same(Palette.Secondary, url.PlaceholderForeground);
-            var placeholder = Find<TextBox>(window, "ImageServiceName").GetVisualDescendants().OfType<TextBlock>()
+            var placeholder = key.GetVisualDescendants().OfType<TextBlock>()
                 .Single(label => label.Name == "PART_Placeholder");
             Assert.Equal(1, placeholder.Opacity);
             Assert.Same(Brushes.Transparent, url.BorderBrush);
@@ -128,6 +127,9 @@ public class AiSetupWizardTests
             Assert.True(Contrast(Palette.Field.Color, Palette.Window.Color) >= 1.13);
             Assert.True(Contrast(Palette.Foreground.Color, Palette.Field.Color) >= 4.5);
             Assert.True(Contrast(Palette.Secondary.Color, Palette.Field.Color) >= 4.5);
+            // Small labels such as X, Y, W, H and inline units sit directly on the field.
+            Assert.True(Contrast(Palette.Weak.Color, Palette.Field.Color) >= 4.5);
+            Assert.True(Contrast(Palette.Weak.Color, Palette.Selected.Color) >= 4.5);
             Assert.True(Contrast(Palette.Secondary.Color, Palette.Window.Color) >= 4.5);
             Assert.True(Contrast(Palette.OnPrimary.Color, Palette.Accent.Color) >= 4.5);
             key.Focus();
