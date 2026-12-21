@@ -110,10 +110,16 @@ public class DeepFixAppTests
                 Pump();
                 var menu = Assert.Single(window.GetVisualDescendants().OfType<Menu>());
                 Assert.NotEmpty(menu.Items);
+                var scroll = Assert.IsType<ScrollViewer>(menu.Parent);
+                var search = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == "FindCommandButton");
+                var right = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == "CommandMenuRight");
+                Assert.True(search.IsEffectivelyVisible);
+                Assert.InRange(search.TranslatePoint(new Point(search.Bounds.Width, 0), window)!.Value.X, 1, window.ClientSize.Width);
+                Assert.Equal(scroll.Extent.Width > scroll.Bounds.Width + .5, right.IsEffectivelyVisible);
                 Assert.All(menu.Items.OfType<MenuItem>(), item =>
                 {
                     var pos = item.TranslatePoint(default, menu)!.Value;
-                    Assert.InRange(pos.X + item.Bounds.Width, 1, window.ClientSize.Width + .5);
+                    Assert.InRange(pos.X + item.Bounds.Width, 1, scroll.Extent.Width + .5);
                     Assert.InRange(pos.Y + item.Bounds.Height, 1, menu.Bounds.Height + .5);
                 });
                 Assert.True(canvas.Bounds.Height > 0);

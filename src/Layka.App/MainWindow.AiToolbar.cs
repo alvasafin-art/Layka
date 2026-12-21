@@ -216,6 +216,7 @@ public sealed partial class MainWindow
         if (session == null || ToolbarBusy || !AiGenerationControls.IsOperationEnabled(task)) return;
         if (task == AiTaskKind.GenerativeFill && session.Selection == null) { ShowNote("Make a selection first."); return; }
         if (session.Tool == Tool.PromptRegion && !RegionPrompt.Supports(task)) FinishAiRegions();
+        if (task == AiTaskKind.Upscale) { _ = ChooseDocumentUpscale(); return; }
         if (task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or
             AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg)
         {
@@ -275,7 +276,7 @@ public sealed partial class MainWindow
             Divide();
             Add("Remove background", Icons.RemoveBackground, () => _ = RunRemoveBackground(), CanRemoveBackground());
             Operation(AiTaskKind.ChangeBackground, Icons.Layers, "Change Background");
-            Operation(AiTaskKind.Upscale, Icons.Upscale, "Increase resolution");
+            if (all) Operation(AiTaskKind.Upscale, Icons.Upscale, "Upscale…");
             Divide();
             Operation(AiTaskKind.Harmonize, Icons.Harmonize, "Harmonize");
             Operation(AiTaskKind.DecomposeImage, Icons.Layers, "Decompose into layers");
@@ -478,6 +479,7 @@ public sealed partial class MainWindow
                 {
                     Add("AiRemove", Icons.Eraser, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
                     Add("AiExpand", Icons.ExpandImage, "AI expand", ExpansionMenu);
+                    Add("AiUpscale", Icons.Upscale, "Upscale", _ => ChooseToolbarOperation(AiTaskKind.Upscale));
                 }
                 Add("AiMoreTools", Icons.MoreActions, "More", b => ShowToolbarMenu(b, false));
             }

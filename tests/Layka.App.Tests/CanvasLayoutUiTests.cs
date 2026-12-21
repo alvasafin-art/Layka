@@ -357,6 +357,7 @@ public sealed class CanvasLayoutUiTests
             Assert.True(Screenshots.Save(dialog, "new-canvas-configured-grid"));
             Find<ComboBox>(dialog, "NewCanvasColorMode").SelectedIndex = (int)CanvasColorMode.CMYK;
             Assert.Equal(CanvasColorMode.CMYK, design.Options.ColorMode);
+            Assert.True(Screenshots.Save(dialog, "editor-ux-new-canvas-cmyk"));
             dialog.GetVisualDescendants().OfType<Button>().Single(button => button.IsDefault).Focus();
             dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await Until(() => window.Session != null);

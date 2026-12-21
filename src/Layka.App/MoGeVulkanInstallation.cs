@@ -10,6 +10,8 @@ namespace Layka.App;
 internal static class MoGeVulkanInstallation
 {
     internal const string ArchiveName = "Layka-MoGe3-Vulkan-Runner-win-x64.zip";
+    // The published v1 archive and VulkanGeometry's protocol use the original runner name.
+    // Rename only with a separately versioned archive and its new pinned digest.
     private const string ExecutableName = "composa-moge-vulkan.exe";
     private const string Version = "runtime-moge3-vulkan-win-x64-v1";
     private const string ArchiveHash = "0A64E280670DBB066ECD7C8894C065B116F97DE2C83451AF95A65754DC2BE41B";

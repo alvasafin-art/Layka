@@ -1,8 +1,12 @@
+using Avalonia;
 using Avalonia.Controls;
+using Layka.AI;
+using Layka.App.AI;
 using Layka.App.Dialogs;
 using Layka.Editing;
 using Layka.Model;
 using Layka.Rendering;
+using Layka.Selections;
 using Layka.Vision;
 using SkiaSharp;
 
@@ -13,6 +17,31 @@ public sealed partial class MainWindow
     private bool localUpscaleBusy;
     private TaskCompletionSource<int>? upscaleChoice;
 
+    private async Task ChooseDocumentUpscale()
+    {
+        if (session is not { } editor || localUpscaleBusy || ToolbarBusy || IsDragging || editor.IsInteracting) return;
+        const AiTaskKind task = AiTaskKind.Upscale;
+        var current = CaptureLocalModelTarget(editor);
+        var document = editor.Document;
+        var area = editor.Selection == null ? document.Bounds : SelectionMask.Bounds(editor.Selection);
+        var builtIn = new ImageModelChoice(Locale.T("Built-in Siax"), "siax", new EngineProfile { Id = "built-in-siax" },
+            Connection: "Built-in", BuiltIn: true);
+        ImageModelChoice[] models = [builtIn, ..PanelModels(task).Where(model => model.Available)];
+        var preferred = modelDrafts.GetValueOrDefault(task) ??
+            (settings.HasExplicitImageModel(task) ? ConfiguredPanelChoice(task) : null) ?? builtIn;
+        var documentSize = new PixelSize(document.Width, document.Height);
+        if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, editor.Selection != null,
+            preferred, models, documentSize) is not { } selected || !current() || ToolbarBusy) return;
+        if (selected.BuiltIn)
+        {
+            await UpscaleLocal(null, settings.OperationFor(selected.Engine.Id, task).UpscaleFactor);
+            return;
+        }
+        modelDrafts[task] = selected;
+        RefreshEditorModels();
+        await RunAi(task, upscaleConfigured: true);
+    }
+
     private void BuildUpscaleProperties(StackPanel body, TaskCompletionSource<int> choice)
     {
         body.Children.Add(ScenePair(SceneButton("×2", () => choice.TrySetResult(2), "Upscale2"),
@@ -22,31 +51,30 @@ public sealed partial class MainWindow
         body.Children.Add(cancel);
     }
 
-    private async Task UpscaleLocal(Layer? target)
+    internal async Task UpscaleLocal(Layer? target, int factor = 0)
     {
         if (localUpscaleBusy || session is not { } editor || IsDragging || editor.IsInteracting) return;
         localUpscaleBusy = true;
         SKBitmap? result = null;
         try
         {
-            if (!ModelRunner.CanRun(SiaxUpscaler.Model))
+            var current = CaptureLocalModelTarget(editor);
+            var scale = factor;
+            if (scale == 0)
             {
-                if (await Prompts.Confirm(this, "Built-in upscale", "Install 4x NMKD Siax 200k in Operations to use local upscale.", "Open settings"))
-                    await ShowAiSettings(6);
-                if (!ModelRunner.CanRun(SiaxUpscaler.Model)) return;
+                var choice = upscaleChoice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (settings.CanvasOnly) SetCanvasOnly(false);
+                var section = dock.Section("Properties");
+                dock.SetVisible(section, true);
+                dock.Activate(section);
+                RebuildPropertyContent();
+                scale = await choice.Task;
+                upscaleChoice = null;
+                RebuildPropertyContent();
             }
-            var revision = editor.Revision;
-            var choice = upscaleChoice = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (settings.CanvasOnly) SetCanvasOnly(false);
-            var section = dock.Section("Properties");
-            dock.SetVisible(section, true);
-            dock.Activate(section);
-            RebuildPropertyContent();
-            var scale = await choice.Task;
-            upscaleChoice = null;
-            RebuildPropertyContent();
-            if (scale == 0 || session != editor || editor.Revision != revision) return;
+            if (scale is not (2 or 4) || !current()) return;
             if (target != null && (!editor.CanUpscaleLayer(target) || target != editor.ActiveLayer)) return;
+            if (!await EnsureBuiltInModels([SiaxUpscaler.Model]) || !current()) return;
             var bitmap = target?.Pixels ?? editor.Composite();
             using var source = Pixels.ConvertWorking(bitmap, Pixels.DepthOf(bitmap), Pixels.ProfileOf(bitmap));
             using var cancel = new CancellationTokenSource();
@@ -70,7 +98,7 @@ public sealed partial class MainWindow
                 cancel.Token.ThrowIfCancellationRequested();
             }
             finally { complete.Cancel(); await shown; }
-            if (session != editor || editor.Revision != revision || editor.IsInteracting || IsDragging) return;
+            if (!current()) return;
             if (target == null)
             {
                 var document = new Document(result.Width, result.Height) { Depth = editor.Document.Depth, Profile = editor.Document.Profile,

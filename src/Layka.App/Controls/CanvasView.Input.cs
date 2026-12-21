@@ -897,6 +897,8 @@ public sealed partial class CanvasView
         if ((drag is Drag.LayoutGap or Drag.LayoutReorder) && !copyToLibrary) UpdateLayoutGesture(releasePosition);
         if (drag == Drag.PenErase) ErasePenTo(ToDocument(releasePosition));
         if (drag == Drag.PenLasso) polygon.Add(ToDocument(releasePosition));
+        if (drag == Drag.SceneDepth && lightDrag != SceneDepthPointer.None && moved)
+            ContinueDepthPointer(ToDocument(releasePosition));
         var finished = drag;
         if (!(drag == Drag.Lasso && session.LassoKind == LassoKind.Polygonal)) drag = Drag.None;
         var wasTemporaryMove = temporaryMove;

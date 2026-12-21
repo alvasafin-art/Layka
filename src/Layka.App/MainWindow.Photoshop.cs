@@ -20,7 +20,9 @@ public sealed partial class MainWindow
         if (target.IsInteracting || canvas.IsDragging) throw new InvalidOperationException("Finish the current edit before sending the image.");
         var helper = Path.Combine(AppContext.BaseDirectory, "scripts", "photoshop", "Exchange.ps1");
         if (!File.Exists(helper)) throw new FileNotFoundException("The Photoshop exchange helper is missing. Reinstall the complete Layka package.", helper);
-        var image = Path.Combine(Path.GetTempPath(), "Layka-to-Photoshop-" + Guid.NewGuid().ToString("N") + (layers ? ".psd" : ".png"));
+        var outgoing = Directory.CreateDirectory(PhotoshopExchangeCache);
+        if (PathUsesLink(outgoing)) throw new IOException("The Photoshop exchange cache must be a local folder without links.");
+        var image = Path.Combine(outgoing.FullName, Guid.NewGuid().ToString("N") + (layers ? ".psd" : ".png"));
         var handedOff = false;
         try
         {
@@ -53,6 +55,9 @@ public sealed partial class MainWindow
             handedOff = process.ExitCode == 0;
             if (!handedOff) throw new InvalidOperationException("Couldn't send the image to Photoshop: " + (await error).Trim());
             await output;
+            try { File.WriteAllText(image + ".sent", ""); }
+            catch (Exception markerError) when (markerError is IOException or UnauthorizedAccessException)
+            { Trace.TraceWarning("Couldn't record completed Photoshop handoff: {0}", markerError.Message); }
         }
         finally
         {

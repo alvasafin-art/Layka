@@ -108,6 +108,12 @@ public sealed partial class MainWindow
             case UpdateOutcome.Available:
                 OfferUpdate(result);
                 break;
+            case UpdateOutcome.RateLimited:
+                var retry = result.RetryAfter!.Value.ToLocalTime();
+                var message = string.Format(Locale.T("GitHub has temporarily limited update checks. Try again after {0:g}, or open the Releases page."), retry);
+                if (await Prompts.Confirm(this, "Check for Updates", message, "Open Releases"))
+                    UpdateNotice.OpenInBrowser(AppInfo.ReleasesUrl);
+                break;
             case UpdateOutcome.Failed:
                 // Someone who asked deserves an answer, even when the answer is that it did not work.
                 await Prompts.Alert(this, "Check for Updates",

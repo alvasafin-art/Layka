@@ -522,7 +522,7 @@ public class ComfyModelSelectionTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RunAsync(new EditorCommandService(session),
             new AiTaskRequest { Task = AiTaskKind.Upscale }, TestContext.Current.CancellationToken));
         Assert.Contains("missing/upscale.pth", error.Message);
-        Assert.Contains("ComfyUI Settings", error.Message);
+        Assert.Contains("AI Settings", error.Message);
         Assert.DoesNotContain(handler.Requests, request => request.Path == "/upload/image" || request.Path == "/prompt");
         Assert.Equal(history, session.History.Count);
         Assert.Equal((40, 30), (session.Document.Width, session.Document.Height));

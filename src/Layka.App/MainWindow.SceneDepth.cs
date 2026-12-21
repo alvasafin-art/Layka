@@ -368,9 +368,13 @@ public sealed partial class MainWindow
         var lamp = state.ActiveLight;
         var document = state.Draft.Parent.Document;
         var position = new SKPoint(point.X / document.Width, point.Y / document.Height);
-        state.Draft.SetControls(state.Draft.Controls.WithLight(state.LightIndex, aim ? lamp with { Aim = position } : lamp with { Position = position }));
+        var next = !aim ? lamp with { Position = position }
+            : state.Draft.DirectionalLight ? lamp with { Direction = point } : lamp with { Aim = position };
+        if (next == lamp) return;
+        state.Draft.SetControls(state.Draft.Controls.WithLight(state.LightIndex, next));
         state.Status = null;
         RepaintDepth(state);
+        if (canvas.IsDragging) syncDepthProperties?.Invoke();
     }
 
     private void AddLightPoint(SKPoint point)
@@ -578,7 +582,27 @@ public sealed partial class MainWindow
             : Ui.Row(4, before, resetEffect, analysis));
         body.Children.AddRange([status, progress]);
         Button[] quality = [];
-        Button? installDepth = null;
+        var installDepth = SceneButton("Install depth model", async () =>
+        {
+            var source = draft.Source;
+            var detail = draft.Detail;
+            if (draft.UsesRelativeDepth)
+            {
+                if (!await EnsureBuiltInModels([RelativeSceneDepth.Model])) return;
+            }
+            else if (draft.DirectionalLight && settings.SceneLightModel == SceneLightNormalModel.Metric3D)
+            {
+                if (!await EnsureBuiltInModels(SceneLightModels.Files(settings.SceneLightModel))) return;
+            }
+            else
+            {
+                var weight = draft.DirectionalLight ? SceneLightModels.Files(settings.SceneLightModel)[0] : SelectedGeometryWeight;
+                await OpenBuiltInModel(weight);
+            }
+            if (VisibleDepthEdit == workspace && draft.IsCurrent && draft.Source == source && draft.Detail == detail)
+                await AnalyzeSceneDepth(workspace);
+        }, "DepthModelSettings");
+        body.Children.Add(installDepth);
         if (draft.UsesRelativeDepth)
         {
             quality = Enum.GetValues<SceneDepthDetail>().Select(detail => SceneButton(detail.ToString(), () =>
@@ -588,12 +612,6 @@ public sealed partial class MainWindow
                 _ = AnalyzeSceneDepth(workspace);
             }, "DepthQuality" + detail)).ToArray();
             body.Children.AddRange([SceneSection("Depth quality"), Ui.Segments(quality)]);
-            installDepth = SceneButton("Open model settings", async () =>
-            {
-                await ShowAiSettings(6);
-                if (VisibleDepthEdit == workspace && ModelRunner.CanRun(RelativeSceneDepth.Model)) await AnalyzeSceneDepth(workspace);
-            }, "DepthModelSettings");
-            body.Children.Add(installDepth);
         }
         var presets = kind switch
         {
@@ -759,7 +777,8 @@ public sealed partial class MainWindow
                 if (current.LightCount >= SceneDepthControls.MaxLights) return;
                 workspace.LightIndex = current.LightCount;
                 draft.SetControls(current with { AdditionalLights = [.. current.AdditionalLights,
-                    new SceneLightControls { Directional = true, Intensity = 1.85f }] });
+                    new SceneLightControls { Directional = true, Intensity = 1.85f,
+                        Position = new SKPoint(.28f + .09f * workspace.LightIndex, .19f + .07f * workspace.LightIndex) }] });
                 RefreshDepthPresentation();
             }
             addLight = directional ? SceneIcon(Icons.Plus, "Add light", "SceneLightAdd", AddLight)
@@ -781,7 +800,7 @@ public sealed partial class MainWindow
                 RefreshDepthPresentation();
             });
             body.Children.Add(SceneSection("Light sources"));
-            body.Children.Add(ScenePair(lightChoices, directional ? addLight : removeLight, "*,Auto"));
+            body.Children.Add(ScenePair(lightChoices, directional ? SceneButtons(addLight, removeLight) : removeLight, "*,Auto"));
             if (!directional) body.Children.Add(addLight);
 
         }
@@ -794,6 +813,8 @@ public sealed partial class MainWindow
                 draft.SetControls(draft.Controls.WithLight(workspace.LightIndex, light));
                 RepaintDepth(workspace, interactiveLight: dragging);
             };
+            body.Children.Add(new TextBlock { Text = Locale.T("Drag the circle on the canvas to change the light direction."),
+                Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
             body.Children.Add(ScenePair(directionPad, Ui.Column(7, SceneSection("Direction"),
                 ColorRow("Light color", "SceneLightColor", () => workspace.ActiveLight.Color, color =>
                     draft.SetControls(draft.Controls.WithLight(workspace.LightIndex, workspace.ActiveLight with { Color = color })))), "Auto,*"));
@@ -930,7 +951,9 @@ public sealed partial class MainWindow
             }
             foreach (var (field, read) in controls) field.Value = read(draft.Controls);
             for (int i = 0; i < quality.Length; i++) SelectSceneButton(quality[i], i == (int)draft.Detail);
-            if (installDepth != null) installDepth.IsVisible = !RelativeSceneDepth.Model.IsInstalled;
+            installDepth.IsVisible = workspace.Analysis == null && draft.IsCurrent && !workspace.CanApply &&
+                (draft.UsesRelativeDepth ? !RelativeSceneDepth.Model.IsInstalled :
+                    directional ? SceneLightProblem(settings.SceneLightModel) != null : DepthModelProblem != null);
             if (autoFog != null) { autoFog.IsChecked = draft.Controls.AutoFogColor; fogColor!.IsEnabled = !draft.Controls.AutoFogColor; }
             syncColor?.Invoke();
             if (directionPad != null)

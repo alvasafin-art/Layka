@@ -257,8 +257,11 @@ public sealed partial class MainWindow
             var syncingMode = false;
             var mode = Ui.Combo(Enum.GetValues<CanvasColorMode>(), s.Document.ColorMode, mode => mode.ToString(),
                 value => { if (!syncingMode) s.SetCanvasColorMode(value); }, double.NaN);
-            Locale.Tip(mode, "CMYK TIFF output · RGB editing preview · no print ICC profile");
+            var modeNote = Ui.Label(Locale.T("Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile."), Palette.Secondary, 11);
+            modeNote.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+            modeNote.IsVisible = s.Document.ColorMode == CanvasColorMode.CMYK;
             body.Children.Add(CanvasLayoutEditor.Pair(CanvasLayoutEditor.Field("Resolution", density, "ppi"), CanvasLayoutEditor.Field("Color mode", mode)));
+            body.Children.Add(modeNote);
             body.Children.Add(Ui.Separator(vertical: false));
             var grid = new CanvasLayoutEditor(s.SetCanvasLayout);
             body.Children.Add(grid);
@@ -300,6 +303,7 @@ public sealed partial class MainWindow
                 var current = (s.Document.Width, s.Document.Height, s.Document.Resolution);
                 syncingMode = true;
                 mode.SelectedIndex = (int)s.Document.ColorMode;
+                modeNote.IsVisible = s.Document.ColorMode == CanvasColorMode.CMYK;
                 syncingMode = false;
                 grid.Show(s.Document.Layout, current.Width, current.Height);
                 if (current == last) return;
@@ -495,11 +499,12 @@ public sealed partial class MainWindow
             label.Foreground = Palette.Weak;
         }
         value.FontWeight = Avalonia.Media.FontWeight.Normal;
+        value.Classes.Add("geometry-value");
         value.FontSize = 13;
         value.MinWidth = 0;
         value.Width = double.NaN;
         value.HorizontalAlignment = HorizontalAlignment.Stretch;
-        value.Padding = default;
+        value.Padding = new Thickness(0, 0, 5, 0);
         value.Background = Avalonia.Media.Brushes.Transparent;
         value.BorderThickness = default;
         var rotation = value.Name?.EndsWith("Rotation", StringComparison.Ordinal) == true;

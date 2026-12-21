@@ -210,7 +210,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (engine.RequiredAssets.Any(asset => asset.Optional && asset.Kind == slot.Kind && asset.Name == slot.Default)) continue;
                 var name = graph[slot.NodeId]!["inputs"]![slot.Input]!.GetValue<string>();
                 if (capabilities.ModelChoices.TryGetValue(slot.LoaderKey, out var available) && !available.Contains(name))
-                    missing.Add($"model {name} ({slot.LoaderKey}); choose a file in ComfyUI Settings");
+                    missing.Add($"model {name} ({slot.LoaderKey}); choose a file in AI Settings");
             }
         }
         return new(missing.Count == 0, missing.Order().ToArray());
@@ -267,7 +267,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             request = request with { Settings = request.Settings with { VariantMode = AiVariantMode.List } };
         }
         engine ??= saved != null ? new EngineProfile { Id = "custom-workflow", DisplayName = saved.Name }
-            : throw new InvalidOperationException("The workflow pack assigned to this task is unavailable. Choose one in ComfyUI Settings.");
+            : throw new InvalidOperationException("The workflow pack assigned to this task is unavailable. Choose one in AI Settings.");
         // Native workflows serialize regions once their input image frame is known.
         var nativeRegions = saved == null && (engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId ||
             engine.PaidApi && engine.ApiModel == PartnerNodes.Seedream && request.Task == AiTaskKind.ImageEdit);
@@ -355,7 +355,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     if (string.IsNullOrWhiteSpace(key)) throw new OperationCanceledException("API key entry cancelled.");
                     SessionApiKey = key.Trim();
                 }
-                if (string.IsNullOrWhiteSpace(Credential)) throw new InvalidOperationException("Add a Comfy.org API key in AI → ComfyUI Settings. Browser login alone is not enough.");
+                if (string.IsNullOrWhiteSpace(Credential)) throw new InvalidOperationException("Add a Comfy.org API key in AI → AI Settings. Browser login alone is not enough.");
                 if (paid && !svg && (engine.ApiModel == null || !PartnerPricing.SupportsModel(capabilities, engine.ApiModel)))
                     throw new InvalidOperationException($"The connected ComfyUI does not offer {engine.ApiModel}. Update ComfyUI and refresh its models.");
                 if (paid && !NanoBanana.IsModel(engine.ApiModel) && !PartnerPricing.Choices(capabilities, engine.ApiModel!, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
@@ -403,7 +403,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     throw AiOperationUnavailableException.Comfy(request.Task, compatibility.Missing);
                 if (!compatibility.IsCompatible) throw new InvalidOperationException(saved != null
                     ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or choose a different model in Settings → Operations."
-                    : CompatibilityMessage(engine, compatibility) + "\nChoose the missing models or refresh the server list in AI → ComfyUI Settings.");
+                    : CompatibilityMessage(engine, compatibility) + "\nChoose the missing models or refresh the server list in AI → AI Settings.");
                 return boundGraph;
             }
             // Validate before sending source/reference pictures or submitting a generation.

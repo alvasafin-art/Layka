@@ -41,13 +41,15 @@ public sealed partial class MainWindow
 
     private bool HasDocument => session != null;
 
+    private readonly Menu commandMenu;
+
     private Menu BuildMenu()
     {
         var menu = new Menu
         {
-            Background = Palette.Window,
+            Name = "EditorMenu", Background = Palette.Window,
             Height = double.NaN, MinHeight = 30,
-            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center })
+            ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center })
         };
         const KeyModifiers ctrl = KeyModifiers.Control, shift = KeyModifiers.Shift, alt = KeyModifiers.Alt;
 
@@ -253,13 +255,13 @@ public sealed partial class MainWindow
             Item("Change Background…", () => ChooseAiOperation(AiTaskKind.ChangeBackground), enabled: () => CanRunAi(AiTaskKind.ChangeBackground), viewOnly: true),
             Item("Harmonize…", () => ChooseAiOperation(AiTaskKind.Harmonize), enabled: () => CanRunAi(AiTaskKind.Harmonize), viewOnly: true),
             aiRelightEntry,
-            Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
+            Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => session != null && !ToolbarBusy && !localUpscaleBusy),
             aiObjectSelectionEntry,
             Line(),
             Sub("Operation settings", Parameters(AiTaskKind.Harmonize), Parameters(AiTaskKind.RemoveObject),
                 Parameters(AiTaskKind.GenerativeExpand), Parameters(AiTaskKind.DecomposeImage)),
             new MenuItem { Header = Locale.T("Presets"), IsEnabled = false },
-            Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false));
+            Item("AI Settings…", () => _ = ShowAiSettings(), needsDocument: false, id: "ComfyUI Settings"));
 
         var layerCommandStart = commands.Count;
         mergeItem = Item("Merge Down", () => session!.MergeLayers(), Key.E, ctrl, () => session!.CanMerge);
@@ -902,7 +904,7 @@ public sealed partial class MainWindow
                 if (IsSceneModelPath(path)) await PlaceSceneModelPath(path);
                 else await OpenPath(path);
             }
-            catch (Exception error) { _ = Prompts.Alert(this, "Couldn't open " + Path.GetFileName(path), error.Message); }
+            catch (Exception error) { await ShowImageImportProblem(path, "Couldn't open " + Path.GetFileName(path), error); }
         }
     }
 
@@ -1157,7 +1159,7 @@ public sealed partial class MainWindow
                 }
                 placedRaster = true;
             }
-            catch (Exception error) { _ = Prompts.Alert(this, "Import couldn't finish", error.Message); }
+            catch (Exception error) { await ShowImageImportProblem(path, "Import couldn't finish", error); }
         }
         if (placedRaster && session == target && VisibleSceneModel == null) SelectTool(Tool.Move);
     }

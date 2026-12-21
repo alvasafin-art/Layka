@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Layka.App.Controls;
 using Layka.ColorManagement;
 using Layka.Editing;
 using Layka.Filters;
@@ -22,6 +23,89 @@ namespace Layka.App.Tests;
 
 public sealed class SceneDepthUiTests
 {
+    [AvaloniaFact]
+    public async Task Fog_can_be_applied_after_deleting_prompt_boxes()
+    {
+        var window = new MainWindow { Width = 1120, Height = 760 };
+        var session = EditorSession.NewCanvas(360, 240, SKColors.SlateGray);
+        var region = session.AddPromptRegion(new(35, 40, 180, 190))!;
+        window.Show();
+        window.AddSession(session);
+        try
+        {
+            var fog = window.StartSceneDepth(SceneDepthKind.Fog, analyze: false)!;
+            var captured = fog.CaptureInput();
+            var depth = new MoGeMap(2, 2, 4, [1, 1.2f, 1.65f, 2], new float[12]);
+            var stamp = await captured.Fingerprint(TestContext.Current.CancellationToken);
+            void Field(string name, object value) => typeof(MoGeMap).GetProperty(name,
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(depth, value);
+            Field("ModelSha256", RelativeSceneDepth.Hash);
+            Field("SourceSha256", stamp.Sha256);
+            Assert.True(fog.Adopt(captured, depth));
+            session.DeletePromptRegion(region.Number);
+            Assert.True(await window.AnalyzeVisibleSceneDepth());
+            Assert.True(fog.CanApply);
+            Assert.True(Screenshots.Save(window, "editor-ux-fog-after-region-delete"));
+            Press(window, "DepthApply");
+            Assert.Empty(session.Document.PromptRegions);
+            Assert.Contains(session.Document.AllLayers(), layer => layer.SceneDepth?.Kind == SceneDepthKind.Fog);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Direction_circle_and_panel_edit_the_same_light_and_apply_one_document_step()
+    {
+        var window = new MainWindow { Width = 1110, Height = 760 };
+        var session = EditorSession.NewCanvas(340, 240, new SKColor(84, 89, 104));
+        window.Show();
+        window.AddSession(session);
+        try
+        {
+            var lamp = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false, newLight: true)!;
+            Assert.True(lamp.Adopt(lamp.CaptureInput(), new MoGeMap(2, 2, 4, [1, 1.5f, 1.7f, 2], [0,0,-1, 0,0,-1, 0,0,-1, 0,0,-1])));
+            Assert.True(await window.WaitSceneLight());
+            window.Canvas.ZoomTo(1.25);
+            var original = lamp.Controls.Light!;
+            var radius = 240 * .42f;
+            SKPoint Marker(SKPoint direction) => new(170 + direction.X * radius, 120 + direction.Y * radius);
+            var oldPoint = Marker(original.Direction);
+            var newPoint = oldPoint + new SKPoint(49, 35);
+            var originalHistory = session.History.Count;
+            Assert.True(Screenshots.Save(window, "editor-ux-light-circle-initial"));
+            window.MouseDown(Screen(window, oldPoint), MouseButton.Left);
+            window.MouseMove(Screen(window, newPoint), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(Screen(window, newPoint), MouseButton.Left);
+            Assert.True(await window.WaitSceneLight());
+            var moved = lamp.Controls.Light!;
+            Assert.Equal((newPoint.X - 170) / radius, moved.Direction.X, 2);
+            Assert.Equal((newPoint.Y - 120) / radius, moved.Direction.Y, 2);
+            Assert.Equal(original.Position, moved.Position);
+            window.MouseDown(Screen(window, Marker(moved.Direction)), MouseButton.Left);
+            window.MouseMove(Screen(window, Marker(new(.6f, .2f))), RawInputModifiers.LeftMouseButton);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.MouseUp(Screen(window, Marker(new(.6f, .2f))), MouseButton.Left);
+            Assert.True(await window.WaitSceneLight());
+            Assert.Equal(moved.Direction, lamp.Controls.Light!.Direction);
+            window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Assert.True(await window.WaitSceneLight());
+            Assert.True(lamp.Controls.Light!.Direction.X > moved.Direction.X);
+            Assert.True(Screenshots.Save(window, "editor-ux-light-circle-moved"));
+            var pad = window.GetVisualDescendants().OfType<LightDirectionPad>().Single();
+            var padRight = pad.TranslatePoint(new Point(pad.Bounds.Width / 2 + 20, pad.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(padRight, MouseButton.Left);
+            window.MouseUp(padRight, MouseButton.Left);
+            Assert.True(await window.WaitSceneLight());
+            Assert.InRange(lamp.Controls.Light!.Direction.X, .5f, .6f);
+            Assert.InRange(lamp.Controls.Light.Direction.Y, -.02f, .02f);
+            Assert.Equal(originalHistory, session.History.Count);
+            Press(window, "DepthApply");
+            Assert.Equal(originalHistory + 1, session.History.Count);
+            Assert.Equal(lamp.Controls.Light, session.Document.AllLayers().Single(layer => layer.SceneDepth != null).SceneDepth!.Controls.Light);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task Fog_and_focus_use_relative_depth_and_keep_the_selected_quality_in_projects()
     {

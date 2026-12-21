@@ -4,7 +4,7 @@ Layka is distributed under the MIT License, with component-specific terms noted 
 
 The licenses/ directory includes licenses and notices for Avalonia, Inter, SkiaSharp, HarfBuzz, .NET, OpenCV, PDFium, Velopack, and other dependencies. The model-licenses/ directory includes notices for local inference runtimes and optional model files.
 
-The release uses ImageMagick as a separately installed CLI for HEIC/HEIF, AVIF, some TIFF variants, SVG and camera RAW. Camera RAW requires the LibRaw delegate. See https://imagemagick.org/script/download.php.
+Windows packages include Magick.NET 14.17.1 (Copyright Dirk Lemstra, Apache 2.0) and ImageMagick 7.1.2-31 (Copyright ImageMagick Studio LLC), with their native delegates. ImageMagick-NOTICE.txt contains the ImageMagick license and the delegate license texts and attribution. The Apache 2.0 text is in model-licenses/Apache-2.0.txt. See ImageMagick-SOURCE.md for corresponding source and native DLL replacement. Linux uses the distribution’s ImageMagick CLI.
 
 OpenCvSharp5 and the slim native OpenCV runtime, Apache License 2.0.
 https://github.com/shimat/opencvsharp

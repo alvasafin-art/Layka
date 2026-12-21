@@ -278,6 +278,7 @@ public sealed partial class EditorSession
         FinishInteraction();
         if (IsModified) throw new InvalidOperationException("Save or discard these contents before reopening the parent version.");
         History.Clear(); History.BaseName = "Smart Object Contents";
+        DepthSourceRevision++;
         Restore(content.Clone()); Revision++; MarkEmbeddedSaved();
     }
 }

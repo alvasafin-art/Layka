@@ -41,7 +41,7 @@ public sealed partial class MainWindow : StudioWindow
     private ScrollViewer documentTabScroll = null!;
     private readonly TextBlock documentInfo = new() { Name = "DocumentInfo", FontSize = 12, Foreground = Palette.Secondary,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Border optionsHost = new() { Height = 40, Background = Palette.Panel, Padding = new Thickness(12, 0) };
+    private readonly Border optionsHost = new() { Name = "ToolOptionsPanel", Height = 40, Background = Palette.Panel, Padding = new Thickness(12, 0) };
     private readonly Border toolOptionsHost = new() { Name = "ToolOptions" };
     private readonly StackPanel toolActions = Ui.Row(5);
     private readonly Grid combinedOptions = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
@@ -206,24 +206,26 @@ public sealed partial class MainWindow : StudioWindow
         optionsEnd.VerticalAlignment = VerticalAlignment.Center;
         AddAt(combinedOptions, optionsEnd, 1);
         optionsHost.Child = combinedOptions;
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*"), Background = Palette.Window };
-        root.Children.Add(BuildCommandBar());
-        AddRow(root, Chrome(updateNotice), 1);
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Background = Palette.Window };
+        commandMenu = BuildMenu();
+        root.Children.Add(Chrome(updateNotice));
         documentBar = BuildTabBar();
-        AddRow(root, Chrome(documentBar), 2);
-        AddRow(root, Chrome(optionsHost), 3);
-        AddRow(root, center, 4);
-        Grid.SetRowSpan(inspectorOverlay, 5);
+        AddRow(root, Chrome(documentBar), 1);
+        AddRow(root, Chrome(optionsHost), 2);
+        AddRow(root, center, 3);
+        Grid.SetRowSpan(inspectorOverlay, 4);
         root.Children.Add(inspectorOverlay);
         Closed += (_, _) => CloseInspectorPopup();
-        Grid.SetRowSpan(optionOverlay, 5);
+        Grid.SetRowSpan(optionOverlay, 4);
         root.Children.Add(optionOverlay);
-        Grid.SetRowSpan(colorOverlay, 5);
+        Grid.SetRowSpan(colorOverlay, 4);
         root.Children.Add(colorOverlay);
         Content = root;
         aiFloatingLayer.IsVisible = !settings.CanvasOnly;
 
         ConfigureUpdates();
+        if (Settings.Persist && OperatingSystem.IsWindows())
+            Opened += (_, _) => _ = Task.Run(() => PrunePhotoshopExchange(PhotoshopExchangeCache, DateTime.UtcNow));
 
         canvas.ViewChanged += () => { UpdateZoomStatus(); RefreshAiFloatingPosition(); };
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);
@@ -823,11 +825,14 @@ public sealed partial class MainWindow : StudioWindow
             close.Width = close.Height = 24;
             close.MinHeight = close.MinWidth = 0;
             close.Click += (_, e) => { _ = CloseSession(item); e.Handled = true; };
+            var active = item == session;
+            var title = Ui.Row(5, label, mode, close);
+            var padding = new Thickness(11, 0, 7, 0);
             var tab = new Border
             {
-                Tag = item,
-                Child = Ui.Row(5, label, mode, close), Padding = new Thickness(11, 0, 7, 0), Height = 28, CornerRadius = Palette.FieldRadius,
-                Background = item == session ? Palette.ActiveTab : Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand)
+                Tag = item, Child = active ? AttachDocumentTab(title, padding) : title,
+                Padding = active ? default : padding, Height = 28, CornerRadius = Palette.FieldRadius,
+                Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand)
             };
             if (item != session)
             {
@@ -1231,7 +1236,8 @@ public sealed partial class MainWindow : StudioWindow
     private Control BuildTabBar()
     {
         var newButton = Ui.IconButton(Icons.Plus, "New canvas (Ctrl+N)", () => _ = NewCanvas());
-        var scroll = new ScrollViewer { Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var scroll = new ScrollViewer { Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Bottom };
         documentTabScroll = scroll;
         zoomText.Name = "DocumentZoom";
         zoomText.Margin = new Thickness(6, 0);
@@ -1241,9 +1247,9 @@ public sealed partial class MainWindow : StudioWindow
             Ui.TextButton("Fit", () => canvas.Fit()), Ui.TextButton("100%", () => canvas.ZoomTo(1)),
             Ui.IconButton(Icons.ZoomOut, "Zoom out (Ctrl+-)", canvas.ZoomOut), Ui.IconButton(Icons.ZoomIn, "Zoom in (Ctrl++)", canvas.ZoomIn));
         foreach (var button in zoomControls.Children.OfType<Button>()) { button.MinWidth = 0; button.Classes.Add("flat"); }
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Background = Palette.Window, Margin = new Thickness(6, 2) };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Background = Palette.Window, Margin = new Thickness(6, 2, 6, 0) };
         // The tab strip must not resize the viewport when UI font metrics change.
-        grid.MinHeight = 28;
+        grid.MinHeight = 30;
         foreach (var action in zoomControls.Children.OfType<Button>().Where(b => b.Content is string))
         {
             action.Padding = new Thickness(6, 0);

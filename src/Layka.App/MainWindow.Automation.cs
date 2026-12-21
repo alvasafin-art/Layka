@@ -45,6 +45,8 @@ public sealed partial class MainWindow
         ActionItem(scriptsMenu, "Script Editor…", () => ShowScriptEditor());
         ActionItem(scriptsMenu, "Run Script File…", () => _ = PickScriptToRun());
         ActionItem(scriptsMenu, "Scripts & Plugins…", ShowAutomationLibrary);
+        if (OperatingSystem.IsWindows())
+            ActionItem(scriptsMenu, "Install Photoshop scripts…", () => _ = InstallPhotoshopScripts());
         ActionItem(pluginsMenu, "Manage / Install Plugins…", ShowAutomationLibrary);
         scriptsMenu.Items.Add(new Separator()); pluginsMenu.Items.Add(new Separator());
         foreach (var entry in automation.Commands)

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -39,22 +40,54 @@ public sealed class GitHubReleaseSource : IReleaseSource
     public async Task<ReleaseInfo?> Latest(CancellationToken cancel)
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        // GitHub refuses a request with no User-Agent. Nothing identifying is sent: no version, no
-        // machine details, no identifier of any kind.
-        client.DefaultRequestHeaders.Add("User-Agent", "Layka");
-        client.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
-        var payload = await client.GetFromJsonAsync<Payload>(endpoint, cancel);
+        using var response = await ReadReleaseResponse(client, endpoint, cancel);
+        var payload = await response.Content.ReadFromJsonAsync<Payload>(cancel);
         return payload?.TagName is { Length: > 0 } tag && payload.HtmlUrl is { Length: > 0 } url
             ? new ReleaseInfo(tag, url, payload.PreRelease)
             : null;
     }
+    internal static async Task<HttpResponseMessage> ReadReleaseResponse(HttpClient client, string url, CancellationToken cancel)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd("Layka");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        var response = await client.SendAsync(request, cancel);
+        if (response.IsSuccessStatusCode) return response;
+        using (response)
+        {
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var retry = response.Headers.RetryAfter;
+                var remaining = response.Headers.TryGetValues("x-ratelimit-remaining", out var values) && values.Contains("0");
+                var reset = remaining && response.Headers.TryGetValues("x-ratelimit-reset", out var resets) &&
+                    long.TryParse(resets.FirstOrDefault(), out var seconds) && seconds is > 0 and <= 253402300799
+                    ? DateTimeOffset.FromUnixTimeSeconds(seconds) : (DateTimeOffset?)null;
+                var shouldWait = retry != null || remaining || response.StatusCode == HttpStatusCode.TooManyRequests ||
+                    (await response.Content.ReadAsStringAsync(cancel)).Contains("secondary rate limit", StringComparison.OrdinalIgnoreCase);
+                if (shouldWait)
+                {
+                    var until = retry?.Date ?? (retry?.Delta is { } delay ? now + delay : reset) ?? now.AddMinutes(1);
+                    throw new ReleaseRateLimitedException(until > now ? until : now.AddMinutes(1));
+                }
+            }
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
+    }
 }
 
-public enum UpdateOutcome { Available, UpToDate, Skipped, Disabled, TooSoon, Failed }
+internal sealed class ReleaseRateLimitedException(DateTimeOffset retryAfter) : Exception
+{
+    internal DateTimeOffset RetryAfter { get; } = retryAfter;
+}
+
+public enum UpdateOutcome { Available, UpToDate, Skipped, Disabled, TooSoon, Failed, RateLimited }
 
 public sealed record UpdateResult(UpdateOutcome Outcome, ReleaseVersion Version = default, string Url = "")
 {
     public bool ShouldNotify => Outcome == UpdateOutcome.Available;
+    public DateTimeOffset? RetryAfter { get; init; }
 }
 
 /// <summary>
@@ -96,6 +129,8 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
     public async Task<UpdateResult> Run(bool manual, CancellationToken cancel = default)
     {
         if (cancel.IsCancellationRequested) return new UpdateResult(UpdateOutcome.Disabled);
+        if (settings.UpdateRateLimitedUntil is { } retry && retry.UtcDateTime > now())
+            return new UpdateResult(UpdateOutcome.RateLimited) { RetryAfter = retry };
         if (!manual)
         {
             if (!RunsAutomatically) return new UpdateResult(UpdateOutcome.Disabled);
@@ -107,6 +142,12 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
 
         ReleaseInfo? latest = null;
         try { latest = await source.Latest(cancel); }
+        catch (ReleaseRateLimitedException limited) when (!cancel.IsCancellationRequested)
+        {
+            settings.UpdateRateLimitedUntil = limited.RetryAfter;
+            settings.SaveInBackground();
+            return new UpdateResult(UpdateOutcome.RateLimited) { RetryAfter = limited.RetryAfter };
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Treat failed requests like malformed release metadata.

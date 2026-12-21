@@ -220,7 +220,7 @@ public sealed partial class ComfyClient : IComfyConnection
         if (UsesApiCredits(workflow))
         {
             var key = apiKey()?.Trim();
-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add a Comfy.org API key in AI → ComfyUI Settings. Browser login alone does not authorize external requests.");
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add a Comfy.org API key in AI → AI Settings. Browser login alone does not authorize external requests.");
             payload["extra_data"] = new JsonObject { ["api_key_comfy_org"] = key };
         }
         using var response = await Send("prompt", JsonContent.Create(payload), cancellationToken);

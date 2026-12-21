@@ -205,6 +205,7 @@ public sealed partial class MainWindow
 
     private void ChooseAiOperation(AiTaskKind task, bool fromModelPanel = false)
     {
+        if (task == AiTaskKind.Upscale && !fromModelPanel && session != null) { _ = ChooseDocumentUpscale(); return; }
         if (ToolbarAiMode && session != null && task is not (AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject))
         {
             ChooseToolbarOperation(task);
@@ -1184,7 +1185,7 @@ public sealed partial class MainWindow
     }
 
     private async Task RunAi(AiTaskKind task, string initialPrompt = "", bool useInlinePrompt = false, SKRectI? selectionRegion = null, SelectionMode selectionOperation = SelectionMode.Replace, int runCount = 1, SKPointI? selectionPoint = null, bool collectVariants = false, Guid? appendTo = null, Guid? sourceLayer = null,
-        EditorSession? assistantSelectionTarget = null, CancellationToken cancellation = default)
+        EditorSession? assistantSelectionTarget = null, CancellationToken cancellation = default, bool upscaleConfigured = false)
     {
         if (task == AiTaskKind.GenerativeExpand) initialPrompt = "";
         ClearAiWarning();
@@ -1212,7 +1213,7 @@ public sealed partial class MainWindow
             AiFailed(message);
             return;
         }
-        if (task == AiTaskKind.Upscale && session is { } upscaleSession)
+        if (task == AiTaskKind.Upscale && !upscaleConfigured && session is { } upscaleSession)
         {
             var area = upscaleSession.Selection == null ? upscaleSession.Document.Bounds : SelectionMask.Bounds(upscaleSession.Selection);
             var models = PanelModels(task).Where(model => model.Available).ToArray();

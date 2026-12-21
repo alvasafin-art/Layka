@@ -23,6 +23,7 @@ public sealed partial class CanvasView
     internal bool DepthEditBusy { get; set; }
     private bool showLightMask;
     private SceneDepthPointer lightDrag;
+    private SKPoint lightGrabOffset;
     internal CameraGesturePaint? LatestSceneLightPaint { get; set; }
     private ViewportImage? lightGestureImage;
     private SKRect lightGestureSource;
@@ -80,24 +81,42 @@ public sealed partial class CanvasView
             return;
         }
         lightDrag = SceneDepthPointer.None;
-        if (!depthDraft.DirectionalLight && depthDraft.Controls.LightCount > 0 && depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract))
+        if (depthDraft.DirectionalLight && !DepthBrushActive)
+        {
+            var marker = DirectionMarkerPosition(depthDraft.Controls.LightAt(depthLightIndex).Direction);
+            if (SKPoint.Distance(pressDocument, marker) * UnitsPerPixel > 15) return;
+            lightDrag = SceneDepthPointer.AimLight;
+            lightGrabOffset = marker - pressDocument;
+        }
+        else if (depthDraft.Controls.LightCount > 0 && !DepthBrushActive)
         {
             var nearest = Enumerable.Range(0, depthDraft.Controls.LightCount)
                 .MinBy(index => SKPoint.Distance(pressDocument, DepthLightPosition(depthDraft.Controls.LightAt(index).Position)));
             var first = SKPoint.Distance(pressDocument, DepthLightPosition(depthDraft.Controls.LightAt(nearest).Position)) * UnitsPerPixel;
             var lamp = depthDraft.Controls.LightAt(depthLightIndex);
-            var second = lamp.Rays > 0 ? SKPoint.Distance(pressDocument, DepthLightPosition(lamp.Aim)) * UnitsPerPixel : double.PositiveInfinity;
+            var aim = DepthLightPosition(lamp.Aim);
+            var second = lamp.Rays > 0
+                ? SKPoint.Distance(pressDocument, aim) * UnitsPerPixel : double.PositiveInfinity;
             lightDrag = Math.Min(first, second) <= 15
                 ? first <= second ? SceneDepthPointer.PlaceLight : SceneDepthPointer.AimLight : depthPointer;
             if (lightDrag is not (SceneDepthPointer.PlaceLight or SceneDepthPointer.AimLight)) return;
-            if (first <= 15 && lightDrag == SceneDepthPointer.PlaceLight && nearest != depthLightIndex)
-                DepthLightSelected?.Invoke(nearest);
+            lightGrabOffset = default;
+            if (Math.Min(first, second) <= 15)
+            {
+                var handle = lightDrag == SceneDepthPointer.PlaceLight
+                    ? DepthLightPosition(depthDraft.Controls.LightAt(nearest).Position) : aim;
+                lightGrabOffset = handle - pressDocument;
+                if (lightDrag == SceneDepthPointer.PlaceLight && nearest != depthLightIndex)
+                    DepthLightSelected?.Invoke(nearest);
+            }
         }
         else if (depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract)) return;
         depthStrokeStart = depthDraft.Effect;
         depthPrevious = pressDocument;
         drag = Drag.SceneDepth;
-        ContinueDepthPointer(pressDocument);
+        if (lightDrag == SceneDepthPointer.None || lightGrabOffset == default &&
+            depthPointer is SceneDepthPointer.PlaceLight or SceneDepthPointer.AimLight)
+            ContinueDepthPointer(pressDocument);
     }
 
     private void ContinueDepthPointer(SKPoint to)
@@ -105,7 +124,17 @@ public sealed partial class CanvasView
         if (depthDraft == null || depthStrokeStart == null) return;
         if (lightDrag != SceneDepthPointer.None)
         {
-            DepthLightPoint?.Invoke(to, lightDrag == SceneDepthPointer.AimLight);
+            var aim = lightDrag == SceneDepthPointer.AimLight;
+            var point = to + lightGrabOffset;
+            if (aim && depthDraft.DirectionalLight)
+            {
+                var (center, radius) = DirectionMarkerRange();
+                var offset = point - center;
+                var distance = Math.Max(radius, SKPoint.Distance(default, offset));
+                point = new(offset.X / distance, offset.Y / distance);
+            }
+            DepthLightPoint?.Invoke(point, aim);
+            InvalidateCanvas();
             return;
         }
         depthDraft.Paint(depthPrevious, to, depthBrushRadius, depthPointer == SceneDepthPointer.Add, depthLightIndex, depthBrushHardness);
@@ -129,6 +158,18 @@ public sealed partial class CanvasView
         if (keep && depthDraft?.Kind == SceneDepthKind.SceneLight) DepthDraftChanged?.Invoke(null);
     }
 
+    private (SKPoint Center, float Radius) DirectionMarkerRange()
+    {
+        var document = depthDraft!.Parent.Document;
+        return (new(document.Width / 2f, document.Height / 2f), Math.Max(1, Math.Min(document.Width, document.Height) * .42f));
+    }
+
+    private SKPoint DirectionMarkerPosition(SKPoint direction)
+    {
+        var (center, radius) = DirectionMarkerRange();
+        return new(center.X + direction.X * radius, center.Y + direction.Y * radius);
+    }
+
     private SKPoint DepthLightPosition(SKPoint normalized)
     {
         var source = depthDraft!.Parent.Document;
@@ -139,12 +180,25 @@ public sealed partial class CanvasView
     {
         if (args.Key == Key.Escape)
         {
+            var draggingDepth = drag == Drag.SceneDepth;
             CancelInteraction();
-            DepthFinished?.Invoke(false);
+            if (!draggingDepth) DepthFinished?.Invoke(false);
             return true;
         }
         if (args.Key == Key.Enter && !IsDragging) { DepthFinished?.Invoke(true); return true; }
-        return false;
+        if (depthDraft?.DirectionalLight != true || !depthDraft.CanApply || DepthEditBusy || depthBefore || IsDragging || DepthBrushActive)
+            return false;
+        var step = args.Key switch
+        {
+            Key.Left => new SKPoint(-1, 0), Key.Right => new SKPoint(1, 0),
+            Key.Up => new SKPoint(0, -1), Key.Down => new SKPoint(0, 1), _ => default
+        };
+        if (step == default) return false;
+        if (args.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Alt or KeyModifiers.Shift)) return false;
+        var increment = args.KeyModifiers == KeyModifiers.Shift ? .12f : .04f;
+        var lamp = depthDraft.Controls.LightAt(depthLightIndex);
+        DepthLightPoint?.Invoke(lamp.Direction + new SKPoint(step.X * increment, step.Y * increment), true);
+        return true;
     }
 
     private void CaptureDepthOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
@@ -157,7 +211,11 @@ public sealed partial class CanvasView
         var pen = view.MapPoint(currentDocument);
         var radius = depthBrushRadius * view.ScaleX;
         var controls = depthDraft?.Controls;
-        var markers = Enumerable.Range(0, depthDraft?.DirectionalLight == true ? 0 : controls?.LightCount ?? 0).Select(index =>
+        var directional = depthDraft?.DirectionalLight == true;
+        var lightCount = depthDraft?.CanApply == true ? controls!.LightCount : 0;
+        var directionLight = directional && lightCount > 0 ? controls!.LightAt(depthLightIndex) : null;
+        var directionMarker = directionLight == null ? (SKPoint?)null : view.MapPoint(DirectionMarkerPosition(directionLight.Direction));
+        var markers = Enumerable.Range(0, directional ? 0 : lightCount).Select(index =>
         {
             var lamp = controls!.LightAt(index);
             return (Position: view.MapPoint(DepthLightPosition(lamp.Position)), Aim: view.MapPoint(DepthLightPosition(lamp.Aim)),
@@ -186,6 +244,14 @@ public sealed partial class CanvasView
                 canvas.DrawCircle(mark, 10, line);
                 canvas.DrawLine(mark.X - 15, mark.Y, mark.X + 15, mark.Y, line);
                 canvas.DrawLine(mark.X, mark.Y - 15, mark.X, mark.Y + 15, line);
+            }
+            if (directionMarker is { } circle)
+            {
+                using var fill = new SKPaint { Color = new SKColor(directionLight!.Color), IsAntialias = true };
+                canvas.DrawCircle(circle, 7, outline);
+                canvas.DrawCircle(circle, 7, fill);
+                line.Color = SKColors.White;
+                canvas.DrawCircle(circle, 7, line);
             }
             foreach (var (lampPoint, aimPoint, active, rays) in markers)
             {

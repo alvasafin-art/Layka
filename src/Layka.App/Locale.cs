@@ -114,7 +114,7 @@ internal static class Locale
         if(dialog!=null) Refresh(dialog);
     }
 
-    internal static void Refresh(Window window)
+    internal static void Refresh(Control root)
     {
         var seen=new HashSet<Control>();
         void Visit(Control c)
@@ -145,7 +145,7 @@ internal static class Locale
             foreach(var child in c.GetVisualChildren().OfType<Control>().ToArray()) Visit(child);
             c.InvalidateVisual();
         }
-        Visit(window);
+        Visit(root);
     }
 
     private static Dictionary<string, string> ReadRussian()

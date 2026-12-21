@@ -26,7 +26,7 @@ public sealed partial class EditorSession
         if (bounds.IsEmpty || document.PromptRegions.Count >= 1000) return null;
         var number = document.NextRegionNumber();
         var region = new PromptRegion(number, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
-        Apply("New AI region", () => document.PromptRegions.Add(region));
+        Apply("New AI region", () => document.PromptRegions.Add(region), null, promptRegionsOnly: true);
         PromptRegionsChanged?.Invoke();
         return region;
     }
@@ -35,21 +35,21 @@ public sealed partial class EditorSession
     {
         var index = document.PromptRegions.FindIndex(r => r.Number == region.Number);
         if (index < 0 || !region.Valid || document.PromptRegions[index] == region) return;
-        Apply("Edit AI region", () => document.PromptRegions[index] = region);
+        Apply("Edit AI region", () => document.PromptRegions[index] = region, null, promptRegionsOnly: true);
         PromptRegionsChanged?.Invoke();
     }
 
     public void DeletePromptRegion(int number)
     {
         if (document.PromptRegions.All(r => r.Number != number)) return;
-        Apply("Delete AI region", () => document.PromptRegions.RemoveAll(r => r.Number == number));
+        Apply("Delete AI region", () => document.PromptRegions.RemoveAll(r => r.Number == number), null, promptRegionsOnly: true);
         PromptRegionsChanged?.Invoke();
     }
 
     public void DeleteAllPromptRegions()
     {
         if (document.PromptRegions.Count == 0) return;
-        Apply("Delete all AI regions", document.PromptRegions.Clear);
+        Apply("Delete all AI regions", document.PromptRegions.Clear, null, promptRegionsOnly: true);
         PromptRegionsChanged?.Invoke();
     }
 }
