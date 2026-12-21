@@ -61,8 +61,6 @@ internal static class ImageApiProviders
     internal static Preset? Match(Uri endpoint) => Services.FirstOrDefault(preset =>
         endpoint.AbsoluteUri.StartsWith(preset.Address + "/", StringComparison.Ordinal));
 
-    internal static bool IsInlineResult(Preset? preset) => preset?.InlineResult == true;
-
     internal static string? Project(Preset? preset, string model)
     {
         if (preset?.FolderProject != true) return null;

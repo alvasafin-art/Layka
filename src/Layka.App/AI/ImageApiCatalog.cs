@@ -143,7 +143,7 @@ internal static class ImageApiCatalog
             };
         output ??= Boolean(row, architecture, ImageOutput);
         var input = Modality(row, architecture, "input_modalities", "inputModalities") ?? Boolean(row, architecture, ImageInput);
-        var types = parameters?.GetValueOrDefault(EndpointTypes) ?? [];
+        var types = parameters.GetValueOrDefault(EndpointTypes) ?? [];
         bool imageEndpoint = types.Any(IsImageEndpoint);
         // Google's list contains both predict and generateContent models.
         var methods = ImageApiOptions.Strings(Property(row, "supportedGenerationMethods"));

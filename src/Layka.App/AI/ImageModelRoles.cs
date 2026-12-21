@@ -84,6 +84,7 @@ internal static class ImageModelCapabilities
     }
 
     internal static string? MaskOutput(IReadOnlyDictionary<string, string[]>? fields) =>
+        fields?.GetValueOrDefault("mask_output_protocols") is { Length: 0 } ? null :
         fields?.GetValueOrDefault(ImageApiCatalog.MaskOutput)?.FirstOrDefault(value => value is "white_foreground" or "black_foreground");
 
     internal static ImageModelRoles Confirmed(IReadOnlyDictionary<string, string[]>? fields, ImageApiProvider provider)

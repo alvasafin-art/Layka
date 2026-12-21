@@ -152,7 +152,12 @@ public sealed class DirectApiSetupTests
         };
         settings.ImageApiParameters[b.CatalogScope(b.Api.CredentialEndpoint)] = new()
         {
-            [model] = new() { ["aspect_ratio"] = ["1:1", "2:3"], ["quality"] = ["fine"], ["output_format"] = ["webp"] }
+            [model] = new()
+            {
+                ["aspect_ratio"] = ["1:1", "2:3"], ["quality"] = ["fine"], ["output_format"] = ["webp"],
+                ["background"] = ["transparent"], ["upscale_factor"] = ["2", "4"],
+                [ImageApiCatalog.ConfiguredRoles] = ["generate", "edit", "upscale", "remove_background"]
+            }
         };
         UserApiKeys.WriteSession(aKey, "test-a");
         UserApiKeys.WriteSession(bKey, "test-b");

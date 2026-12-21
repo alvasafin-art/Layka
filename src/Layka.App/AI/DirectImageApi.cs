@@ -11,7 +11,7 @@ namespace Layka.App.AI;
 public enum ImageApiProvider { Automatic, OpenAiImages, OpenRouter, Polza, Gemini }
 public enum ImageModelFamily { Automatic, Basic, NanoBanana3 }
 
-internal sealed class DirectImageApi
+internal sealed partial class DirectImageApi
 {
     private readonly ImageApiProvider format;
     private readonly Uri baseAddress;
@@ -145,8 +145,8 @@ internal sealed class DirectImageApi
         var input = new JsonObject { ["prompt"] = prompt };
         foreach (var (field, value) in parameters) input[field] = value;
         ImageApiFields.Apply(input, settings, advertised, files is { Images.Count: > 0 });
-        var service = ImageApiProviders.Match(CatalogEndpoint);
-        if (ImageApiProviders.IsInlineResult(service)) input["response_format"] = "b64_json";
+        var service = WireProfile(model);
+        if (service.InlineResult) input["response_format"] = "b64_json";
         if (format == ImageApiProvider.OpenRouter || format == ImageApiProvider.Polza && (nano || files is { Images.Count: > 0 }))
         {
             if (!hasOptions && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
@@ -164,14 +164,14 @@ internal sealed class DirectImageApi
             input["model"] = model;
             return JsonContent.Create(input);
         }
-        if (!hasOptions && !ImageApiOptions.IsDenied(advertised, "size") && !input.ContainsKey("size") && (service?.Parameters == null || service.Parameters.Contains("size"))) input["size"] = size;
+        if (!hasOptions && !ImageApiOptions.IsDenied(advertised, "size") && !input.ContainsKey("size") && (service.Parameters == null || service.Parameters.Contains("size"))) input["size"] = size;
         if (files is not { Images.Count: > 0 })
         {
             input["model"] = model;
             if (!ImageApiOptions.IsDenied(advertised, "n") &&
-                (!hasOptions && service?.Parameters?.Contains("n") != false || advertised?.ContainsKey("n") == true)) input["n"] = 1;
+                (!hasOptions && service.Parameters?.Contains("n") != false || advertised?.ContainsKey("n") == true)) input["n"] = 1;
             if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
-            else if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
+            else if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
                 input["output_format"] = "png";
             return JsonContent.Create(input);
         }
@@ -180,7 +180,7 @@ internal sealed class DirectImageApi
         form.Add(new StringContent(model), "model");
         foreach (var (field, value) in input)
             if (value != null) form.Add(new StringContent(value is JsonValue node && node.TryGetValue<string>(out var text) ? text : value.ToJsonString()), field);
-        if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
+        if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
             form.Add(new StringContent("png"), "output_format");
         for (var i = 0; i < files.Images.Count; i++)
             AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");
@@ -204,7 +204,7 @@ internal sealed class DirectImageApi
         var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nano;
         return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target),
             token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes, transport,
-            ImageApiProviders.Project(ImageApiProviders.Match(CatalogEndpoint), model),
+            WireProfile(model).Project,
             settings?.GetValueOrDefault(ImageApiCatalog.MaskOutput) as string);
     }
 
@@ -312,7 +312,7 @@ internal sealed class DirectImageApi
     private async Task<SKBitmap> ReadImageAsync(HttpClient client, JsonElement response, CancellationToken token,
         IProgress<TransferProgress>? progress, int maximumBytes, string? maskOutput = null)
     {
-        var resultArray = ImageApiProviders.Match(CatalogEndpoint)?.ResultArray;
+        var resultArray = WireProfile().ResultArray;
         if (!TryProperty(response, "data", out var entry) &&
             (resultArray == null || !TryProperty(response, resultArray, out entry)))
             throw new InvalidDataException("The image API returned no image.");
