@@ -12,7 +12,14 @@ Windows Setup and Portable ZIP include ImageMagick for HEIC/HEIF, AVIF, SVG, TIF
 
 ## Download
 
-Choose the package for your operating system and architecture from [GitHub Releases](https://github.com/alvasafin-art/Layka/releases).
+The [latest release](https://github.com/alvasafin-art/Layka/releases/latest) lists four x64 downloads.
+
+| System | Install | Portable |
+| --- | --- | --- |
+| Windows | [Setup](https://github.com/alvasafin-art/Layka/releases/latest/download/Layka-win-x64-Setup.exe) | [ZIP](https://github.com/alvasafin-art/Layka/releases/latest/download/Layka-win-x64-Portable.zip) |
+| Linux | DEB for Debian and Ubuntu | AppImage |
+
+The installer and portable archive work on their own. The update service uses the separate `.nupkg` and `.json` files.
 
 ## Working with layers
 
