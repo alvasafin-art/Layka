@@ -114,8 +114,27 @@ jobs:
       - name: Fetch native MediaPipe
         run: bash scripts/models/fetch-mediapipe.sh linux-x64
 
-      - name: Test
-        run: dotnet test tests/Layka.Core.Tests/Layka.Core.Tests.csproj --configuration Release -m:1
+      - name: Run the full core suite with isolated large image tests
+        shell: bash
+        run: |
+          project=tests/Layka.Core.Tests/Layka.Core.Tests.csproj
+          dotnet build "$project" --configuration Release -m:1
+          # Release native surfaces and history snapshots between large-image suites.
+          # Generate the complementary filter from the same list so new tests run by default.
+          isolated=(PyramidPatchTests BrushSnapshotTests CompositionCacheTests LayerEffectsPerformanceTests)
+          remaining=''
+          result=0
+          run_tests() {
+            dotnet test "$project" --configuration Release --no-build -m:1 \
+              --filter "$1" --logger 'console;verbosity=normal' || result=1
+          }
+          for suite in "${isolated[@]}"; do
+            pattern="Layka.Core.Tests.$suite."
+            run_tests "FullyQualifiedName~$pattern"
+            remaining="${remaining:+$remaining&}FullyQualifiedName!~$pattern"
+          done
+          run_tests "$remaining"
+          exit "$result"
 
   # The same suite on Windows, headless UI tests included. Layka is developed on Linux, so this is
   # the only place a path separator, a line ending or a platform folder is tested the other way round.
