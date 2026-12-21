@@ -1,0 +1,691 @@
+diff --git a/src/Layka.App/AI/DirectImageApi.Transport.cs b/src/Layka.App/AI/DirectImageApi.Transport.cs
+index b708241e..760419d7 100644
+--- a/src/Layka.App/AI/DirectImageApi.Transport.cs
++++ b/src/Layka.App/AI/DirectImageApi.Transport.cs
+@@ -279 +279 @@ internal sealed partial class DirectImageApi
+-                profile?.ResultArray);
++                profile?.ResultArray, transport);
+@@ -338 +338 @@ internal sealed partial class DirectImageApi
+-        string? resultArray = null)
++        string? resultArray = null, HttpClient? transport = null)
+@@ -347 +347 @@ internal sealed partial class DirectImageApi
+-                return await DirectImageHttp.ReadImageAsync(value.GetString()!, baseAddress, maximumBytes, progress, token);
++                return await DirectImageHttp.ReadImageAsync(value.GetString()!, baseAddress, maximumBytes, progress, token, transport);
+@@ -353 +353 @@ internal sealed partial class DirectImageApi
+-                if (dataUrl != null) return await DirectImageHttp.ReadImageAsync(dataUrl, baseAddress, maximumBytes, progress, token);
++                if (dataUrl != null) return await DirectImageHttp.ReadImageAsync(dataUrl, baseAddress, maximumBytes, progress, token, transport);
+@@ -371 +371 @@ internal sealed partial class DirectImageApi
+-                    ? await DirectImageHttp.ReadImageAsync(maskData, baseAddress, maximumBytes, progress, token)
++                    ? await DirectImageHttp.ReadImageAsync(maskData, baseAddress, maximumBytes, progress, token, transport)
+@@ -377 +377 @@ internal sealed partial class DirectImageApi
+-                ? await DirectImageHttp.ReadImageAsync(base64, baseAddress, maximumBytes, progress, token)
++                ? await DirectImageHttp.ReadImageAsync(base64, baseAddress, maximumBytes, progress, token, transport)
+@@ -380 +380 @@ internal sealed partial class DirectImageApi
+-            return await DirectImageHttp.ReadImageAsync(raw.GetString()!, baseAddress, maximumBytes, progress, token);
++            return await DirectImageHttp.ReadImageAsync(raw.GetString()!, baseAddress, maximumBytes, progress, token, transport);
+diff --git a/src/Layka.App/AI/DirectImageApi.cs b/src/Layka.App/AI/DirectImageApi.cs
+index 40e83397..f9f77660 100644
+--- a/src/Layka.App/AI/DirectImageApi.cs
++++ b/src/Layka.App/AI/DirectImageApi.cs
+@@ -70,4 +69,0 @@ internal sealed partial class DirectImageApi
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-        var nativeModelPath = path.LastIndexOf("/models/", StringComparison.Ordinal);
+-        var isGenerateContent = nativeModelPath >= 0 && path.EndsWith(":generateContent", StringComparison.Ordinal);
+-=======
+@@ -80 +75,0 @@ internal sealed partial class DirectImageApi
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -87 +81,0 @@ internal sealed partial class DirectImageApi
+-            if (isGenerateContent) path = path[..nativeModelPath];
+@@ -90,6 +83,0 @@ internal sealed partial class DirectImageApi
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-            if (path.Split('/').LastOrDefault() is not ("v1" or "v1beta")) path += "/v1beta";
+-            return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + path), format);
+-        }
+-        foreach (var suffix in new[] { GenerationPath, EditPath, "/images/models", "/images", "/media", "/chat/completions", "/models" })
+-=======
+@@ -100 +87,0 @@ internal sealed partial class DirectImageApi
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -197,257 +183,0 @@ internal sealed partial class DirectImageApi
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-
+-    internal static string DataUrl(byte[] image) => PngPrefix + Convert.ToBase64String(image);
+-
+-    internal static HttpContent CreateUpscaleBody(byte[] png, int factor, string model = "topaz/image-upscale") => JsonContent.Create(new
+-    {
+-        model,
+-        @async = true,
+-        input = new { prompt = "", upscale_factor = factor.ToString(System.Globalization.CultureInfo.InvariantCulture),
+-            images = new[] { new { type = "base64", data = DataUrl(png) } } }
+-    });
+-
+-    internal HttpContent CreateBody(string model, string prompt, int width, int height, DirectImageFiles? files,
+-        IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
+-        (int Width, int Height)? target = null)
+-    {
+-        var nano = GeminiImageProfile.GatewayEngineId(format) != null && GeminiImageProfile.IsNanoBanana3Model(model);
+-        var size = $"{width}x{height}";
+-        var aspect = width == height ? "1:1" : width > height ? "3:2" : "2:3";
+-        var options = ImageApiOptions.For(format, model, advertised);
+-        bool hasOptions = ImageApiOptions.HasOptions(advertised);
+-        var requested = target ?? (width, height);
+-        if (settings?.GetValueOrDefault(ImageApiOptions.TargetWidth) is int targetWidth &&
+-            settings.GetValueOrDefault(ImageApiOptions.TargetHeight) is int targetHeight)
+-            requested = (targetWidth, targetHeight);
+-        if (options.ResolutionField == "size" && options.ResolutionChoices.Length == 0)
+-            requested = (width, height);
+-        var parameters = options.Request(model, requested.Width, requested.Height, settings);
+-        var input = new JsonObject { ["prompt"] = prompt };
+-        foreach (var (field, value) in parameters) input[field] = value;
+-        ImageApiFields.Apply(input, settings, advertised, files is { Images.Count: > 0 });
+-        var service = WireProfile(model);
+-        if (service.InlineResult) input["response_format"] = "b64_json";
+-        if (format == ImageApiProvider.OpenRouter || format == ImageApiProvider.Polza && (nano || files is { Images.Count: > 0 }))
+-        {
+-            if (!hasOptions && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
+-            if (files is { Images.Count: > 0 })
+-            {
+-                var images = new JsonArray();
+-                foreach (var bytes in files.Images)
+-                    images.Add(format == ImageApiProvider.Polza
+-                        ? new JsonObject { ["type"] = "base64", ["data"] = DataUrl(bytes) }
+-                        : new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = DataUrl(bytes) } });
+-                input[format == ImageApiProvider.Polza ? "images" : "input_references"] = images;
+-            }
+-            if (format == ImageApiProvider.Polza)
+-                return JsonContent.Create(new JsonObject { ["model"] = model, ["async"] = true, ["input"] = input });
+-            input["model"] = model;
+-            return JsonContent.Create(input);
+-        }
+-        if (!hasOptions && !ImageApiOptions.IsDenied(advertised, "size") && !input.ContainsKey("size") && (service.Parameters == null || service.Parameters.Contains("size"))) input["size"] = size;
+-        if (files is not { Images.Count: > 0 })
+-        {
+-            input["model"] = model;
+-            if (!ImageApiOptions.IsDenied(advertised, "n") &&
+-                (!hasOptions && service.Parameters?.Contains("n") != false || advertised?.ContainsKey("n") == true)) input["n"] = 1;
+-            if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
+-            else if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
+-                input["output_format"] = "png";
+-            return JsonContent.Create(input);
+-        }
+-
+-        var form = new MultipartFormDataContent();
+-        form.Add(new StringContent(model), "model");
+-        foreach (var (field, value) in input)
+-            if (value != null) form.Add(new StringContent(value is JsonValue node && node.TryGetValue<string>(out var text) ? text : value.ToJsonString()), field);
+-        if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
+-            form.Add(new StringContent("png"), "output_format");
+-        for (var i = 0; i < files.Images.Count; i++)
+-            AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");
+-        if (files.Mask != null) AddPng(files.Mask, "mask", "mask.png");
+-        return form;
+-
+-        void AddPng(byte[] bytes, string field, string fileName)
+-        {
+-            var content = new ByteArrayContent(bytes);
+-            content.Headers.ContentType = new("image/png");
+-            form.Add(content, field, fileName);
+-        }
+-    }
+-
+-    internal async Task<SKBitmap> GenerateAsync(string key, string model, string prompt, int width, int height, DirectImageFiles? files,
+-        CancellationToken token, Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
+-        IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
+-        (int Width, int Height)? target = null, HttpClient? transport = null)
+-    {
+-        var nano = GeminiImageProfile.GatewayEngineId(format) != null && GeminiImageProfile.IsNanoBanana3Model(model);
+-        var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nano;
+-        return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target),
+-            token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes, transport,
+-            WireProfile(model).Project,
+-            settings?.GetValueOrDefault(ImageApiCatalog.MaskOutput) as string);
+-    }
+-
+-    internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token, IProgress<TransferProgress>? progress = null) =>
+-        GenerateAsync(key, true, CreateUpscaleBody(png, factor), token, progress: progress);
+-
+-    internal Task<SKBitmap> UpscaleAsync(string key, string model, byte[] png, int factor, int width, int height,
+-        CancellationToken token, Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress = null,
+-        IReadOnlyDictionary<string, string[]>? advertised = null)
+-    {
+-        if (format == ImageApiProvider.Polza)
+-            return GenerateAsync(key, true, CreateUpscaleBody(png, factor, model), token, onCharge, progress);
+-        var scale = ImageApiFields.Read(advertised).FirstOrDefault(field => field.Name == "upscale_factor");
+-        var selected = factor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+-        if (scale != null && scale.Value(selected) == null)
+-            throw new InvalidOperationException("The selected upscale factor is unavailable for this model.");
+-        var settings = new Dictionary<string, object?> { ["upscale_factor"] = selected,
+-            [ImageApiFields.Setting] = new Dictionary<string, string> { ["upscale_factor"] = selected } };
+-        return GenerateAsync(key, model, $"Upscale the source image by {factor}x to {width}x{height} pixels. Preserve its content and framing.",
+-            width, height, new DirectImageFiles([png]), token, onCharge, progress, settings, advertised);
+-    }
+-
+-    private async Task<SKBitmap> GenerateAsync(string key, bool edit, HttpContent body, CancellationToken token,
+-        Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
+-        int maximumBytes = MaximumResponseBytes, HttpClient? transport = null, string? project = null, string? maskOutput = null)
+-    {
+-        var endpoint = Endpoint(edit);
+-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+-        {
+-            Content = progress == null ? body : new MeasuredHttpContent(body, progress, "Waiting for image provider…")
+-        };
+-        using var ownedClient = transport == null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(endpoint) })
+-        {
+-            MaxResponseContentBufferSize = maximumBytes,
+-            Timeout = Timeout.InfiniteTimeSpan
+-        } : null;
+-        var client = transport ?? ownedClient!;
+-        try
+-        {
+-            request.Headers.Authorization = new AuthenticationHeaderValue(project == null ? "Bearer" : "Api-Key", key.Trim());
+-            if (project != null) request.Headers.Add("OpenAI-Project", project);
+-            using var json = await SendAsync(client, request, token, progress, maximumBytes);
+-            if (format == ImageApiProvider.Polza && edit)
+-                return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress, maximumBytes);
+-            ReportCharge(json.RootElement, onCharge);
+-            return await ReadImageAsync(client, json.RootElement, token, progress, maximumBytes, maskOutput);
+-        }
+-        catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
+-        catch (JsonException) { throw new InvalidDataException("The image API returned an invalid image response."); }
+-        catch (FormatException) { throw new InvalidDataException("The image API returned invalid image data."); }
+-    }
+-
+-    private void ReportCharge(JsonElement result, Action<ImageApiRate>? onCharge)
+-    {
+-        if (onCharge != null && ImageApiRate.FromResponse(result, format == ImageApiProvider.OpenRouter ? "USD" : null) is { } charge)
+-            onCharge(charge);
+-    }
+-
+-    private static async Task<JsonDocument> SendAsync(HttpClient client, HttpRequestMessage request, CancellationToken token,
+-        IProgress<TransferProgress>? progress = null, int maximumBytes = MaximumResponseBytes)
+-    {
+-        using var response = await client.SendAsync(request, progress == null
+-            ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
+-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+-            throw new InvalidOperationException("The image API refused the credentials or model access.");
+-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+-            throw new InvalidOperationException("The image provider does not offer this endpoint or model at the configured address.");
+-        if (!response.IsSuccessStatusCode)
+-            throw new InvalidOperationException($"Image API request failed (HTTP {(int)response.StatusCode}).");
+-        await using var body = await MeasuredHttpContent.ReadResultAsync(response.Content, progress, maximumBytes, token);
+-        return await JsonDocument.ParseAsync(body, cancellationToken: token);
+-    }
+-
+-    private async Task<SKBitmap> ReadPolzaMediaAsync(HttpClient client, JsonElement reply, string key, CancellationToken token,
+-        Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress, int maximumBytes)
+-    {
+-        if (TryProperty(reply, "data", out var ready) && ready.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+-        {
+-            ReportCharge(reply, onCharge);
+-            return await ReadImageAsync(client, reply, token, progress, maximumBytes);
+-        }
+-        if (!TryProperty(reply, "id", out var idNode) || idNode.ValueKind != JsonValueKind.String || idNode.GetString() is not { Length: > 0 and <= 128 } id
+-            || id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')))
+-            throw new InvalidDataException("The image API returned no generation identifier.");
+-        var statusUrl = new Uri(Endpoint(edit: true).AbsoluteUri + "/" + id);
+-        progress?.Report(new("Waiting for image provider…"));
+-        while (true)
+-        {
+-            await Task.Delay(TimeSpan.FromSeconds(3), token);
+-            using var request = new HttpRequestMessage(HttpMethod.Get, statusUrl);
+-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+-            using var detail = await SendAsync(client, request, token, maximumBytes: maximumBytes);
+-            if (!TryProperty(detail.RootElement, "status", out var state) || state.ValueKind != JsonValueKind.String)
+-                throw new InvalidDataException("The image API returned no generation status.");
+-            if (state.GetString() is "pending" or "processing" or "queued" or "running") continue;
+-            if (state.GetString() is "completed" or "succeeded" or "success")
+-            {
+-                ReportCharge(detail.RootElement, onCharge);
+-                return await ReadImageAsync(client, detail.RootElement, token, progress, maximumBytes);
+-            }
+-            throw new InvalidOperationException("The image provider did not complete the request.");
+-        }
+-    }
+-
+-    private async Task<SKBitmap> ReadImageAsync(HttpClient client, JsonElement response, CancellationToken token,
+-        IProgress<TransferProgress>? progress, int maximumBytes, string? maskOutput = null)
+-    {
+-        var resultArray = WireProfile().ResultArray;
+-        if (!TryProperty(response, "data", out var entry) &&
+-            (resultArray == null || !TryProperty(response, resultArray, out entry)))
+-            throw new InvalidDataException("The image API returned no image.");
+-        if (entry.ValueKind == JsonValueKind.Array)
+-        {
+-            if (entry.GetArrayLength() != 1) throw new InvalidDataException("The image API did not return exactly one image.");
+-            entry = entry[0];
+-        }
+-        if (maskOutput != null)
+-        {
+-            if (!TryProperty(entry, "mask", out var mask) || mask.ValueKind != JsonValueKind.String || mask.GetString() is not { Length: > 0 } value)
+-                throw new InvalidDataException("The image API returned no separate mask.");
+-            var comma = value.StartsWith(PngPrefix, StringComparison.Ordinal) ? PngPrefix.Length : 0;
+-            if (Uri.TryCreate(value, UriKind.Absolute, out var maskLink) && maskLink.Scheme is "https" or "http")
+-            {
+-                if (!IsResultAddress(maskLink)) throw new InvalidDataException("The image API returned an unsafe image download address.");
+-                using var download = await client.GetAsync(maskLink, HttpCompletionOption.ResponseHeadersRead, token);
+-                if (!download.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
+-                using var file = await MeasuredHttpContent.ReadResultAsync(download.Content, progress, maximumBytes, token);
+-                return DirectImageGenerator.Decode(file, maximumBytes: maximumBytes);
+-            }
+-            using var stream = new MemoryStream(Convert.FromBase64String(value[comma..]));
+-            return DirectImageGenerator.Decode(stream, maximumBytes: maximumBytes);
+-        }
+-        if (TryProperty(entry, "b64_json", out var encoded) && encoded.ValueKind == JsonValueKind.String && encoded.GetString() is { Length: > 0 } base64)
+-        {
+-            using var stream = new MemoryStream(Convert.FromBase64String(base64));
+-            return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
+-        }
+-        if (TryProperty(entry, "url", out var raw) && raw.ValueKind == JsonValueKind.String
+-            && Uri.TryCreate(raw.GetString(), UriKind.Absolute, out var link) && IsResultAddress(link))
+-        {
+-            using var result = await client.GetAsync(link, progress == null
+-                ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
+-            if (!result.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
+-            using var stream = await MeasuredHttpContent.ReadResultAsync(result.Content, progress, maximumBytes, token);
+-            return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
+-        }
+-        throw new InvalidDataException("The image API returned no supported image data.");
+-    }
+-
+-    private bool IsResultAddress(Uri uri)
+-    {
+-        if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
+-        var sameOrigin = uri.GetLeftPart(UriPartial.Authority) == baseAddress.GetLeftPart(UriPartial.Authority);
+-        if (sameOrigin) return true;
+-        if (uri.Scheme == "https" && uri.IsDefaultPort && ImageApiProviders.Match(CatalogEndpoint)?.ResultHost == uri.IdnHost) return true;
+-        return format == ImageApiProvider.Polza && uri.Scheme == "https" && uri.IsDefaultPort
+-            && uri.IdnHost is "storage.polza.ai" or "s3.polza.ai" or "cdn.polza.ai";
+-    }
+-
+-    private static bool TryProperty(JsonElement element, string name, out JsonElement value)
+-    {
+-        value = default;
+-        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out value);
+-    }
+-=======
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+diff --git a/src/Layka.App/AI/DirectImageGenerator.Profiles.cs b/src/Layka.App/AI/DirectImageGenerator.Profiles.cs
+index d597a712..64eb3d90 100644
+--- a/src/Layka.App/AI/DirectImageGenerator.Profiles.cs
++++ b/src/Layka.App/AI/DirectImageGenerator.Profiles.cs
+@@ -25 +25,10 @@ internal sealed partial record DirectImageGenerator
+-            try { return ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model); }
++            try
++            {
++                var metadata = ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model);
++                var defaults = ImageApiProviders.Describe(Api, Model);
++                if (defaults == null) return metadata;
++                if (metadata != null)
++                    foreach (var (name, values) in metadata) defaults[name] = values;
++                foreach (var denied in defaults.GetValueOrDefault(ImageApiOptions.Unsupported) ?? []) defaults.Remove(denied);
++                return defaults;
++            }
+diff --git a/src/Layka.App/AI/DirectImageGenerator.Runtime.cs b/src/Layka.App/AI/DirectImageGenerator.Runtime.cs
+index c752f990..68ca5992 100644
+--- a/src/Layka.App/AI/DirectImageGenerator.Runtime.cs
++++ b/src/Layka.App/AI/DirectImageGenerator.Runtime.cs
+@@ -51,0 +52,4 @@ internal sealed partial record DirectImageGenerator
++        if (Route == ImageGenerationRoute.DirectApi && ConnectionDisabled)
++            return "The selected API connection is disabled or was removed. Choose a connection in AI Settings.";
++        if (Route == ImageGenerationRoute.DirectApi && Connection != null && Model.Length == 0)
++            return "Choose the image model in AI Settings → Image generation.";
+diff --git a/src/Layka.App/AI/DirectImageGenerator.cs b/src/Layka.App/AI/DirectImageGenerator.cs
+index 969f8eaa..f4c35d37 100644
+--- a/src/Layka.App/AI/DirectImageGenerator.cs
++++ b/src/Layka.App/AI/DirectImageGenerator.cs
+@@ -36,16 +35,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-    internal bool IsGemini => IsNanoBanana3 && UsesGeminiProtocol;
+-    internal bool HasGeminiImageOutput => AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("false") != true &&
+-        (IsGemini || ImageApiCatalog.IsDocumentedGeminiImage(Model) ||
+-         AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("true") == true ||
+-         AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles)?.Length > 0);
+-    internal bool UsesGeminiProtocol
+-    {
+-        get
+-        {
+-            try { return Api.Provider == ImageApiProvider.Gemini; }
+-            catch (FormatException) { return false; }
+-        }
+-    }
+-    internal bool HasGeminiProfile => IsGemini && ModelFamily != ImageModelFamily.Basic;
+-=======
+@@ -57 +41 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+-        if (Route != ImageGenerationRoute.DirectApi ||
++        if (Route != ImageGenerationRoute.DirectApi || ConnectionDisabled || Model.Length == 0 ||
+@@ -66,3 +50,8 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+-    internal bool UsesGeminiProtocol => ApiProvider == ImageApiProvider.Gemini ||
+-        ApiProvider == ImageApiProvider.Automatic && Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) &&
+-        GeminiImageProfile.IsNativeAddress(address);
++    internal bool UsesGeminiProtocol
++    {
++        get
++        {
++            try { return Api.Provider == ImageApiProvider.Gemini; }
++            catch (FormatException) { return false; }
++        }
++    }
+@@ -71 +59,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -121,7 +108,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-            var metadata = AdvertisedParameters;
+-            if (metadata?.GetValueOrDefault(ImageApiCatalog.ImageInput) is { Length: > 0 } input)
+-                return input[0] != "false";
+-            return Api.Provider != ImageApiProvider.OpenRouter ||
+-                metadata?.ContainsKey("input_references") != false;
+-=======
+@@ -129 +109,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -147,8 +126,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-    internal bool UsesNativeMask => Route == ImageGenerationRoute.DirectApi && Api.UsesNativeMask &&
+-        !ImageApiOptions.IsDenied(AdvertisedParameters, "mask") &&
+-        AdvertisedParameters?.GetValueOrDefault("mask_protocols") is not { Length: 0 } &&
+-        (AdvertisedParameters?.ContainsKey("mask") == true ||
+-         Api.CredentialEndpoint.IdnHost == "api.openai.com" && Model.StartsWith("gpt-image-", StringComparison.Ordinal) ||
+-         Connection is null or { Legacy: true } && !ImageApiOptions.HasOptions(AdvertisedParameters));
+-=======
+@@ -156 +127,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -184,113 +154,0 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route,
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-
+-    internal string? Availability(AiTaskKind task, int references = 0)
+-    {
+-        if (Route == ImageGenerationRoute.DirectApi && ConnectionDisabled)
+-            return "The selected API connection is disabled or was removed. Choose a connection in AI Settings.";
+-        if (Route == ImageGenerationRoute.DirectApi && Connection != null && Model.Length == 0)
+-            return "Choose the image model in AI Settings → Image generation.";
+-        if (GeminiImageProfile.IsLayered(task) && !IsNanoBanana3)
+-            return "Connect Nano Banana 3 through the Google Gemini API.";
+-        if (Route == ImageGenerationRoute.RemoteCodex)
+-        {
+-            if (task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
+-                return "Codex CLI on the ComfyUI server supports generative image operations.";
+-            if (references > 6) return "Choose at most six reference images.";
+-            try { _ = ComfyServerAddress.Parse(ComfyServer); return null; }
+-            catch (FormatException error) { return error.Message; }
+-        }
+-        if (task == AiTaskKind.Upscale && !UsesConfiguredUpscaler || !UsesConfiguredCutout && task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
+-            return DirectImageUtilities.Availability(this);
+-        if (Route == ImageGenerationRoute.DirectApi && task != AiTaskKind.GenerateImage && !SupportsAdvertisedReferences())
+-            return "This API model generates images only. Choose an image editing model.";
+-        if (references > 0 && !SupportsAdvertisedReferences())
+-            return "This API model does not accept reference images.";
+-        var maxReferences = ReferenceLimit(task);
+-        if (references > maxReferences) return $"Choose at most {maxReferences} reference images.";
+-        if (Route == ImageGenerationRoute.LocalCodex)
+-            return LocalCodex.FindExecutable(CodexPath) != null ? null : "Codex CLI was not found. Select its executable in AI Settings → Image generation.";
+-        if (string.IsNullOrWhiteSpace(ApiModel)) return "Choose the image model in AI Settings → Image generation.";
+-        // The provider's live model check runs when the operation starts.
+-        try
+-        {
+-            if (Route == ImageGenerationRoute.DirectApi && !ImageModelCapabilities.IsAvailable(this, task))
+-                return "This operation is unavailable for the selected model. Choose another model in AI Settings.";
+-            if (UsesGeminiProtocol && !HasGeminiImageOutput)
+-                return "Choose a Gemini model that supports image output.";
+-            return string.IsNullOrWhiteSpace(ConnectionKey(Api.CredentialEndpoint))
+-                ? "Add the image API key in AI Settings → Image generation." : null;
+-        }
+-        catch (FormatException error) { return error.Message; }
+-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+-        { return "Layka could not read the saved image API key."; }
+-    }
+-
+-    internal async Task<SKBitmap> GenerateAsync(string prompt, int width, int height, CancellationToken token,
+-        string? draftKey = null, DirectImageFiles? files = null, Action<ImageApiRate>? onCharge = null, bool edit = false,
+-        IProgress<Layka.IO.TransferProgress>? progress = null, IReadOnlyDictionary<string, object?>? settings = null)
+-    {
+-        if (string.IsNullOrWhiteSpace(prompt)) throw new InvalidOperationException("Enter a prompt to generate an image.");
+-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+-        try
+-        {
+-            if (Route == ImageGenerationRoute.DirectApi &&
+-                (ConnectionDisabled || !ImageModelCapabilities.IsAvailable(this, edit && Task == AiTaskKind.GenerateImage ? AiTaskKind.ImageEdit : Task)))
+-                throw new InvalidOperationException("This operation is unavailable for the selected model. Choose another model in AI Settings.");
+-            if (Route == ImageGenerationRoute.DirectApi && files?.Mask != null &&
+-                (ImageApiOptions.IsDenied(AdvertisedParameters, "mask") ||
+-                 AdvertisedParameters?.GetValueOrDefault("mask_protocols") is { Length: 0 }))
+-                throw new InvalidOperationException("The selected image transport does not accept a native mask.");
+-            var gateway = GatewayProfileId != null;
+-            var (requestWidth, requestHeight) = edit || gateway ? (width, height) : GenerationSize(width, height);
+-            if (Route == ImageGenerationRoute.LocalCodex)
+-                return await LocalCodex.GenerateAsync(CodexPath, prompt, requestWidth, requestHeight, timeout.Token,
+-                    files?.Images, CodexLanguageModel, CodexReasoningEffort);
+-            if (Route == ImageGenerationRoute.RemoteCodex)
+-                return await RemoteCodexImage.GenerateAsync(ComfyServer, RemoteLanguageModel, RemoteReasoningEffort,
+-                    prompt, requestWidth, requestHeight, files, edit, timeout.Token, progress);
+-            if (Route != ImageGenerationRoute.DirectApi) throw new InvalidOperationException("Choose a direct image connection.");
+-            if (UsesGeminiProtocol)
+-            {
+-                using var output = await RunGeminiAsync(Task, prompt, width, height, files, HasGeminiProfile ? settings : null,
+-                    timeout.Token, progress, draftKey);
+-                return output.TakeFirst();
+-            }
+-            var api = Api;
+-            if (string.IsNullOrWhiteSpace(Model)) throw new InvalidOperationException("Choose the image model in AI Settings → Image generation.");
+-            var key = draftKey ?? ConnectionKey(api.CredentialEndpoint);
+-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
+-            return await api.GenerateAsync(key, Model, prompt, requestWidth, requestHeight, files, timeout.Token, onCharge, progress,
+-                settings, AdvertisedParameters, (width, height));
+-        }
+-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+-        {
+-            throw new InvalidOperationException("The image generator timed out.");
+-        }
+-    }
+-
+-    internal Task<GeminiImageResult> RunGeminiAsync(AiTaskKind task, string prompt, int width, int height,
+-        DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings, CancellationToken token,
+-        IProgress<Layka.IO.TransferProgress>? progress = null, string? draftKey = null, HttpClient? transport = null)
+-    {
+-        var endpoint = Api.CredentialEndpoint;
+-        var key = draftKey ?? ConnectionKey(endpoint);
+-        if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
+-        return GeminiImageApi.SendAsync(endpoint, key.Trim(), Model, task, prompt, width, height, files, settings, token, progress, transport);
+-    }
+-
+-    internal static SKBitmap Decode(Stream file, bool pngOnly = true, int maximumBytes = DirectImageApi.MaximumResponseBytes)
+-    {
+-        if (file.CanSeek && file.Length > maximumBytes) throw new InvalidDataException("The generated image exceeds the response size limit.");
+-        using var codec = SKCodec.Create(file, out var status);
+-        if (codec == null || status != SKCodecResult.Success || (pngOnly ? codec.EncodedFormat != SKEncodedImageFormat.Png
+-                : codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Webp))
+-            || !DocumentLimits.FitsSurface(codec.Info.Width, codec.Info.Height))
+-            throw new InvalidDataException("The generator returned an unreadable image or unsupported dimensions.");
+-        var bitmap = Pixels.NewColor(codec.Info.Width, codec.Info.Height);
+-        if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) == SKCodecResult.Success) return bitmap;
+-        bitmap.Dispose();
+-        throw new InvalidDataException("The generated image could not be decoded.");
+-    }
+-=======
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+diff --git a/src/Layka.App/AI/DirectImageHttp.cs b/src/Layka.App/AI/DirectImageHttp.cs
+index ecd8e077..a1e1bb8d 100644
+--- a/src/Layka.App/AI/DirectImageHttp.cs
++++ b/src/Layka.App/AI/DirectImageHttp.cs
+@@ -150 +150 @@ internal static class DirectImageHttp
+-        IProgress<TransferProgress>? progress, CancellationToken token)
++        IProgress<TransferProgress>? progress, CancellationToken token, HttpClient? transport = null)
+@@ -164 +164 @@ internal static class DirectImageHttp
+-        var client = uri.IsLoopback ? LocalResults : PublicResults;
++        var client = transport ?? (uri.IsLoopback ? LocalResults : PublicResults);
+diff --git a/src/Layka.App/AI/DirectImageUtilities.cs b/src/Layka.App/AI/DirectImageUtilities.cs
+index ed73899d..8f58f426 100644
+--- a/src/Layka.App/AI/DirectImageUtilities.cs
++++ b/src/Layka.App/AI/DirectImageUtilities.cs
+@@ -65,4 +64,0 @@ internal static class DirectImageUtilities
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress,
+-                connection.AdvertisedParameters);
+-=======
+@@ -82 +77,0 @@ internal static class DirectImageUtilities
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -95 +89,0 @@ internal static class DirectImageUtilities
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -97 +90,0 @@ internal static class DirectImageUtilities
+-=======
+@@ -101 +93,0 @@ internal static class DirectImageUtilities
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -103,4 +94,0 @@ internal static class DirectImageUtilities
+-        var separateMask = connection.UsesConfiguredCutout ? ImageModelCapabilities.MaskOutput(connection.AdvertisedParameters) : null;
+-        var requestOptions = separateMask == null
+-            ? new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" }
+-            : new Dictionary<string, object?> { [ImageApiCatalog.MaskOutput] = separateMask };
+@@ -112,16 +99,0 @@ internal static class DirectImageUtilities
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-                ? await connection.GenerateAsync(
+-                    "Remove the background. Return the original subject on transparent pixels at the exact original dimensions, without moving or rescaling it.",
+-                    source.Width, source.Height, token, files: new DirectImageFiles([png]), edit: true, progress: progress,
+-                    settings: requestOptions)
+-            : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token, progress);
+-        if (Math.Abs((double)result.Width / result.Height / ((double)source.Width / source.Height) - 1) > 0.025)
+-            throw new InvalidDataException("The segmentation model returned a mask with a different aspect ratio.");
+-        if (separateMask != null)
+-        {
+-            if (result.Width != source.Width || result.Height != source.Height)
+-                throw new InvalidDataException("The segmentation mask dimensions do not match the input image.");
+-            return MaskCoverage(result, token, separateMask == "black_foreground");
+-        }
+-        return connection.UsesConfiguredCutout ? CutoutMask(result, token) : MaskCoverage(result, token);
+-=======
+@@ -165 +136,0 @@ internal static class DirectImageUtilities
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -172 +143 @@ internal static class DirectImageUtilities
+-            connection.Model.Length > 0 && !ImageModelCapabilities.IsAvailable(connection, task))
++            connection.Model.Length > 0 && connection.Contract(task) == null)
+diff --git a/src/Layka.App/AI/ImageApiOptions.cs b/src/Layka.App/AI/ImageApiOptions.cs
+index e8218f56..6ba9a7c7 100644
+--- a/src/Layka.App/AI/ImageApiOptions.cs
++++ b/src/Layka.App/AI/ImageApiOptions.cs
+@@ -16 +15,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -22 +21 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-            "input_references", "n", "output_format", "mask", "image"];
++            "input_references", "n", "output_format", "mask", "image", "image[]"];
+@@ -30,12 +28,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-        if (parameters.ValueKind == JsonValueKind.Undefined && definition.ValueKind == JsonValueKind.Undefined) return null;
+-=======
+-    internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
+-    private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
+-    private static readonly string[] FieldNames =
+-        ["image_size", "resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio", "input_references", "n", "output_format",
+-            "mask", "upscale_factor", "image[]"];
+-
+-    internal static Dictionary<string, string[]>? Read(JsonElement model)
+-    {
+-        var hasParameters = model.TryGetProperty("supported_parameters", out var parameters);
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -58 +44,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -75 +61,3 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-        return result;
++        DirectImageCatalogMetadata.AddDeclarations(model, result);
++        return result.Count > 0 || parameters.ValueKind is JsonValueKind.Array or JsonValueKind.Object ||
++            definition.ValueKind == JsonValueKind.Object ? result : null;
+@@ -89,8 +76,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-=======
+-                    values = DirectImageCatalogMetadata.Values(values);
+-                result[field.Name] = Strings(values);
+-            }
+-        }
+-        DirectImageCatalogMetadata.AddDeclarations(model, result);
+-        return result.Count > 0 || hasParameters && parameters.ValueKind is JsonValueKind.Array or JsonValueKind.Object ? result : null;
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -113 +92,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -119,5 +97,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-=======
+-        if (advertised != null)
+-            return new(advertised.Where(entry => !DirectImageProtocols.Denied(advertised, entry.Key))
+-                .ToDictionary(StringComparer.Ordinal));
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -139 +112,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -162,2 +134,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-=======
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -213,4 +183,0 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-=======
+-        Add("output_format", FormatSetting);
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+diff --git a/src/Layka.App/AI/ImageOperationModels.cs b/src/Layka.App/AI/ImageOperationModels.cs
+index cd6b6c84..e627d8ff 100644
+--- a/src/Layka.App/AI/ImageOperationModels.cs
++++ b/src/Layka.App/AI/ImageOperationModels.cs
+@@ -159,4 +158,0 @@ internal static class ImageOperationModels
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+-                    if (candidate.HasGeminiProfile && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
+-                        yield return DirectChoice(candidate, label, apiName);
+-=======
+@@ -164 +159,0 @@ internal static class ImageOperationModels
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -171 +165,0 @@ internal static class ImageOperationModels
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -173,15 +166,0 @@ internal static class ImageOperationModels
+-            if (apiEnabled && draft.Task == AiTaskKind.ObjectSelection)
+-                foreach (var (id, label) in availableApiModels)
+-                {
+-                    var candidate = api with { ApiModel = id };
+-                    if ((cutouts?.Contains(id) == true || candidate.HasGeminiProfile) && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
+-                        yield return DirectChoice(candidate, label, apiName);
+-                }
+-            if (apiEnabled && draft.Task == AiTaskKind.Upscale)
+-                foreach (var (id, label) in availableApiModels)
+-                {
+-                    var candidate = api with { ApiModel = id };
+-                    if ((candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true) &&
+-                        ImageModelCapabilities.IsAvailable(candidate, draft.Task))
+-=======
+-            if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
+@@ -193 +171,0 @@ internal static class ImageOperationModels
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+@@ -202 +179,0 @@ internal static class ImageOperationModels
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -206,6 +183 @@ internal static class ImageOperationModels
+-            if (!ImageModelCapabilities.IsAvailable(candidate, draft.Task) ||
+-                legacyUtilityOnly || candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
+-=======
+-            if (candidate.Contract(draft.Task) == null || cutouts?.Contains(id) == true ||
+-                candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
++            if (candidate.Contract(draft.Task) == null || legacyUtilityOnly ||
+diff --git a/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs b/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs
+index 6d3323f9..a990d6df 100644
+--- a/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs
++++ b/src/Layka.App/Dialogs/AiDialogs.GenerationSettings.cs
+@@ -27 +26,0 @@ public static partial class AiDialogs
+-<<<<<<< a4d1a7d023bf0b35810f0d89efafd15ff06440e1
+@@ -29,3 +27,0 @@ public static partial class AiDialogs
+-        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, api);
+-=======
+-            ? direct.Options : null;
+@@ -34 +29,0 @@ public static partial class AiDialogs
+->>>>>>> 155f3bf1cacc8577508d0fcbec493863202bb8c6
+diff --git a/tests/Layka.App.Tests/DirectApiProviderContractTests.cs b/tests/Layka.App.Tests/DirectApiProviderContractTests.cs
+index fd1a4e52..aab44ef4 100644
+--- a/tests/Layka.App.Tests/DirectApiProviderContractTests.cs
++++ b/tests/Layka.App.Tests/DirectApiProviderContractTests.cs
+@@ -139 +139 @@ public sealed class DirectApiProviderContractTests
+-                ["seed"] = "42", ["strength"] = "0.45", ["guidance_scale"] = "8.5", ["steps"] = "110",
++                ["seed"] = "42", ["strength"] = "0.45", ["guidance_scale"] = "8.5",
+@@ -141,2 +141 @@ public sealed class DirectApiProviderContractTests
+-                ["creativity"] = "0.2", ["upscale_factor"] = "4", ["model"] = "other-model",
+-                ["url"] = "https://example.invalid", ["api_key"] = "ignored"
++                ["creativity"] = "0.2"
+@@ -158 +157,4 @@ public sealed class DirectApiProviderContractTests
+-        Assert.Equal("20", ImageApiFields.Read(options).Single(field => field.Name == "steps").Default);
++        var steps = ImageApiFields.Read(options).Single(field => field.Name == "steps");
++        Assert.Equal("20", steps.Default);
++        Assert.Null(steps.Value("110"));
++        Assert.DoesNotContain(ImageApiFields.Read(options), field => field.Name is "model" or "url" or "api_key");
+diff --git a/tests/Layka.App.Tests/DirectApiSetupTests.cs b/tests/Layka.App.Tests/DirectApiSetupTests.cs
+index 588a5de2..35117e13 100644
+--- a/tests/Layka.App.Tests/DirectApiSetupTests.cs
++++ b/tests/Layka.App.Tests/DirectApiSetupTests.cs
+@@ -214 +214,2 @@ public sealed class DirectApiSetupTests
+-            Assert.Contains("64x64", body);
++            Assert.Contains("name=upscale_factor", body);
++            Assert.Contains("\r\n2\r\n", body);
