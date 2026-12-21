@@ -123,6 +123,8 @@ public class AiSetupWizardTests
                 .Single(label => label.Name == "PART_Placeholder");
             Assert.Equal(1, placeholder.Opacity);
             Assert.Same(Brushes.Transparent, url.BorderBrush);
+            Assert.Equal(Palette.Field.Color.R, Palette.Field.Color.G);
+            Assert.Equal(Palette.Field.Color.G, Palette.Field.Color.B);
             Assert.True(Contrast(Palette.Field.Color, Palette.Window.Color) >= 1.13);
             Assert.True(Contrast(Palette.Foreground.Color, Palette.Field.Color) >= 4.5);
             Assert.True(Contrast(Palette.Secondary.Color, Palette.Field.Color) >= 4.5);

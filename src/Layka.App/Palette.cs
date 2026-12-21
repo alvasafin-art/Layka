@@ -59,7 +59,7 @@ public static class Palette
     public static readonly SolidColorBrush Selected = Brush("#414345", "#D5D7DA", "#3B3D41");
     internal static readonly SolidColorBrush RaisedIconWell = Brush("#36383A", "#E3E5E7", "#2D2F31");
     public static readonly SolidColorBrush Hover = Brush("#393B3D", "#E0E2E4", "#393B3E");
-    public static readonly SolidColorBrush Field = Brush("#323436", "#D5D9DE", "#303235");
+    public static readonly SolidColorBrush Field = Brush("#323436", "#D8D8D8", "#303235");
     internal static readonly SolidColorBrush ArtboardHeader = Brush("#191A1C", "#DFE1E3", "#1A1B1D");
     internal static readonly SolidColorBrush PaintInput = Brush("#222426", "#E5E6E8", "#202224");
     internal static readonly SolidColorBrush FieldEditing = Brush("#18191A", "#FFFFFF", "#141516");
