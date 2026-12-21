@@ -8,7 +8,7 @@ Layka is a layer-based image editor for compositing and retouching. It keeps pro
 
 Open legacy .cmps projects in Layka and use Save to create an editable .lk copy. AI weights are available on demand in Settings → Models, where source and license details are shown. Third-party API usage is billed by the connected provider.
 
-Install [ImageMagick](https://imagemagick.org/script/download.php) for HEIC/HEIF, AVIF, SVG, certain TIFF files and camera RAW, with LibRaw support for camera RAW. Install it on PATH before starting Layka.
+Windows Setup and Portable ZIP include ImageMagick for HEIC/HEIF, AVIF, SVG, TIFF and camera RAW through LibRaw. These formats open offline after installation or extraction. On Linux, install [ImageMagick](https://imagemagick.org/download/) with the delegates your formats require. [Windows decoder licenses and source](docs/imagemagick-distribution.md)
 
 ## Download
 
@@ -49,7 +49,7 @@ The **Assistant** panel connects separately to a local model through llama.cpp o
 
 ## Batch cards
 
-Use `--batch-cards` to produce editable CMPS projects and PNGs from one template and a list of variants. The same command resumes an interrupted run. [Setup, recipe and examples](docs/headless-card-batch.md)
+Use `--batch-cards` to produce editable `.lk` projects and PNGs from one template and a list of variants. The same command resumes an interrupted run. [Setup, recipe and examples](docs/headless-card-batch.md)
 
 ## Interface design
 

@@ -6,9 +6,9 @@
     <ApplicationIcon>../../packaging/icons/layka.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
-  <!-- Development tests use the bundled backend. Published builds use the system CLI. -->
+  <!-- Development tests and Windows packages use the bundled backend. -->
   <PropertyGroup>
-    <BundleImageMagick Condition="'$(BundleImageMagick)' == '' and '$(RuntimeIdentifier)' == ''">true</BundleImageMagick>
+    <BundleImageMagick Condition="'$(BundleImageMagick)' == '' and ('$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win-')))">true</BundleImageMagick>
     <DefineConstants Condition="'$(BundleImageMagick)' == 'true'">$(DefineConstants);BUNDLED_IMAGEMAGICK</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(BundleImageMagick)' == 'true'">
@@ -18,7 +18,8 @@
       wherever the library goes. They are tied to the reference here rather than to a packaging
       script, so no build can carry the library without them.
     -->
-    <None Include="$(PkgMagick_NET-Q16-AnyCPU)/Notice.txt" Link="ImageMagick-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMagick_NET-Q16-AnyCPU)/Notice.txt" Link="ImageMagick-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../../docs/imagemagick-distribution.md" Link="ImageMagick-SOURCE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <ItemGroup Condition="'$(BundleImageMagick)' != 'true'">
     <Compile Remove="BundledImageMagick.cs" />
