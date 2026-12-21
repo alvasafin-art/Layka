@@ -41,7 +41,6 @@ AI	ИИ
 AI Matting packing requires matching sRGB8 and Alpha8 inputs.	Для AI Matting нужны согласованные входные данные sRGB8 и Alpha8.
 AI Matting returned an invalid alpha value.	AI Matting вернул недопустимое значение альфа-канала.
 AI Matting returned an unexpected output grid.	AI Matting вернул неожиданную сетку пикселей.
-AI context	Контекст ИИ
 Choose a folder	Выбрать папку
 Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промптам AVS
 ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
@@ -1374,6 +1373,7 @@ Shift+Alt intersect	Shift+Alt оставляет пересечение
 Shift-click adds a color, Alt-click takes one away. {0} pixels selected.	Shift + щелчок добавляет цвет, Alt + щелчок убирает. Выбрано пикселей: {0}.
 Shift-click draws a line	Shift + щелчок рисует прямую
 Show	Показать
+AI context	Контекст ИИ
 Show AI context bounds after selection	Показывать область контекста ИИ после выделения
 Generations	Генерации
 Selection context padding (%)	Отступ контекста вокруг выделения (%)
