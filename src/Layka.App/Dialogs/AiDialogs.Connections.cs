@@ -622,6 +622,7 @@ public static partial class AiDialogs
                 }
                 editingScope = scope;
             }
+            Action refreshServiceChoice = () => { };
             void ShowProfile(ImageApiConnection connection)
             {
                 switchingConnection = true;
@@ -638,6 +639,7 @@ public static partial class AiDialogs
                 PreventKeyTransfer();
                 switchingConnection = false;
                 catalog.SelectEndpoint();
+                refreshServiceChoice();
                 RefreshProtocol();
                 RouteChanged?.Invoke();
             }
@@ -703,10 +705,26 @@ public static partial class AiDialogs
             }.Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider))).ToArray();
             var addressField = StudioSettingsLayout.SetupField(firstRun ? "Base URL" : "API base URL", StudioSettingsLayout.SetupInput(url));
             var editAddress = StudioSettingsLayout.SetupLink("Change API URL", () => addressField.IsVisible = true);
+            editAddress.Click += (_, _) => editAddress.IsVisible = false;
             var servicePicker = new ComboBox { Name = "ImageConnectionService", ItemsSource = presets.Select(item => item.Item1).ToArray() };
+            bool syncingService = false;
+            refreshServiceChoice = () =>
+            {
+                var known = Array.FindIndex(presets, item => item.Item2.Length > 0 &&
+                    url.Text?.TrimEnd('/') == item.Item2 && apiProvider == item.Item3);
+                syncingService = true;
+                servicePicker.SelectedIndex = known >= 0 ? known : apiProvider switch
+                {
+                    ImageApiProvider.OpenAiImages => 0, ImageApiProvider.Gemini => 1, _ => 2
+                };
+                syncingService = false;
+                addressField.IsVisible = firstRun || known < 0;
+                editAddress.IsVisible = !addressField.IsVisible;
+            };
+            refreshServiceChoice();
             servicePicker.SelectionChanged += (_, _) =>
             {
-                if (servicePicker.SelectedIndex < 0) return;
+                if (syncingService || servicePicker.SelectedIndex < 0) return;
                 var preset = presets[servicePicker.SelectedIndex];
                 key.Text = "";
                 forgetKey = false;
@@ -1029,6 +1047,7 @@ public static partial class AiDialogs
 
         internal void Save(Settings settings)
         {
+            RememberConnection();
             var draft = Draft();
             settings.ImageOperationRoutes = new(routes);
             settings.ImageGenerationCodexPath = draft.CodexPath;

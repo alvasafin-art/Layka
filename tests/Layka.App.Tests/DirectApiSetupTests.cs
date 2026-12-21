@@ -309,6 +309,7 @@ public sealed class DirectApiSetupTests
             var reopenedWindow = reopened.CreateWindow();
             try
             {
+                reopenedWindow.Width = width;
                 reopenedWindow.Show();
                 reopenedWindow.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Start_api")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -531,8 +532,10 @@ public sealed class DirectApiSetupTests
             Assert.True(Screenshots.Save(dialog, $"direct-profiles-{language}-{theme}"));
             profiles.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
-            Assert.Contains(dialog.GetVisualDescendants().OfType<CheckBox>(),
+            var unavailable = Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(),
                 box => box.Name == "CatalogRoleEdit" && !box.IsEnabled && box.IsChecked == false);
+            unavailable.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(dialog, $"direct-unavailable-{language}-{theme}"));
             profiles.SelectedIndex = 0;
             Dispatcher.UIThread.RunJobs();
