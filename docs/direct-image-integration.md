@@ -1,13 +1,13 @@
 # Совместная проверка PR #3 и #4
 
-Исходники настройки — `18f71158c0535b5670cf389bf80ffe6fb5c609ac`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `d218532e563abe351feb2443b99b84c358bfb291`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
+Исходники настройки — `a8c9909978129532287ae21d5d0878b13db9c9f8`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `97899b3c99a299cb96184f05b6afd44cded7cc6d`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
 
 Трёхстороннее объединение этих версий затрагивает общие части API, параметры и выбор моделей. Патч ниже восстанавливает проверенное дерево из результата `git merge-tree`. Применение проверено в отдельном индексе. Документация и патч в дальнейшем коммите PR #3 не входят в проверяемые исходники.
 
 Запустите из клона с двумя полученными ветками. Команды PowerShell создают отдельную временную рабочую копию. Скопируйте патч из ветки PR #3 до запуска.
 
 ```powershell
-$setup = '18f71158c0535b5670cf389bf80ffe6fb5c609ac'
+$setup = 'a8c9909978129532287ae21d5d0878b13db9c9f8'
 $runtime = '155f3bf1cacc8577508d0fcbec493863202bb8c6'
 $patch = (Resolve-Path docs/direct-image-integration.patch).Path
 git worktree add --detach ../layka-direct-api-review $setup
@@ -23,7 +23,7 @@ git apply --cached --unidiff-zero --check $patch
 if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
 git apply --cached --unidiff-zero $patch
 if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
-if ((git write-tree) -ne '36da57b5f953fc5316c42795a8da3d6f7a2358aa') {
+if ((git write-tree) -ne 'b3c0e30eb456de30e54baccd33ac83d866ef233e') {
     throw 'Resolved tree differs from the tested tree'
 }
 git checkout-index --all --force
@@ -41,6 +41,7 @@ dotnet test Layka.slnx --no-build -m:1
 | Другой шлюз | Префикс пути и буквальный ID сохранены. Протокол выбирается по объявлениям этого профиля. |
 | Отдельная маска | PNG маски преобразуется в выделение с нужной полярностью. Служебная метка `mask_output` остаётся в каталоге. |
 | Отключение и запрет | Явный запрет и отключение профиля блокируют отправку. Удаление профиля требует явного нового выбора. |
+| Загрузка результата | GET результата отправляется отдельным клиентом без заголовка авторизации. |
 | Применение | Результат проходит проверку формата и применяется к исходному холсту. Undo восстанавливает состояние до операции. |
 
 Сервисные запросы в приёмочном прогоне получают ответы от заглушек.
