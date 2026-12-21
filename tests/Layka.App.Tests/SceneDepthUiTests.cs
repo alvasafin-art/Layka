@@ -136,6 +136,8 @@ public sealed class SceneDepthUiTests
             Assert.Equal(SceneDepthDetail.Standard, fog.Detail);
             Assert.True(await window.AnalyzeVisibleSceneDepth());
             Assert.Equal(SceneDepthDetail.Standard, RelativeSceneDepth.DetailOf(fog.Effect?.Map));
+            Assert.True(RelativeSceneDepth.IsFogGrid(fog.Effect?.Map));
+            Assert.False(window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "DepthEdgeSmoothing").IsVisible);
             Press(window, "DepthQualityFine");
             Assert.True(await window.AnalyzeVisibleSceneDepth());
             Assert.Equal(SceneDepthDetail.Fine, RelativeSceneDepth.DetailOf(fog.Effect?.Map));
@@ -146,7 +148,8 @@ public sealed class SceneDepthUiTests
             Assert.Equal(SceneDepthDetail.Standard, blur.Detail);
             blur.SetDetail(SceneDepthDetail.Fine);
             Assert.True(await window.AnalyzeVisibleSceneDepth());
-            Assert.Same(map, blur.Effect!.Map);
+            Assert.NotSame(map, blur.Effect!.Map);
+            Assert.False(RelativeSceneDepth.IsFogGrid(blur.Effect.Map));
             Assert.Equal(0, analyzer.InferenceCount);
             Press(window, "DepthApply");
             Assert.Null(await window.SaveTo(session, project));
@@ -156,6 +159,7 @@ public sealed class SceneDepthUiTests
                 restored.AllLayers().Where(layer => layer.SceneDepth != null).Select(layer => layer.SceneDepth!.Kind));
             Assert.All(restored.AllLayers().Select(layer => layer.SceneDepth).OfType<SceneDepthEffect>(),
                 effect => Assert.Equal(SceneDepthDetail.Fine, RelativeSceneDepth.DetailOf(effect.Map)));
+            Assert.True(RelativeSceneDepth.IsFogGrid(restored.AllLayers().First(layer => layer.SceneDepth?.Kind == SceneDepthKind.Fog).SceneDepth!.Map));
             using var before = session.Flatten();
             using var after = DocumentRenderer.Flatten(restored);
             Assert.Equal(before.Pixels, after.Pixels);

@@ -12,7 +12,11 @@ public enum SceneDepthDetail { Standard, Fine }
 public static class RelativeSceneDepth
 {
     public const string Hash = "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c";
+    internal const int NominalNetworkEdge = 518;
+    internal const int MaximumNetworkEdge = 2058;
     private static readonly string FineHash = Convert.ToHexStringLower(SHA256.HashData("scene-effects-da2-small-fine-v1"u8));
+    private static readonly string FogGridHash = Convert.ToHexStringLower(SHA256.HashData("scene-effects-da2-small-fog-grid-v1"u8));
+    private static readonly string FineFogGridHash = Convert.ToHexStringLower(SHA256.HashData("scene-effects-da2-small-fine-fog-grid-v1"u8));
     private sealed record DepthModel() : OnnxModel("depth-anything-v2-small-effects", "Depth Anything V2 Small",
         "depth_anything_v2_small.onnx", Hash, 99_060_839, "Apache-2.0", "Depth Anything V2 authors; ONNX conversion by onnx-community",
         "https://huggingface.co/depth-anything/Depth-Anything-V2-Small",
@@ -20,8 +24,11 @@ public static class RelativeSceneDepth
 
     public static OnnxModel Model { get; } = new DepthModel();
     public static SceneDepthDetail? DetailOf(MoGeMap? map) => map == null ? null : DetailOf(map.ModelSha256);
-    internal static SceneDepthDetail? DetailOf(string model) => model == Hash ? SceneDepthDetail.Standard
-        : model == FineHash ? SceneDepthDetail.Fine : null;
+    internal static SceneDepthDetail? DetailOf(string model) => model == Hash || model == FogGridHash ? SceneDepthDetail.Standard
+        : model == FineHash || model == FineFogGridHash ? SceneDepthDetail.Fine : null;
+    public static bool IsFogGrid(MoGeMap? map) => IsFogGrid(map?.ModelSha256);
+    internal static bool IsFogGrid(string? model) => model == FogGridHash || model == FineFogGridHash;
+    internal static string FogGridFingerprint(SceneDepthDetail detail) => detail == SceneDepthDetail.Fine ? FineFogGridHash : FogGridHash;
 
     private static readonly Vector3 Mean = new(.485f, .456f, .406f);
     private static readonly Vector3 Deviation = new(.229f, .224f, .225f);
@@ -30,7 +37,7 @@ public static class RelativeSceneDepth
     private readonly record struct Field(int Width, int Height, float[] Values);
 
     internal static MoGeMap Analyze(SKBitmap photo, SceneDepthDetail detail, MoGeSourceStamp stamp, CancellationToken cancellation,
-        bool? preferGpu = null)
+        bool? preferGpu = null, bool fogGrid = false)
     {
         var cap = MoGeDepth.DetailedAnalysisEdge;
         var scale = Math.Min(1d, (double)cap / Math.Max(photo.Width, photo.Height));
@@ -42,24 +49,28 @@ public static class RelativeSceneDepth
         if (detail == SceneDepthDetail.Fine && Math.Min(width, height) > 2)
             prediction = RefineTiles(photo, prediction, width, height, cancellation, preferGpu);
 
-        var rgb = ReadRgb(photo, whole, width, height);
-        var guide = new float[width * height];
-        for (var i = 0; i < guide.Length; i++)
-            guide[i] = MathF.Round(255 * Vector3.Dot(new(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]), Luma)) / 255;
-
         var sorted = prediction.Values.Order().ToArray();
         var lower = sorted[(int)(sorted.Length * .005)];
         var upper = sorted[Math.Min(sorted.Length - 1, (int)(sorted.Length * .995))];
         var span = upper - lower;
         for (var i = 0; i < prediction.Values.Length; i++)
             prediction.Values[i] = span > 1e-8f ? 1 - Math.Clamp((prediction.Values[i] - lower) / span, 0, 1) : 1;
-        var far = Guide(Resize(prediction, width, height).Values, guide, width, height,
-            Math.Max(1, (int)Math.Round(2d * width / prediction.Width)), cancellation);
+        if (fogGrid) (width, height) = (prediction.Width, prediction.Height);
+        var rgb = ReadRgb(photo, whole, width, height);
+        var far = prediction.Values;
+        if (!fogGrid)
+        {
+            var guide = new float[width * height];
+            for (var i = 0; i < guide.Length; i++)
+                guide[i] = MathF.Round(255 * Vector3.Dot(new(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]), Luma)) / 255;
+            far = Guide(Resize(prediction, width, height).Values, guide, width, height,
+                Math.Max(1, (int)Math.Round(2d * width / prediction.Width)), cancellation);
+        }
         for (var i = 0; i < far.Length; i++)
             far[i] = 1 + MathF.Round(Math.Clamp(far[i], 0, 1) * 65535) / 65535;
         return new MoGeMap(width, height, 1, far, rgb)
         {
-            ModelSha256 = detail == SceneDepthDetail.Fine ? FineHash : Hash,
+            ModelSha256 = fogGrid ? FogGridFingerprint(detail) : detail == SceneDepthDetail.Fine ? FineHash : Hash,
             SourceSha256 = stamp.Sha256,
             SourceWitness = stamp.Witness
         };
@@ -67,12 +78,12 @@ public static class RelativeSceneDepth
 
     internal static (int Width, int Height) NetworkSize(int width, int height)
     {
-        const int patch = 14, nominal = 518, maximum = 2058;
+        const int patch = 14;
         var shortSide = Math.Min(width, height);
         var longSide = Math.Max(width, height);
-        var divisor = longSide <= nominal ? longSide : shortSide >= nominal ? shortSide :
-            Math.Abs(1 - (double)nominal / width) < Math.Abs(1 - (double)nominal / height) ? width : height;
-        var scale = Math.Min((double)nominal / divisor, (double)maximum / longSide);
+        var divisor = longSide <= NominalNetworkEdge ? longSide : shortSide >= NominalNetworkEdge ? shortSide :
+            Math.Abs(1 - (double)NominalNetworkEdge / width) < Math.Abs(1 - (double)NominalNetworkEdge / height) ? width : height;
+        var scale = Math.Min((double)NominalNetworkEdge / divisor, (double)MaximumNetworkEdge / longSide);
         int Align(int side) => Math.Max(patch, patch * (int)Math.Round(side * scale / patch));
         return (Align(width), Align(height));
     }

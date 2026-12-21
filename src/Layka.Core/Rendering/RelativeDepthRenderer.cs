@@ -17,9 +17,9 @@ internal static partial class RelativeDepthRenderer
     internal static void Apply(SceneDepthEffect effect, SKBitmap backdrop, SKBitmap output,
         double x0, double y0, double step, bool parallel)
     {
-        if (effect.Kind == SceneDepthKind.Fog)
+        if (effect.Kind == SceneDepthKind.Fog && RelativeSceneDepth.IsFogGrid(effect.Map))
         {
-            ApplyFog(effect, backdrop, output, x0, y0, step, parallel);
+            ApplyFogGrid(effect, backdrop, output, x0, y0, step, parallel);
             return;
         }
         var input = new PixelBuffer(backdrop);
@@ -47,6 +47,29 @@ internal static partial class RelativeDepthRenderer
             var reference = new Vector3(straight.R, straight.G, straight.B);
             if (toSrgb != null) reference = toSrgb.Map(reference);
             return SampleDepth(map, point, reference, (float)settings.EdgeSmoothing);
+        }
+
+        if (effect.Kind == SceneDepthKind.Fog)
+        {
+            var tint = FogTint(effect, profile);
+            var start = (float)settings.FogStart;
+            var denominator = Math.Max(1e-3f, 1 - start);
+            ForRows(y =>
+            {
+                for (var x = 0; x < input.Width; x++)
+                {
+                    var pixel = input.Read(x, y);
+                    if (pixel.A <= 0) continue;
+                    var z = Depth(x, y, pixel);
+                    if (!float.IsFinite(z)) continue;
+                    var distance = Math.Clamp((z - start) / denominator, 0, 1);
+                    var opacity = 1 - MathF.Exp(-(float)settings.Density * MathF.Pow(distance, (float)settings.FogFalloff));
+                    var fog = sampler.WithBrush(DocX(x), DocY(y), opacity);
+                    if (fog <= 0) continue;
+                    destination.Write(x, y, BlendFog(pixel, tint, fog, (float)settings.FogDesaturation));
+                }
+            });
+            return;
         }
 
         var radius = (float)(settings.Radius / step);

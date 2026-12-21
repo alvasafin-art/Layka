@@ -8,7 +8,8 @@ internal static class SceneDepthAsset
 {
     private const int Magic = 0x314d4443;
     private const int HeaderBytes = 81 + MoGeDepth.SourceSampleBytes;
-    public const int MaxBytes = HeaderBytes + MoGeDepth.DetailedAnalysisEdge * MoGeDepth.DetailedAnalysisEdge * sizeof(float) * 4;
+    private const int MaxFogPixels = RelativeSceneDepth.MaximumNetworkEdge * RelativeSceneDepth.NominalNetworkEdge;
+    public const int MaxBytes = HeaderBytes + MaxFogPixels * sizeof(float) * 4;
 
     public static int Size(MoGeMap map) => checked(HeaderBytes + map.Width * map.Height * sizeof(float) * 4);
 
@@ -34,11 +35,12 @@ internal static class SceneDepthAsset
         var width = file.ReadInt32();
         var height = file.ReadInt32();
         var focal = file.ReadSingle();
-        if (width is < 1 or > MoGeDepth.DetailedAnalysisEdge || height is < 1 or > MoGeDepth.DetailedAnalysisEdge ||
+        var model = Convert.ToHexStringLower(file.ReadBytes(32));
+        var maxSide = RelativeSceneDepth.IsFogGrid(model) ? RelativeSceneDepth.MaximumNetworkEdge : MoGeDepth.DetailedAnalysisEdge;
+        if (width < 1 || height < 1 || width > maxSide || height > maxSide || (long)width * height > MaxFogPixels ||
             !float.IsFinite(focal) || focal <= 0 ||
             bytes != HeaderBytes + (long)width * height * sizeof(float) * 4)
             throw new InvalidDataException("Invalid embedded depth map dimensions or camera.");
-        var model = Convert.ToHexStringLower(file.ReadBytes(32));
         if (model is not (MoGeDepth.ModelSha256 or MoGeDepth.LegacyModelSha256) && !MoGeDepth.IsMoGe3Map(model) &&
             !RelativeSceneDepth.DetailOf(model).HasValue &&
             !Enum.GetValues<SceneLightNormalModel>().Any(choice => SceneLightAnalysis.Fingerprint(choice) == model))
