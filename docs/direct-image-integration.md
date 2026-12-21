@@ -1,13 +1,13 @@
 # Совместная проверка PR #3 и #4
 
-Исходники настройки — `a4d1a7d023bf0b35810f0d89efafd15ff06440e1`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `2a4e42ed77fba7b7774de594ae43a3380b030fa9`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
+Исходники настройки — `18f71158c0535b5670cf389bf80ffe6fb5c609ac`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `d218532e563abe351feb2443b99b84c358bfb291`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
 
 Трёхстороннее объединение этих версий затрагивает общие части API, параметры и выбор моделей. Патч ниже восстанавливает проверенное дерево из результата `git merge-tree`. Применение проверено в отдельном индексе. Документация и патч в дальнейшем коммите PR #3 не входят в проверяемые исходники.
 
 Запустите из клона с двумя полученными ветками. Команды PowerShell создают отдельную временную рабочую копию. Скопируйте патч из ветки PR #3 до запуска.
 
 ```powershell
-$setup = 'a4d1a7d023bf0b35810f0d89efafd15ff06440e1'
+$setup = '18f71158c0535b5670cf389bf80ffe6fb5c609ac'
 $runtime = '155f3bf1cacc8577508d0fcbec493863202bb8c6'
 $patch = (Resolve-Path docs/direct-image-integration.patch).Path
 git worktree add --detach ../layka-direct-api-review $setup
@@ -15,7 +15,7 @@ Set-Location ../layka-direct-api-review
 git merge --no-commit --no-ff $runtime
 # Git обнаружит пересечения. Сверяем базовое дерево перед применением.
 $initial = (git merge-tree --write-tree $setup $runtime)[0]
-if ($initial -ne '357ec7b1a01588634688a9d7bc3953cc8ce6ae8f') {
+if ($initial -ne '250d099d2a13fdbfa138d85d7bc779466ba86e42') {
     throw "Unexpected merge tree $initial"
 }
 git read-tree $initial
@@ -23,7 +23,7 @@ git apply --cached --unidiff-zero --check $patch
 if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
 git apply --cached --unidiff-zero $patch
 if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
-if ((git write-tree) -ne '06d0ae045dc6a40df8f4f82f89e2e94e79161219') {
+if ((git write-tree) -ne '36da57b5f953fc5316c42795a8da3d6f7a2358aa') {
     throw 'Resolved tree differs from the tested tree'
 }
 git checkout-index --all --force
@@ -43,4 +43,4 @@ dotnet test Layka.slnx --no-build -m:1
 | Отключение и запрет | Явный запрет и отключение профиля блокируют отправку. Удаление профиля требует явного нового выбора. |
 | Применение | Результат проходит проверку формата и применяется к исходному холсту. Undo восстанавливает состояние до операции. |
 
-Целевой прогон Windows на этих двух SHA прошёл, 148 тестов и 6 штатных пропусков. Сервисные запросы в приёмочном прогоне получали ответы от заглушек.
+Сервисные запросы в приёмочном прогоне получают ответы от заглушек.
