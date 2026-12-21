@@ -20,26 +20,33 @@ public class RelativeFogTests
     };
 
     [Fact]
-    public void Moving_fog_start_increases_transmission_even_at_the_far_end()
+    public void Fog_start_keeps_the_original_density_curve_on_unmixed_surfaces()
     {
         using var photo = Pixels.NewColor(Width, Height);
         using var first = Pixels.NewLike(photo);
         using var second = Pixels.NewLike(photo);
         using var clear = Pixels.NewLike(photo);
         photo.Erase(SKColors.Black);
-        var map = Map(_ => 1, _ => Back);
+        var map = Map(x => x < Width / 2 ? .8f : 1, _ => Back);
         var controls = Controls with { FogFalloff = 1.6, FogColor = 0xffffffff, FogDesaturation = 0 };
         Render(Effect(map, controls with { FogStart = .20 }), photo, first);
         Render(Effect(map, controls), photo, second);
         Render(Effect(map, controls with { FogStart = 1 }), photo, clear);
-        var expected = 255 * Opacity(1, controls);
-        Assert.InRange(second.GetPixel(20, 4).Blue, expected - 1, expected + 1);
-        Assert.True(first.GetPixel(20, 4).Blue > second.GetPixel(20, 4).Blue);
-        Assert.Equal(SKColors.Black, clear.GetPixel(20, 4));
+        var expected = 255 * (1 - MathF.Exp(-(float)controls.Density));
+        Assert.InRange(second.GetPixel(36, 4).Blue, expected - 1, expected + 1);
+        Assert.Equal(first.GetPixel(36, 4), second.GetPixel(36, 4));
+        var middle = 255 * Opacity(.8f, controls);
+        Assert.InRange(second.GetPixel(10, 4).Blue, middle - 1, middle + 1);
+        Assert.True(first.GetPixel(10, 4).Blue > second.GetPixel(10, 4).Blue);
+        Assert.Equal(SKColors.Black, clear.GetPixel(36, 4));
     }
 
-    [Fact]
-    public void A_soft_depth_transition_uses_the_background_depth_up_to_the_visible_silhouette()
+    [Theory]
+    [InlineData(.45)]
+    [InlineData(.60)]
+    [InlineData(.76)]
+    [InlineData(.90)]
+    public void Moving_fog_start_does_not_create_a_gap_at_the_visible_silhouette(double start)
     {
         // The color contour is narrow while the network spreads the depth
         // transition across both the object and several background pixels.
@@ -48,10 +55,11 @@ public class RelativeFogTests
         using var output = Pixels.NewLike(photo);
         var map = Map(x => .2f + .8f * Math.Clamp((x - Edge + 3) / 7f, 0, 1),
             x => x < Edge ? Front : x == Edge ? Vector3.Lerp(Front, Back, .35f) : Back);
-        var effect = Effect(map, Controls);
+        var settings = Controls with { FogStart = start };
+        var effect = Effect(map, settings);
         Render(effect, photo, output);
         var pixels = new PixelBuffer(output);
-        var distant = Apply(Back, 1, Controls);
+        var distant = Apply(Back, 1, settings);
         AssertColor(Front, pixels.Read(Edge - 1, 4));
         AssertColor(Vector3.Lerp(Front, distant, .35f), pixels.Read(Edge, 4));
         AssertColor(distant, pixels.Read(Edge + 1, 4));
@@ -76,7 +84,7 @@ public class RelativeFogTests
         using var output = Pixels.NewLike(photo);
         float Depth(int x) => .15f + x * .017f;
         var map = Map(Depth, x => x < Edge ? Front : Back);
-        var controls = Controls with { FogStart = .12 };
+        var controls = Controls with { FogStart = .12, EdgeSmoothing = 0 };
         Render(Effect(map, controls), photo, output);
         var pixels = new PixelBuffer(output);
         for (var x = Edge - 6; x <= Edge + 6; x++)
@@ -148,7 +156,8 @@ public class RelativeFogTests
     }
 
     private static float Opacity(float depth, SceneDepthControls settings) =>
-        (float)(1 - Math.Exp(-settings.Density * Math.Pow(Math.Max(0, depth - settings.FogStart), settings.FogFalloff)));
+        (float)(1 - Math.Exp(-settings.Density *
+            Math.Pow(Math.Clamp((depth - settings.FogStart) / Math.Max(.001, 1 - settings.FogStart), 0, 1), settings.FogFalloff)));
 
     private static void AssertColor(Vector3 expected, PixelValue pixel, float tolerance = .018f)
     {

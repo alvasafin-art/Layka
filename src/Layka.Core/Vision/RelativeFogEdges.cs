@@ -8,7 +8,7 @@ internal sealed class RelativeFogEdges
 {
     private const int MaxReach = 9;
     private readonly MoGeMap map;
-    private readonly int[] owners;
+    private readonly int[] horizontal, vertical;
     private readonly Edge[] edges;
 
     internal readonly record struct SurfacePair(float Near, float Far, Vector3 FarColor, float Distant, float Confidence);
@@ -29,18 +29,20 @@ internal sealed class RelativeFogEdges
     public RelativeFogEdges(MoGeMap map)
     {
         this.map = map;
-        owners = new int[map.Depth.Length];
+        horizontal = new int[map.Depth.Length];
+        vertical = new int[map.Depth.Length];
         List<Edge> found = [];
-        var strengths = new float[owners.Length];
+        var horizontalStrength = new float[horizontal.Length];
+        var verticalStrength = new float[vertical.Length];
         for (var y = 0; y < map.Height; y++)
         for (var x = 0; x < map.Width; x++)
         {
-            if (x + 1 < map.Width) Find(x, y, 1, 0);
-            if (y + 1 < map.Height) Find(x, y, 0, 1);
+            if (x + 1 < map.Width) Find(x, y, 1, 0, horizontal, horizontalStrength);
+            if (y + 1 < map.Height) Find(x, y, 0, 1, vertical, verticalStrength);
         }
         edges = found.ToArray();
 
-        void Find(int x, int y, int dx, int dy)
+        void Find(int x, int y, int dx, int dy, int[] owners, float[] strengths)
         {
             var color0 = Color(Index(0));
             var color1 = Color(Index(1));
@@ -119,7 +121,14 @@ internal sealed class RelativeFogEdges
 
     public SurfacePair At(float x, float y, float depth, Vector3 color)
     {
-        var i = owners[(int)y * map.Width + (int)x];
+        var index = (int)y * map.Width + (int)x;
+        var a = Read(horizontal[index], x, y, depth, color);
+        var b = Read(vertical[index], x, y, depth, color);
+        return a.Confidence >= b.Confidence ? a : b;
+    }
+
+    private SurfacePair Read(int i, float x, float y, float depth, Vector3 color)
+    {
         if (i == 0) return default;
         var edge = edges[i - 1];
         var axis = edge.FarColor - edge.NearColor;
@@ -137,10 +146,10 @@ internal sealed class RelativeFogEdges
             (1 - nearSide * SceneDepthSampler.Smooth(.18f, .65f, along));
         var error = (delta - axis * along).LengthSquared() / length;
         var between = Math.Clamp((depth - edge.Near) / (edge.Far - edge.Near), 0, 1);
-        var transition = SceneDepthSampler.Smooth(.035f, .12f, Math.Min(between, 1 - between));
-        var optical = 1 - SceneDepthSampler.Smooth(.55f, 1.45f, MathF.Abs(side));
+        // A solid near-depth sample is still part of the subject, even if
+        // its color resembles another edge's background plate.
         var confidence = edge.Weight(position.X, position.Y) * consistent * (1 - SceneDepthSampler.Smooth(.025f, .28f, error)) *
-            (transition + (1 - transition) * optical);
+            SceneDepthSampler.Smooth(.09f, .24f, between);
         return new(edge.Near, edge.Far, edge.FarColor, distant, confidence);
     }
 

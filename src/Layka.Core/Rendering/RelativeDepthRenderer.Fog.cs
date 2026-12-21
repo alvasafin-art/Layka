@@ -16,19 +16,22 @@ internal static partial class RelativeDepthRenderer
     {
         private const int Levels = 4096;
         private readonly float[] opacity = new float[Levels + 1];
+        private readonly float start, span;
 
         public FogCurve(SceneDepthControls settings)
         {
+            start = (float)settings.FogStart;
+            span = Math.Max(1e-3f, 1 - start);
             for (var i = 0; i <= Levels; i++)
             {
-                var distance = Math.Max(0, i / (double)Levels - settings.FogStart);
-                opacity[i] = (float)(1 - Math.Exp(-settings.Density * Math.Pow(distance, settings.FogFalloff)));
+                var distance = i / (float)Levels;
+                opacity[i] = 1 - MathF.Exp(-(float)settings.Density * MathF.Pow(distance, (float)settings.FogFalloff));
             }
         }
 
         public float At(float depth)
         {
-            var p = Math.Clamp(depth, 0, 1) * Levels;
+            var p = Math.Clamp((depth - start) / span, 0, 1) * Levels;
             var i = Math.Min((int)p, Levels - 1);
             return opacity[i] + (opacity[i + 1] - opacity[i]) * (p - i);
         }
@@ -75,21 +78,23 @@ internal static partial class RelativeDepthRenderer
                 if (pixel.A <= 0) continue;
                 var color = RgbGuidedDepth.Rgb(pixel);
                 var dx = x0 + x * step;
-                FogSample fog;
-                if (samples == 1)
-                    fog = Evaluate((float)(dx + .5 * step), (float)(dy + .5 * step), color, guide: false);
-                else
+                FogSample fog = default;
+                var resolved = false;
+                if (samples > 1)
                 {
-                    fog = default;
                     for (var row = 0; row < samples; row++)
                     for (var col = 0; col < samples; col++)
                     {
                         var sx = (float)(dx + (col + .5) * step / samples);
                         var sy = (float)(dy + (row + .5) * step / samples);
-                        fog = fog.Add(Evaluate(sx, sy, color, guide: true));
+                        fog = fog.Add(Evaluate(sx, sy, color, guide: true, ref resolved));
                     }
                     fog = fog.Scale(1f / (samples * samples));
                 }
+                // Keep the original center sample wherever the footprint does
+                // not contain a supported foreground/background separation.
+                if (!resolved)
+                    fog = Evaluate((float)(dx + .5 * step), (float)(dy + .5 * step), color, guide: false, ref resolved);
                 if (fog.Opacity <= 0) continue;
                 // Use the actual backdrop color. The guide only supplies the
                 // correlation of color and transmission within this footprint.
@@ -100,7 +105,7 @@ internal static partial class RelativeDepthRenderer
             }
         }
 
-        FogSample Evaluate(float x, float y, Vector3 source, bool guide)
+        FogSample Evaluate(float x, float y, Vector3 source, bool guide, ref bool resolved)
         {
             var point = sampler.MapPoint(new(x, y));
             if (!(point.X >= 0 && point.X < map.Width && point.Y >= 0 && point.Y < map.Height))
@@ -110,10 +115,16 @@ internal static partial class RelativeDepthRenderer
 
             var reference = guide ? edges.Guide(point.X, point.Y) : toSrgb?.Map(source) ?? source;
             if (guide) source = fromSrgb?.Map(reference) ?? reference;
-            var fog = sampler.WithBrush(x, y, curve.At(z));
-            var plain = new FogSample(fog, Desaturate(fog), source, Remove(source, fog));
             var pair = edges.At(point.X, point.Y, z, reference);
+            // At 1:1 retain the original RGB-guided depth unless the two
+            // surfaces account for the optical sample. For an area sample
+            // the subsamples already use the registered guide's own colors.
+            var ordinary = guide ? z : SampleDepth(map, point, reference, smoothing);
+            if (!float.IsFinite(ordinary)) return new(0, 0, source, default);
+            var fog = sampler.WithBrush(x, y, curve.At(ordinary));
+            var plain = new FogSample(fog, Desaturate(fog), source, Remove(source, fog));
             if (pair.Confidence <= 0) return plain;
+            resolved = true;
 
             var a = sampler.WithBrush(x, y, curve.At(pair.Near));
             var b = sampler.WithBrush(x, y, curve.At(pair.Far));
@@ -127,6 +138,9 @@ internal static partial class RelativeDepthRenderer
             farColor = Vector3.Lerp(farColor, source, SceneDepthSampler.Smooth(.55f, 1, w));
             var mixed = new FogSample(a + (b - a) * w, Desaturate(a) + (Desaturate(b) - Desaturate(a)) * w,
                 source, Remove(source, a) + (Remove(farColor, b) - Remove(farColor, a)) * w);
+            // Recover fog the single-depth sample missed. An estimate from
+            // another part of a textured contour must not clear existing haze.
+            if (mixed.Opacity <= fog) return plain;
             return plain.Scale(1 - pair.Confidence).Add(mixed.Scale(pair.Confidence));
         }
 
