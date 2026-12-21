@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.App.Dialogs;
+using ShapePath = Avalonia.Controls.Shapes.Path;
 
 namespace Layka.App.Tests;
 
@@ -34,8 +35,10 @@ public class StudioWindowTests
             document.SuggestedName = language == "ru" ? "Эскиз обложки" : "Cover draft";
             window.AddSession(document);
             Dispatcher.UIThread.RunJobs();
-            var wordmark = Part<Image>(window, "LaykaWordmark");
-            Assert.NotNull(wordmark.Source);
+            var wordmark = Part<ShapePath>(window, "LaykaWordmark");
+            Assert.NotNull(wordmark.Data);
+            Assert.Same(Palette.Foreground, wordmark.Fill);
+            Assert.Equal(Avalonia.Media.Stretch.Uniform, wordmark.Stretch);
             Assert.Equal("Layka", window.Title);
             Assert.DoesNotContain(window.GetVisualDescendants(), visual => visual is TextBlock { Name: "WindowCaptionText" });
             Assert.Equal(Palette.Window, Part<Grid>(window, "WindowCaption").Background);

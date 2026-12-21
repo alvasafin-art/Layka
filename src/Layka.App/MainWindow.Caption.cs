@@ -1,25 +1,28 @@
+using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
-using Avalonia.Media.Imaging;
+using Avalonia.Media;
 using Avalonia.Platform;
-using Avalonia.Styling;
+using Path = Avalonia.Controls.Shapes.Path;
 
 namespace Layka.App;
 
 public sealed partial class MainWindow
 {
-    private static readonly Lazy<Bitmap> DarkWordmark = new(() => LoadWordmark("dark"));
-    private static readonly Lazy<Bitmap> LightWordmark = new(() => LoadWordmark("light"));
+    private static readonly Lazy<Geometry> CaptionWordmark = new(LoadWordmark);
 
     private ScrollViewer? captionMenuScroll;
 
     protected override Control CreateCaptionContent()
     {
-        var wordmark = new Image
+        var wordmark = new Path
         {
             Name = "LaykaWordmark",
+            Data = CaptionWordmark.Value,
+            Fill = Palette.Foreground,
+            Stretch = Stretch.Uniform,
             Width = 44,
             Height = 17,
             Margin = new Thickness(12, 0, 8, 0),
@@ -27,10 +30,6 @@ public sealed partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
-        void UpdateWordmark() => wordmark.Source =
-            wordmark.ActualThemeVariant == ThemeVariant.Light ? LightWordmark.Value : DarkWordmark.Value;
-        wordmark.ActualThemeVariantChanged += (_, _) => UpdateWordmark();
-        UpdateWordmark();
         Locale.Refresh(commandMenu);
         if (captionMenuScroll != null) captionMenuScroll.Content = null;
         var menu = captionMenuScroll = new ScrollViewer
@@ -57,10 +56,14 @@ public sealed partial class MainWindow
         return caption;
     }
 
-    private static Bitmap LoadWordmark(string theme)
+    private static Geometry LoadWordmark()
     {
-        // High-DPI renders of the lettering in packaging/layka-wordmark.svg.
-        using var asset = AssetLoader.Open(new Uri($"avares://layka/Assets/layka-wordmark-{theme}.png"));
-        return new Bitmap(asset);
+        using var asset = AssetLoader.Open(new Uri("avares://layka/Assets/layka-wordmark.svg"));
+        var svg = XElement.Load(asset);
+        var ns = svg.Name.Namespace;
+        var lettering = svg.Elements(ns + "g").Single(group => (string?)group.Attribute("id") == "lettering");
+        // The original lettering uses even-odd fill for the counters in both a's.
+        return Geometry.Parse("F0 " + string.Join(" ", lettering.Elements(ns + "path")
+            .Select(path => path.Attribute("d")!.Value)));
     }
 }
