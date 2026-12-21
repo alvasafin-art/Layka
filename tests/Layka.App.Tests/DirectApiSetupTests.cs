@@ -5,6 +5,8 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -12,6 +14,8 @@ using Avalonia.VisualTree;
 using Layka.AI;
 using Layka.App.AI;
 using Layka.App.Dialogs;
+using Layka.Editing;
+using Layka.Rendering;
 using SkiaSharp;
 
 namespace Layka.App.Tests;
@@ -280,8 +284,20 @@ public sealed class DirectApiSetupTests
         {
             window.Width = width;
             window.Show();
+            Snapshot("welcome");
             Press("Start_api");
             Snapshot("start");
+            var preset = Find<ComboBox>("ImageServiceProvider");
+            preset.SelectedItem = "BetterToken";
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(Find<TextBox>("ImageServiceUrl").IsEffectivelyVisible);
+            Snapshot("preset");
+            Assert.True(Find<TextBox>("ImageServiceKey").IsFocused);
+            window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Find<ToggleButton>("ImageServiceAdvanced").IsFocused);
+            preset.SelectedIndex = 2;
+            Dispatcher.UIThread.RunJobs();
             Find<TextBox>("ImageServiceUrl").Text = failed.Address;
             Find<TextBox>("ImageServiceKey").Text = "test-old";
             await failed.Reply("GET /old/v1/models", "Authorization", "Bearer test-old", "{}", timeout.Token, "401 Unauthorized");
@@ -290,6 +306,8 @@ public sealed class DirectApiSetupTests
             Find<TextBox>("ImageServiceUrl").Text = ready.Address;
             Assert.True(string.IsNullOrEmpty(Find<TextBox>("ImageServiceKey").Text));
             Find<TextBox>("ImageServiceKey").Text = "test-new";
+            await WaitFor(() => Find<TextBlock>("ImageServiceStatus").Text?.Contains(language == "ru" ? "Читаем" : "Reading") == true);
+            Snapshot("loading");
             await ready.Reply("GET /gateway/v1/models", "Authorization", "Bearer test-new", """
                 {"data":[{"id":"nano-banana-3","display_name":"Nano Banana 3","supported_endpoint_types":["openai-images","gemini"],
                     "capabilities":{"output_modalities":["image"],"input_modalities":["text","image"],
@@ -297,18 +315,34 @@ public sealed class DirectApiSetupTests
                     "supported_parameters":{"upscale_factor":[2,4],"quality":{"enum":["good","best"]},"size":["1024x1024"],"output_format":["png","webp"]}},
                     {"id":"ordinary-text","output_modalities":["text"]},{"id":"experimental-asset","name":"Experimental asset"}]}
                 """, timeout.Token);
-            await WaitFor(() => Find<Button>("UseRecommendedModels").IsEffectivelyVisible);
+            await WaitFor(() => window.GetVisualDescendants().OfType<CheckBox>().Any(box => box.Name == "UseCatalogModel" && box.IsEffectivelyVisible));
             Snapshot("recommendations");
             Press("ChooseImageModels");
             var chooser = Assert.Single(window.OwnedWindows);
             var search = chooser.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageCatalogSearch");
+            Assert.True(Screenshots.Save(chooser, $"direct-setup-{language}-{theme}-list"));
+            search.Text = "missing-model";
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(chooser, $"direct-setup-{language}-{theme}-empty"));
             search.Text = "experimental";
+            Dispatcher.UIThread.RunJobs();
             var matches = chooser.GetVisualDescendants().OfType<ListBox>().Single(box => box.Name == "ImageCatalogResults");
             matches.SelectedIndex = 0;
             Assert.True(Screenshots.Save(chooser, $"direct-setup-{language}-{theme}-selection"));
-            chooser.Close(false);
+            chooser.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
-            Press("UseRecommendedModels");
+            Assert.False(chooser.IsVisible);
+            Dispatcher.UIThread.RunJobs();
+            var useModel = Find<CheckBox>("UseCatalogModel");
+            Assert.False(useModel.IsChecked);
+            var switchAt = useModel.TranslatePoint(new Point(12, useModel.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(switchAt, MouseButton.Left);
+            window.MouseUp(switchAt, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Find<CheckBox>("UseCatalogModel").IsChecked);
+            Find<CheckBox>("UseCatalogModel").IsChecked = false;
+            Assert.False(Find<Button>("Next").IsEnabled);
+            Find<CheckBox>("UseCatalogModel").IsChecked = true;
             await WaitFor(() => window.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Nano Banana 3"));
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), label => label.Text?.Contains("ordinary-text") == true);
             Snapshot("ready");
@@ -545,7 +579,19 @@ public sealed class DirectApiSetupTests
             Dispatcher.UIThread.RunJobs();
             Assert.True(string.IsNullOrEmpty(Find<TextBox>(dialog, "ImageApiKey").Text));
             Assert.True(Screenshots.Save(dialog, $"direct-profiles-{language}-{theme}"));
+            Find<ToggleButton>(dialog, "ImageApiAdvanced").IsChecked = true;
+            Assert.True(Screenshots.Save(dialog, $"direct-advanced-{language}-{theme}"));
+            dialog.Height = 930;
+            Assert.True(Screenshots.Save(dialog, $"direct-details-{language}-{theme}"));
+            dialog.Height = 660;
+            Find<ToggleButton>(dialog, "ImageApiAdvanced").IsChecked = false;
+            dialog.SetRenderScaling(1.25);
+            Assert.True(Screenshots.Save(dialog, $"direct-profiles-{language}-{theme}-125"));
+            dialog.SetRenderScaling(1);
             profiles.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            dialog.GetVisualDescendants().OfType<Button>().Last(item => item.Name == "EditCatalogModel")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             var unavailable = Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(),
                 box => box.Name == "CatalogRoleEdit" && !box.IsEnabled && box.IsChecked == false);
@@ -554,7 +600,8 @@ public sealed class DirectApiSetupTests
             Assert.True(Screenshots.Save(dialog, $"direct-unavailable-{language}-{theme}"));
             profiles.SelectedIndex = 0;
             Dispatcher.UIThread.RunJobs();
-            Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 6;
+            Find<Button>(dialog, "AssignImageModels").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(6, Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(first.Id, DirectImageGenerator.For(settings, AiTaskKind.SelectSubject).Connection?.Id);
             foreach (var task in roles)
@@ -567,6 +614,7 @@ public sealed class DirectApiSetupTests
             var advanced = AiDialogs.Advanced(owner, settings, task: AiTaskKind.GenerateImage, direct: direct,
                 directEngine: direct.PromptProfile());
             var advancedDialog = Assert.Single(owner.OwnedWindows);
+            Assert.DoesNotContain(advancedDialog.GetVisualDescendants().OfType<Control>(), c => c.Name == "ImageApiParameter_seed");
             Assert.True(Screenshots.Save(advancedDialog, $"direct-options-{language}-{theme}"));
             advancedDialog.Close(false);
             Assert.False(await advanced);
@@ -598,6 +646,167 @@ public sealed class DirectApiSetupTests
                         {"id":"studio-text","supported_endpoint_types":["openai"]}]}
                     """, Encoding.UTF8, "application/json")
             });
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Large_picker_preserves_selection_when_filtering_and_shows_long_names()
+    {
+        var previous = Locale.Language;
+        var owner = new Window { Width = 820, Height = 660 };
+        owner.Show();
+        try
+        {
+            Locale.Language = "ru";
+            var models = Enumerable.Range(1, 520).Select(index => new ImageApiCatalog.Model(
+                $"studio/ink-{index:000}", index == 1 ? "Ink 001 · Studio Edition · Fine detail · High resolution · Architectural illustration · Watercolor and ink" : $"Ink {index:000}",
+                true, new() { [ImageApiCatalog.ImageOutput] = ["true"], [ImageApiCatalog.Operations] = ["generate", "edit"] }, null)).ToArray();
+            var pending = ImageApiModelPicker.Show(owner, ImageApiProvider.OpenAiImages, "Studio", models, new HashSet<string>());
+            Dispatcher.UIThread.RunJobs();
+            var dialog = Assert.Single(owner.OwnedWindows);
+            var search = dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageCatalogSearch");
+            Assert.True(search.IsFocused);
+            var list = dialog.GetVisualDescendants().OfType<ListBox>().Single(box => box.Name == "ImageCatalogResults");
+            Assert.Equal(520, list.ItemCount);
+            Screenshots.WaitForCanvas(dialog);
+            var toggle = list.ContainerFromIndex(0)!.GetVisualDescendants().OfType<Layka.App.Controls.EditorSwitch>().Single();
+            var center = toggle.TranslatePoint(new Avalonia.Point(12, toggle.Bounds.Height / 2), dialog)!.Value;
+            dialog.MouseDown(center, MouseButton.Left);
+            dialog.MouseUp(center, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(toggle.IsChecked);
+            Assert.Equal("studio/ink-001", Assert.IsType<ImageApiCatalog.Model>(list.SelectedItem).Id);
+            dialog.SetRenderScaling(1.25);
+            Assert.True(Screenshots.Save(dialog, "direct-catalog-ru-125"));
+            search.Text = "ink-520";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, list.ItemCount);
+            list.SelectedIndex = 0;
+            search.Text = "";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, list.SelectedItems!.Count);
+            dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(dialog.IsVisible);
+            Assert.Equal(["studio/ink-001", "studio/ink-520"], (await pending)!.Select(model => model.Id).Order());
+        }
+        finally { owner.Close(); Locale.Language = previous; }
+    }
+
+    [AvaloniaFact]
+    public async Task Toolbar_connects_an_empty_canvas_to_a_fixture_and_runs_one_explicit_generation()
+    {
+        var app = (App)Application.Current!;
+        var previous = (Locale.Language, app.CurrentTheme);
+        Locale.Language = "ru";
+        using var timeout = Timeout();
+        using var server = new Server("/studio/v1");
+        var window = new MainWindow { Width = 1440, Height = 880 };
+        string? target = null;
+        const string secret = "toolbar-fixture";
+        void Press(Window owner, string name)
+        {
+            var button = owner.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+            Assert.True(button.IsEffectivelyEnabled, name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+        }
+        async Task Until(Func<bool> complete)
+        {
+            while (!complete())
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(15, timeout.Token);
+            }
+        }
+        try
+        {
+            app.ApplyTheme(EditorTheme.Classic);
+            window.Settings.CheckForUpdates = false;
+            window.Settings.ComfyServerUrl = "http://127.0.0.1:1";
+            window.Show();
+            var doc = EditorSession.NewCanvas(640, 420);
+            window.AddSession(doc);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            Dispatcher.UIThread.RunJobs();
+            Press(window, "AiToolsToggle");
+            Assert.True(Screenshots.Save(window, "ux-toolbar-connect"));
+            Press(window, "ConnectAiModels");
+            var dialog = Assert.Single(window.OwnedWindows);
+            Press(dialog, "ConnectionOverview");
+            Assert.True(Screenshots.Save(dialog, "ux-toolbar-overview"));
+            Press(dialog, "ConfigureConnection5");
+            Assert.True(Screenshots.Save(dialog, "ux-toolbar-api"));
+            var input = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
+            input.Single(box => box.Name == "ImageGenerationApiUrl").Text = server.Address;
+            input.Single(box => box.Name == "ImageApiKey").Text = secret;
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "FetchImageApiModels");
+            await server.Reply("GET /studio/v1/models", "Authorization", "Bearer " + secret, """
+                {"data":[{"id":"gpt-image-2","display_name":"Studio Image","output_modalities":["image"],
+                "pricing":{"currency":"RUB","per_image":6},
+                "supported_endpoint_types":["openai-images"],"capabilities":{"operations":["generate"]}}]}
+                """, timeout.Token);
+            await Until(() => dialog.GetVisualDescendants().OfType<CheckBox>().Any(b => b.Name == "UseCatalogModel" && b.IsEffectivelyVisible));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "ChooseImageModels" && b.IsEffectivelyVisible);
+            Assert.True(Screenshots.Save(dialog, "ux-toolbar-discovered"));
+            CheckBox ModelSwitch() => dialog.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "UseCatalogModel");
+            Assert.False(ModelSwitch().IsChecked);
+            ModelSwitch().IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(ModelSwitch().IsChecked);
+            Assert.True(Screenshots.Save(dialog, "ux-toolbar-enabled"));
+            ModelSwitch().IsChecked = false;
+            Assert.False(ModelSwitch().IsChecked);
+            ModelSwitch().IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "AssignImageModels");
+            var picker = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "DefaultModelGenerateImage");
+            var item = picker.Items.OfType<ImageModelChoice>().Single(choice => choice.Direct?.Model == "gpt-image-2");
+            picker.SelectedItem = null;
+            picker.SelectedItem = item;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(dialog, "ux-toolbar-assigned"));
+            Assert.IsType<StudioSettingsWindow>(dialog).FooterButtons.Children.OfType<Button>().Last()
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => !dialog.IsVisible && window.Settings.ImageApiConnections.Count > 0);
+            var connection = Assert.Single(window.Settings.ImageApiConnections);
+            target = connection.KeyTarget(connection.Api.CredentialEndpoint);
+            // The isolated host disables OS credential writes. Supply the same test key in its session.
+            UserApiKeys.WriteSession(target, secret);
+            Assert.Equal("gpt-image-2", DirectImageGenerator.For(window.Settings, AiTaskKind.GenerateImage).Model);
+            Press(window, "ConnectAiModels");
+            var reopened = Assert.IsType<StudioSettingsWindow>(Assert.Single(window.OwnedWindows));
+            Press(reopened, "ConnectionOverview");
+            Press(reopened, "ConfigureConnection5");
+            Assert.True(Screenshots.Save(reopened, "ux-toolbar-saved"));
+            reopened.FooterButtons.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => !reopened.IsVisible);
+            Dispatcher.UIThread.RunJobs();
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(field => field.IsEffectivelyVisible);
+            prompt.Text = "Градиент от тёмно-синего к песочному";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+                label => label.IsEffectivelyVisible && label.Text == "≈6 RUB");
+            Assert.True(Screenshots.Save(window, "ux-toolbar-ready"));
+            using var pixels = TestArtwork.Create(640, 420);
+            var payload = Convert.ToBase64String(DirectImageEdit.EncodePng(pixels));
+            Press(window, "AiRun");
+            var body = await server.Reply("POST /studio/v1/images/generations", "Authorization", "Bearer " + secret,
+                "{\"data\":[{\"b64_json\":\"" + payload + "\"}]}", timeout.Token,
+                beforeReply: () => { Assert.True(Screenshots.Save(window, "ux-toolbar-running")); return Task.CompletedTask; });
+            Assert.Contains("gpt-image-2", body);
+            await Until(() => window.AiTasks.Operation?.Status is AiOperationStatus.Completed or AiOperationStatus.Failed);
+            Assert.Equal(AiOperationStatus.Completed, window.AiTasks.Operation?.Status);
+            Assert.True(Screenshots.Save(window, "ux-toolbar-result"));
+            Assert.False(server.Pending);
+        }
+        finally
+        {
+            if (target != null) UserApiKeys.WriteSession(target, null);
+            window.Close();
+            Locale.Language = previous.Language;
+            app.ApplyTheme(previous.CurrentTheme);
         }
     }
 

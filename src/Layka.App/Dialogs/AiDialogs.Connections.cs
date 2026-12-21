@@ -370,6 +370,9 @@ public static partial class AiDialogs
         }
         internal StackPanel View { get; }
         internal Control ApiUrl => url;
+        internal Control ApiInput => key;
+        internal Action? OpenOperations { get; set; }
+        internal Border ApiLight { get; } = new();
 #if DEBUG
         internal Action LoadPreviewModels { get; }
 #endif
@@ -530,7 +533,7 @@ public static partial class AiDialogs
             var codex = new CodexConnectionFields(settings.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: firstRun);
             path = codex.Path;
             path.Name = "ImageCodexExecutable";
-            url = new TextBox { Text = activeConnection.Address, Name = "ImageGenerationApiUrl" };
+            url = new TextBox { Text = activeConnection.Address, Name = "ImageGenerationApiUrl", PlaceholderText = "https://api.example.com/v1" };
             var model = new TextBox { Text = settings.ImageGenerationApiModel };
             displayName = new TextBox { Text = activeConnection.Name, PlaceholderText = Locale.T("Direct image API") };
             codexName = new TextBox { Text = settings.ImageCodexDisplayName, PlaceholderText = DirectImageGenerator.CodexImageName };
@@ -567,6 +570,7 @@ public static partial class AiDialogs
             displayName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
             var protocol = new TextBox { IsReadOnly = true, PlaceholderText = Locale.Language == "ru" ? "По адресу API" : "Based on API URL" };
+            Action refreshServiceChoice = () => { };
             var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>(), apiProvider, value => Locale.T(value switch
             {
                 ImageApiProvider.Gemini => "Google Gemini", ImageApiProvider.OpenRouter => "OpenRouter",
@@ -577,6 +581,7 @@ public static partial class AiDialogs
                 apiProvider = selected;
                 if (switchingConnection) return;
                 PreventKeyTransfer();
+                refreshServiceChoice();
                 var suggested = ProviderAddress(selected);
                 if (suggested != null && (string.IsNullOrWhiteSpace(url.Text) || url.Text.TrimEnd('/') == previousAddress) &&
                     url.Text != suggested)
@@ -601,10 +606,9 @@ public static partial class AiDialogs
             var connectionProfile = StudioSettingsLayout.SetupColumns(
                 StudioSettingsLayout.SetupField("API provider", StudioSettingsLayout.SetupInput(providerPicker)),
                 StudioSettingsLayout.SetupField("Model family", StudioSettingsLayout.SetupInput(familyPicker)));
-            var billing = ConnectionNote(Locale.Language == "ru"
-                ? "Запросы оплачиваются отдельно по тарифам подключённого API-провайдера."
-                : "Your connected API provider bills requests separately at its own rates.");
-            var profilePicker = new ContentControl();
+            var profilePicker = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            var single = StudioSettingsLayout.Heading("Image operations", 17);
+            single.VerticalAlignment = VerticalAlignment.Center;
             var enabledToggle = Ui.Switch("Enable connection", activeConnection.Enabled, value =>
             {
                 activeConnection = activeConnection with { Enabled = value };
@@ -622,7 +626,7 @@ public static partial class AiDialogs
                 }
                 editingScope = scope;
             }
-            Action refreshServiceChoice = () => { };
+            Action refreshKeyState = () => { };
             void ShowProfile(ImageApiConnection connection)
             {
                 switchingConnection = true;
@@ -641,6 +645,7 @@ public static partial class AiDialogs
                 catalog.SelectEndpoint();
                 refreshServiceChoice();
                 RefreshProtocol();
+                refreshKeyState();
                 RouteChanged?.Invoke();
             }
             bool SaveProfileDraft()
@@ -656,11 +661,13 @@ public static partial class AiDialogs
             {
                 var picker = Ui.Combo(connections.ToArray(), connections.First(item => item.Id == activeConnection.Id),
                     item => item.Id == activeConnection.Id && !string.IsNullOrWhiteSpace(displayName.Text) ? displayName.Text.Trim() :
-                        string.IsNullOrWhiteSpace(item.Name) ? Locale.T("New connection") : item.Name,
+                        string.IsNullOrWhiteSpace(item.Name) ? (item.Address.Length > 0 ? item.Address : Locale.T("New connection")) : item.Name,
                     selected => { if (selected.Id != activeConnection.Id && SaveProfileDraft()) ShowProfile(selected); }, double.NaN);
                 picker.Name = "ImageApiConnections";
                 picker.HorizontalAlignment = HorizontalAlignment.Stretch;
                 profilePicker.Content = StudioSettingsLayout.SetupInput(picker);
+                single.IsVisible = connections.Count == 1;
+                profilePicker.IsVisible = !single.IsVisible;
             }
             var create = Ui.TextButton("Add connection", () =>
             {
@@ -697,14 +704,13 @@ public static partial class AiDialogs
                 PreventKeyTransfer();
                 catalog.SelectEndpoint();
             };
-            var presets = new[]
-            {
-                (Locale.T("OpenAI-compatible"), "", ImageApiProvider.OpenAiImages),
-                (Locale.T("Gemini-compatible"), "", ImageApiProvider.Gemini),
-                (Locale.T("Custom API"), "", ImageApiProvider.Automatic)
-            }.Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider))).ToArray();
+            var presets = AiSetupWizard.ProviderChoices;
             var addressField = StudioSettingsLayout.SetupField(firstRun ? "Base URL" : "API base URL", StudioSettingsLayout.SetupInput(url));
-            var editAddress = StudioSettingsLayout.SetupLink("Change API URL", () => addressField.IsVisible = true);
+            var editAddress = StudioSettingsLayout.SetupLink("Change API URL", () =>
+            {
+                addressField.IsVisible = true;
+                url.Focus();
+            });
             editAddress.Click += (_, _) => editAddress.IsVisible = false;
             var servicePicker = new ComboBox { Name = "ImageConnectionService", ItemsSource = presets.Select(item => item.Item1).ToArray() };
             bool syncingService = false;
@@ -728,27 +734,66 @@ public static partial class AiDialogs
                 var preset = presets[servicePicker.SelectedIndex];
                 key.Text = "";
                 forgetKey = false;
+                switchingConnection = true;
                 providerPicker.SelectedIndex = (int)preset.Item3;
                 displayName.Text = preset.Item2.Length > 0 ? preset.Item1 : "";
                 url.Text = preset.Item2;
+                PreventKeyTransfer();
+                switchingConnection = false;
+                catalog.SelectEndpoint();
                 addressField.IsVisible = preset.Item2.Length == 0;
                 editAddress.IsVisible = !addressField.IsVisible;
-                catalog.SelectEndpoint();
                 RefreshProtocol();
+                refreshKeyState();
+                RenderProfiles();
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => (addressField.IsVisible ? url : key).Focus());
             };
-            var profileActions = new WrapPanel { ItemSpacing = 8, LineSpacing = 4, Children = { create, remove, enabledToggle } };
-            var api = firstRun ? Ui.Column(9, connectionProfile, StudioSettingsLayout.SetupColumns(
-                    addressField, StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), billing, catalog.View)
-                : Ui.Column(14, profilePicker, profileActions, StudioSettingsLayout.SetupField("Service", StudioSettingsLayout.SetupInput(servicePicker)),
-                    StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
-                        StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
-                    StudioSettingsLayout.SetupColumns(addressField, StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))),
-                    editAddress,
-                    billing,
-                    StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Провайдер и профиль модели" : "Provider and model profile",
-                        Ui.Column(10, connectionProfile, forget), out _),
-                    catalog.View,
-                    ConnectionNote(Locale.T("Assign models on the Operations page.")));
+            catalog.OpenOperations = () => OpenOperations?.Invoke();
+            var profileActions = StudioSettingsLayout.Columns("*,Auto,Auto", new Grid { Children = { single, profilePicker } }, ApiLight, create);
+            single.TextWrapping = TextWrapping.NoWrap;
+            single.TextTrimming = TextTrimming.CharacterEllipsis;
+            create.MinHeight = 34;
+            var advanced = StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Дополнительно" : "Advanced",
+                firstRun ? new Border() : Ui.Column(18, StudioSettingsLayout.SetupColumns(
+                    StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
+                    StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
+                    editAddress, connectionProfile, enabledToggle,
+                    new WrapPanel { ItemSpacing = 14, LineSpacing = 10, Children = { forget, remove } }), out var advancedToggle);
+            advancedToggle.Name = "ImageApiAdvanced";
+            var serviceField = StudioSettingsLayout.SetupField("Service", StudioSettingsLayout.SetupInput(servicePicker));
+            var keyLabel = StudioSettingsLayout.SetupLabel("API key");
+            var keyField = StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key), caption: keyLabel);
+            var api = firstRun ? Ui.Column(16, connectionProfile, StudioSettingsLayout.SetupColumns(addressField, keyField), catalog.View)
+                : Ui.Column(30, Ui.Column(16, profileActions, StudioSettingsLayout.SettingsGroup(
+                    Ui.Column(16, StudioSettingsLayout.SetupColumns(serviceField, addressField), keyField, advanced), 18)), catalog.View);
+            if (!firstRun)
+            {
+                void ResizeService() => Grid.SetColumnSpan(serviceField, addressField.IsVisible ? 1 : 2);
+                addressField.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) ResizeService(); };
+                ResizeService();
+            }
+            void UpdateKeyState()
+            {
+                if (firstRun || switchingConnection) return;
+                var saved = string.IsNullOrEmpty(key.Text) && !forgetKey && HasApiCredential(Draft());
+                keyLabel.Text = !activeConnection.Enabled ? (Locale.Language == "ru" ? "Ключ API · подключение отключено" : "API key · connection disabled")
+                    : saved ? (Locale.Language == "ru" ? "Ключ API · задан" : "API key · set") : Locale.T("API key");
+                key.PlaceholderText = saved ? (Locale.Language == "ru" ? "Вставьте новый ключ для замены" : "Paste a new key to replace it")
+                    : Locale.Language == "ru" ? "Вставьте ключ" : "Paste your key";
+                forget.IsVisible = saved || !string.IsNullOrEmpty(key.Text);
+                create.IsVisible = create.IsEnabled = !string.IsNullOrWhiteSpace(url.Text);
+                remove.IsVisible = connections.Count > 1 || create.IsEnabled;
+                if (!activeConnection.Enabled) advancedToggle.IsChecked = true;
+                single.Text = string.IsNullOrWhiteSpace(displayName.Text) || displayName.Text == servicePicker.SelectedItem?.ToString()
+                    ? Locale.T("Image operations") : displayName.Text;
+            }
+            displayName.LostFocus += (_, _) => { RenderProfiles(); UpdateKeyState(); };
+            refreshKeyState = UpdateKeyState;
+            url.TextChanged += (_, _) => { refreshServiceChoice(); UpdateKeyState(); };
+            key.TextChanged += (_, _) => UpdateKeyState();
+            forget.Click += (_, _) => UpdateKeyState();
+            enabledToggle.IsCheckedChanged += (_, _) => UpdateKeyState();
+            UpdateKeyState();
 
             void RefreshFamily()
             {

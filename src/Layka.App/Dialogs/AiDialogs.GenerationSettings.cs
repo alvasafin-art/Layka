@@ -33,6 +33,18 @@ public static partial class AiDialogs
         var heading = Ui.Label(title, weight: FontWeight.SemiBold);
         heading.FontSize = 22;
         var content = Ui.Column(16, model == null ? heading : Ui.Column(4, heading, GenerationHelp(model)), fields);
+        if (direct is { Route: ImageGenerationRoute.DirectApi })
+        {
+            var label = ImageOperationModels.ApiCatalog(settings, direct).GetValueOrDefault(direct.Model);
+            var name = string.IsNullOrWhiteSpace(label) ? direct.Model : label;
+            var source = direct.Connection?.Name;
+            heading.Text = name;
+            heading.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(heading, direct.Model);
+            heading.FontSize = 17;
+            if (content.Children[0] is StackPanel summary && summary.Children[1] is TextBlock detail)
+                detail.Text = string.IsNullOrWhiteSpace(source) ? "API" : source;
+        }
         var body = new ScrollViewer
         {
             Content = content, Width = Math.Clamp(width - 64, 370, 586), MaxHeight = Math.Clamp(height - 160, 300, 650),
@@ -88,6 +100,7 @@ public static partial class AiDialogs
             gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var rows = new List<(string, Control)>();
         var sections = Ui.Column(0);
+        var extraRows = new List<(string, Control)>();
 
         if (showImageSize && !nano && (api == null || api.ResolutionField == "size" && api.ResolutionChoices.Length == 0)
             && (workflow == null || workflow.Bindings.ContainsKey("width") || workflow.Bindings.ContainsKey("height")))
@@ -113,7 +126,8 @@ public static partial class AiDialogs
                 AddApiOptions("Aspect ratio", api.Choices("aspect_ratio"), apiAspect, value => apiAspect = value);
             AddApiOptions("Output format", api.Choices("output_format"), apiFormat, value => apiFormat = value);
             AddApiOptions("Background", api.Choices("background"), background, value => background = value);
-            foreach (var field in api.ProviderFields.Where(item => item.Applies(task != AiTaskKind.GenerateImage, task == AiTaskKind.Upscale)))
+            foreach (var field in api.ProviderFields.Where(item => !item.Name.Equals("seed", StringComparison.OrdinalIgnoreCase) &&
+                item.Applies(task != AiTaskKind.GenerateImage, task == AiTaskKind.Upscale)))
                 AddProviderField(field);
             if (api.ReasoningField is { } reason)
             {
@@ -160,7 +174,14 @@ public static partial class AiDialogs
             Locale.Tip(toggle, "Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.");
             rows.Add(("Magic Prompt", toggle));
         }
+        if (extraRows.Count <= 2) rows.AddRange(extraRows);
         if (rows.Count > 0) sections.Children.Add(GenerationForm(rows));
+        if (extraRows.Count > 2)
+        {
+            var extra = Disclosure(Locale.Language == "ru" ? "Параметры сервиса" : "Service options", GenerationForm(extraRows), out _);
+            extra.Margin = new Thickness(0, 12, 0, 0);
+            sections.Children.Add(extra);
+        }
         if (workflow == null && (task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight || task == AiTaskKind.ChangeBackground && !paid))
         {
             var sceneFields = SceneAdvanced(task, scene, paid, value => scene = value, engine?.Id == QwenImageWorkflow.EngineId);
@@ -235,7 +256,10 @@ public static partial class AiDialogs
                 input = text;
             }
             input.Name = "ImageApiParameter_" + field.Name;
-            rows.Add((field.Label, input));
+            Avalonia.Automation.AutomationProperties.SetName(input, Locale.T(field.Label));
+            if (input is NumericUpDown numberInput) SetupInput(numberInput);
+            if (input is TextBox textInput) SetupInput(textInput);
+            extraRows.Add((field.Label, input));
         }
 
         void AddApiOptions(string label, IReadOnlyList<string> advertised, string current, Action<string> change)

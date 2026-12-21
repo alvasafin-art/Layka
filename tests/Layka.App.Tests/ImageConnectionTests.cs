@@ -307,6 +307,13 @@ public sealed class ImageConnectionTests
             var dialog = Assert.Single(owner.OwnedWindows);
             await Task.Delay(850, timeout.Token);
             Assert.False(server.Pending());
+            void Expand(string name)
+            {
+                dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                    .Single(button => button.Name == name).IsChecked = true;
+                Dispatcher.UIThread.RunJobs();
+            }
+            Expand("PromptApiDetails");
             var fetchButtons = FetchButtons();
             Assert.Equal(2, fetchButtons.Length);
             foreach (var button in fetchButtons) button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -327,6 +334,7 @@ public sealed class ImageConnectionTests
                 (Equals(button.Content, Locale.T("Check connection")) || Equals(button.Content, Locale.T("Add"))));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label =>
                 label.IsEffectivelyVisible && label.Text == Locale.T("Selected model"));
+            Expand("ImageApiAdvanced");
             var protocols = Fields(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format")
                 .Concat(Fields(Locale.Language == "ru" ? "Формат API для текста" : "Text API format")).ToArray();
             var modelIds = Fields("Model ID");
@@ -336,8 +344,9 @@ public sealed class ImageConnectionTests
             Assert.Single(modelNames); // Fetched image models require an explicit selection.
             for (var i = 0; i < modelNames.Length; i++)
             {
-                Assert.Equal(Position(protocols[i]).X, Position(keys[i]).X, precision: 2);
-                Assert.True(Position(keys[i]).X > Position(modelIds[i]).X);
+                Assert.Equal(Position(protocols[1]).X, Position(keys[1]).X, precision: 2);
+                Assert.Equal(Position(keys[0]).X, Position(modelIds[i]).X, precision: 2);
+                Assert.True(Position(keys[1]).X > Position(modelIds[i]).X);
                 Assert.True(Position(modelIds[i]).Y > Position(keys[i]).Y);
                 Assert.Equal(Position(modelIds[i]).Y, Position(modelNames[i]).Y, precision: 2);
                 Assert.Equal(34, modelIds[i].Bounds.Height, precision: 2);
@@ -356,7 +365,7 @@ public sealed class ImageConnectionTests
             Assert.False(await pending);
 
             Button[] FetchButtons() => dialog.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible &&
-                Equals(button.Content, Locale.T("Get available models"))).ToArray();
+                (button.Name == "FetchImageApiModels" || Equals(button.Content, Locale.T("Get available models")))).ToArray();
             IEnumerable<Border> Lights() => dialog.GetVisualDescendants().OfType<Border>().Where(border => border.IsEffectivelyVisible);
             TextBox[] Fields(string label) => dialog.GetVisualDescendants().OfType<TextBox>().Where(box => box.IsEffectivelyVisible &&
                 Avalonia.Automation.AutomationProperties.GetName(box) == Locale.T(label)).OrderBy(box => Position(box).Y).ToArray();

@@ -2280,7 +2280,7 @@ Open instructions	Открыть инструкцию
 ComfyUI refused authorization.	ComfyUI отклонил авторизацию.
 The server refused authorization for the text request.	Сервер отклонил авторизацию текстового запроса.
 Comfy credits refused authorization. Check the Comfy.org key.	Не удалось авторизоваться для оплаты кредитами Comfy. Проверьте ключ Comfy.org.
-The API refused authorization. Check the key.	API отклонил авторизацию. Проверьте ключ.
+The API refused authorization. Check the key.	Сервис отклонил ключ. Проверьте его и повторите попытку.
 Get available models	Получить доступные модели
 Add model	Добавить модель
 Reset this connection’s catalog	Восстановить сохранённый каталог этого подключения

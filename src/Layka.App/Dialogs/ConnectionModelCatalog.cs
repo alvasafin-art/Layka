@@ -30,6 +30,13 @@ internal sealed class ConnectionModelCatalog
     private readonly EngineCatalog? engines;
     private readonly Dictionary<string, ImageApiCatalog.Model[]> discovery = new(StringComparer.Ordinal);
     private readonly Button? recommend, choose;
+    private readonly Dictionary<(string Scope, string Id), Entry> paused = [];
+    private string? focusModel;
+    private readonly TextBlock modelHeading = Heading("Models", 17);
+    private readonly TextBlock hint = Caption("");
+    private Entry? expanded;
+    internal Action? OpenOperations { get; set; }
+    private readonly Button? assign;
     private CancellationTokenSource? activeFetch;
     private readonly bool images;
     private readonly bool compactSetup;
@@ -110,11 +117,13 @@ internal sealed class ConnectionModelCatalog
         }
         catch (FormatException) { }
         fetch = compactSetup ? SetupLink("Get available models", () => { }) : Ui.TextButton("Get available models", () => { });
+        status.IsVisible = false;
         fetch.Name = images ? "FetchImageApiModels" : "FetchTextApiModels";
         void AddEntry()
         {
             if (current == null) return;
-            Entries().Add(new("", ""));
+            expanded = new("", "");
+            Entries().Add(expanded);
             Render();
         }
         add = compactSetup ? Ui.TextButton("Add model", AddEntry) : AddModelById(AddEntry);
@@ -146,10 +155,12 @@ internal sealed class ConnectionModelCatalog
         {
             choose = Ui.TextButton("Choose models", () => _ = ChooseModels());
             choose.Name = "ChooseImageModels";
-            recommend = Ui.TextButton("Add recommendations", AddRecommendations);
-            recommend.Name = "UseRecommendedModels";
             toolbar.Children.Add(choose);
-            toolbar.Children.Add(recommend);
+            if (compactSetup)
+            {
+                recommend = Ui.TextButton("Add recommendations", AddRecommendations);
+                recommend.Name = "UseRecommendedModels";
+            }
         }
         if (compactSetup)
         {
@@ -173,6 +184,26 @@ internal sealed class ConnectionModelCatalog
                 Padding = new Thickness(0, 9, 0, 0),
                 Child = Ui.Column(7, Columns("*,Auto", Heading("Models", 11), fetch), status, toolbar, rows, addFrame)
             };
+        }
+        else if (images)
+        {
+            fetch.Content = Locale.Language == "ru" ? "Загрузить каталог" : "Load catalog";
+            choose!.Content = Locale.Language == "ru" ? "Все модели" : "All models";
+            choose.Classes.Add("flat");
+            assign = SetupLink(Locale.Language == "ru" ? "Назначить для операций" : "Assign to operations", () => OpenOperations?.Invoke());
+            assign.Name = "AssignImageModels";
+            modelHeading.VerticalAlignment = VerticalAlignment.Center;
+            rows.Spacing = 12;
+            var list = new ScrollViewer { MaxHeight = 320, Content = rows };
+            rows.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) list.IsVisible = rows.IsVisible; };
+            add.Content = Locale.Language == "ru" ? "Ввести ID" : "Enter ID";
+            add.Background = Avalonia.Media.Brushes.Transparent;
+            add.Classes.Add("flat");
+            add.Padding = new Thickness(8, 0);
+            add.FontWeight = Avalonia.Media.FontWeight.Normal;
+            ToolTip.SetTip(add, Locale.Language == "ru" ? "Добавить модель вручную" : "Add a model manually");
+            toolbar.Children.Add(add);
+            View = Ui.Column(12, Columns("*,Auto", modelHeading, toolbar), status, list, hint, assign);
         }
         else
         {
@@ -314,6 +345,8 @@ internal sealed class ConnectionModelCatalog
         var entries = Entries();
         discovery[scope] = models;
         var seen = models.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in paused.Keys.Where(key => key.Scope == scope && !seen.Contains(key.Id)).ToArray())
+            paused.Remove(key);
         var generation = new HashSet<string>(generationOnly.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
         var prices = new Dictionary<string, ImageApiRate>(rates.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
         var parameters = new Dictionary<string, Dictionary<string, string[]>>(imageParameters.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
@@ -340,8 +373,7 @@ internal sealed class ConnectionModelCatalog
         generationOnly[scope] = generation;
         rates[scope] = prices;
         imageParameters[scope] = parameters;
-        var message = models.Length == 0 ? Locale.T("No image models found. Add a model by ID.") :
-            string.Format(Locale.T("Catalog loaded. Confirmed image models: {0}."), models.Count(model => model.ProducesImages == true));
+        var message = ImageApiModelPicker.DiscoveryStatus(models.Count(model => model.ProducesImages == true));
         SetCheckStatus(message, checkedConnection: models.Length > 0);
         Render();
     }
@@ -433,7 +465,9 @@ internal sealed class ConnectionModelCatalog
         this.checkedConnection = checkedConnection;
         this.failed = failed;
         status.Text = message;
+        status.Foreground = failed ? Palette.SettingsWarningText : Palette.Secondary;
         status.IsVisible = !hide && message.Length > 0;
+        if (images && !compactSetup) hint.IsVisible = !rows.IsVisible && !status.IsVisible && Models.Count == 0 && Detected.Count == 0;
         CheckChanged?.Invoke();
     }
 
@@ -461,8 +495,32 @@ internal sealed class ConnectionModelCatalog
     private void Render()
     {
         rows.Children.Clear();
-        if (choose != null) choose.IsEnabled = Detected.Any(model => model.ProducesImages != false);
-        if (recommend != null) recommend.IsVisible = Recommendations().Length > 0;
+        var suggestions = !compactSetup && current != null && imageApi != null && engines != null
+            ? ImageApiModelPicker.Recommend(Detected, imageApi().Provider, engines) : [];
+        var suggestedIds = suggestions.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
+        if (choose != null)
+        {
+            var ids = Models.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+            if (!compactSetup)
+            {
+                rows.IsVisible = current != null && (Entries().Count > 0 || suggestions.Length > 0 ||
+                    paused.Keys.Any(key => key.Scope == current));
+                add.IsVisible = current != null;
+            }
+            choose.IsVisible = choose.IsEnabled = Detected.Any(model => model.ProducesImages != false &&
+                !ids.Contains(model.Id) && !suggestedIds.Contains(model.Id) &&
+                (current == null || !paused.ContainsKey((current, model.Id))));
+            if (recommend != null) recommend.IsVisible = Recommendations().Length > 0;
+            modelHeading.Text = Locale.T("Models");
+            hint.Text = current == null ? (Locale.Language == "ru" ? "Выберите сервис или укажите адрес API." : "Choose a service or enter an API URL.") :
+                Locale.Language == "ru" ? "Загрузите каталог или укажите ID модели." : "Load the catalog or enter a model ID.";
+            hint.IsVisible = !rows.IsVisible && ids.Count == 0 && Detected.Count == 0 && !status.IsVisible;
+            if (assign != null) assign.IsVisible = ids.Count > 0;
+            fetch.IsVisible = current != null;
+            if (!compactSetup) fetch.Content = ids.Count == 0 && Detected.Count == 0
+                ? Locale.Language == "ru" ? "Загрузить каталог" : "Load catalog"
+                : Locale.Language == "ru" ? "Обновить" : "Refresh";
+        }
         if (current == null) return;
         var entries = Entries();
         var showRoles = images && !compactSetup;
@@ -474,17 +532,96 @@ internal sealed class ConnectionModelCatalog
             grid.ColumnSpacing = 8;
             return grid;
         }
-        rows.Children.Add(compactSetup ? CatalogRow(SetupLabel("Model ID", translate: false), SetupLabel("Display name"))
+        if (!showRoles) rows.Children.Add(compactSetup ? CatalogRow(SetupLabel("Model ID", translate: false), SetupLabel("Display name"))
             : CatalogRow(Caption("Model ID"), Caption("Display name")));
-        foreach (var row in entries)
+        var visible = entries;
+        if (showRoles && imageApi != null)
         {
+            var scope = current;
+            var order = new List<Entry>();
+            foreach (var model in suggestions)
+            {
+                var item = entries.FirstOrDefault(row => row.Id == model.Id) ?? paused.GetValueOrDefault((scope, model.Id)) ??
+                    new Entry(model.Id, model.Name, ImageModelCapabilities.Confirmed(model.Parameters, imageApi().Provider));
+                order.Add(item);
+            }
+            order.AddRange(visible.Where(item => !suggestedIds.Contains(item.Id)));
+            order.AddRange(paused.Where(pair => pair.Key.Scope == scope && !suggestedIds.Contains(pair.Key.Id) &&
+                entries.All(item => item.Id != pair.Key.Id)).Select(pair => pair.Value));
+            visible = order;
+        }
+        foreach (var row in visible)
+        {
+            if (showRoles && expanded != row)
+            {
+                var assigned = (assignedRoles?.Invoke(current, row.Id) ?? ImageModelRoles.None) & row.Roles;
+                var missing = imageParameters.GetValueOrDefault(current)?.GetValueOrDefault(row.Id)?
+                    .ContainsKey(ImageApiCatalog.MissingFromCatalog) == true;
+                var edit = SettingsAction(Locale.Language == "ru" ? "Изменить" : "Edit", () =>
+                {
+                    expanded = row;
+                    Render();
+                });
+                edit.Name = "EditCatalogModel";
+                var scope = current;
+                var key = (scope, row.Id);
+                // A switch controls catalog membership. An assigned model is managed from Operations.
+                var active = entries.Contains(row);
+                if ((!active || assigned == ImageModelRoles.None) && (suggestedIds.Contains(row.Id) || paused.ContainsKey(key) ||
+                    !missing && imageParameters.GetValueOrDefault(scope)?.GetValueOrDefault(row.Id)?.ContainsKey(ImageApiCatalog.Discovered) == true))
+                {
+                    rows.Children.Add(ImageApiModelPicker.SuggestedRow(row.Id, row.Name, row.Roles, active,
+                        edit, enabled =>
+                        {
+                            if (scope != current) return;
+                            focusModel = row.Id;
+                            if (enabled)
+                            {
+                                paused.Remove(key);
+                                entries.Add(row);
+                                if (Detected.Any(model => model.Id == row.Id))
+                                {
+                                    ImportImages(scope, Detected.ToArray());
+                                    return;
+                                }
+                            }
+                            else
+                            {
+                                entries.Remove(row);
+                                paused[key] = row;
+                            }
+                            Render();
+                        }, focusModel == row.Id, suggestedIds.Contains(row.Id)));
+                    continue;
+                }
+                var title = Heading(string.IsNullOrWhiteSpace(row.Name) ? row.Id : row.Name, 14);
+                title.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
+                title.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+                ToolTip.SetTip(title, row.Name + "\n" + row.Id);
+                var summary = Caption(missing ? Locale.T("Model no longer listed. Choose another model.") :
+                    ImageApiModelPicker.RoleSummary(row.Roles));
+                if (missing) summary.Foreground = Palette.SettingsWarningText;
+                var state = Caption(assigned == ImageModelRoles.None || missing ? "" :
+                    Locale.Language == "ru" ? "Назначена" : "Assigned");
+                if (assigned != ImageModelRoles.None) ToolTip.SetTip(state, ImageApiModelPicker.RoleSummary(assigned));
+                state.VerticalAlignment = VerticalAlignment.Center;
+                state.IsVisible = state.Text?.Length > 0;
+                state.Foreground = Palette.SettingsSuccessText;
+                var identity = Columns("*,Auto", title, state);
+                identity.ColumnSpacing = 12;
+                identity.HorizontalAlignment = HorizontalAlignment.Left;
+                var line = Columns("*,Auto", Ui.Column(6, identity, summary), edit);
+                line.ColumnSpacing = 16;
+                rows.Children.Add(SettingsGroup(line, 16));
+                continue;
+            }
             var id = new TextBox { Text = row.Id };
             var name = new TextBox { Text = row.Name };
             Avalonia.Automation.AutomationProperties.SetName(id, Locale.T("Model ID"));
             Avalonia.Automation.AutomationProperties.SetName(name, Locale.T("Display name"));
             id.TextChanged += (_, _) => { row.Id = id.Text ?? ""; Changed?.Invoke(); };
             name.TextChanged += (_, _) => { row.Name = name.Text ?? ""; Changed?.Invoke(); };
-            var remove = Ui.IconButton(Icons.Trash, "Remove model", () => { entries.Remove(row); Render(); }, 14);
+            var remove = Ui.IconButton(Icons.Trash, "Remove model", () => { entries.Remove(row); expanded = null; Render(); }, 14);
             remove.MinWidth = compactSetup ? 0 : 30;
             SetupInput(id);
             SetupInput(name);
@@ -505,11 +642,38 @@ internal sealed class ConnectionModelCatalog
                     role => imageApi != null ? ImageModelCapabilities.Supports(metadata, imageApi().Provider, role) : null,
                     selected => { row.Roles = selected; Changed?.Invoke(); });
                 roleFields = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true
-                    ? Ui.Column(3, roles, Caption(Locale.T("Model no longer listed. Choose another model."))) : roles;
+                    ? Ui.Column(3, roles, Caption(Locale.T("Model no longer listed. Choose another model.")))
+                    : roles.Children.OfType<CheckBox>().Any(box => !box.IsEnabled)
+                        ? Ui.Column(3, roles, Caption(Locale.Language == "ru" ? "Серым отмечены операции, которые модель не поддерживает."
+                            : "This model does not support the dimmed operations.")) : roles;
             }
             var fields = CatalogRow(id, name, remove);
-            rows.Children.Add(roleFields == null ? fields : Ui.Column(4, fields, roleFields));
+            if (roleFields == null) rows.Children.Add(fields);
+            else
+            {
+                var done = Ui.TextButton(Locale.Language == "ru" ? "Готово" : "Done", () =>
+                {
+                    if (string.IsNullOrWhiteSpace(id.Text) || entries.Any(item => item != row && item.Id.Trim() == id.Text.Trim()))
+                    {
+                        SetCheckStatus(Locale.Language == "ru" ? "Укажите уникальный ID модели." : "Enter a unique model ID.", failed: true);
+                        id.Focus();
+                        return;
+                    }
+                    expanded = null;
+                    Render();
+                });
+                var editor = SettingsGroup(Ui.Column(12,
+                    Ui.Column(5, CatalogRow(Caption("Model ID"), Caption("Display name")), fields), roleFields, done), 16);
+                rows.Children.Add(editor);
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (!id.IsEffectivelyVisible) return;
+                    id.Focus();
+                    editor.BringIntoView();
+                });
+            }
         }
+        focusModel = null;
         Changed?.Invoke();
     }
 }

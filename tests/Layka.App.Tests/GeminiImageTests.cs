@@ -204,8 +204,7 @@ public class GeminiImageTests
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(owner.OwnedWindows);
             var disclosure = Assert.Single(dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(), item =>
-                Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Provider and model profile") ||
-                Avalonia.Automation.AutomationProperties.GetName(item) == "Провайдер и профиль модели");
+                item.Name == "ImageApiAdvanced");
             disclosure.IsChecked = true;
             Dispatcher.UIThread.RunJobs();
             var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
@@ -220,6 +219,9 @@ public class GeminiImageTests
             var model = providerSetting == ImageApiProvider.Gemini ? NanoBanana.Model3 : GeminiImageProfile.GatewayModel;
             Assert.Equal(address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
                 field => field.Name == "ImageGenerationApiUrl").Text);
+            dialog.GetVisualDescendants().OfType<Button>().First(item => item.Name == "EditCatalogModel")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Text == model);
             if (providerSetting == ImageApiProvider.Gemini)
                 Assert.True(Screenshots.Save(dialog, $"gemini-{language}-{theme}-connection"));

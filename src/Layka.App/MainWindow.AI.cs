@@ -677,7 +677,7 @@ public sealed partial class MainWindow
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
         if (aiEnhance != null) aiEnhance.IsVisible = settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded &&
-            (hasModels || aiInlineRun?.Holding == true || editorInToolbar && EditorTask == AiTaskKind.GenerateImage);
+            (hasModels || aiInlineRun?.Holding == true);
         if (aiConnectModels != null)
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
         if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && aiEngineCombo.ItemCount > 0;

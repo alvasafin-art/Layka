@@ -2,6 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
+using Avalonia.Media;
+using Avalonia.Controls.Primitives;
+using Layka.App.Controls;
+using Avalonia.Styling;
 using Layka.App.AI;
 using static Layka.App.Dialogs.StudioSettingsLayout;
 
@@ -9,6 +14,14 @@ namespace Layka.App.Dialogs;
 
 internal static class ImageApiModelPicker
 {
+    private sealed class CatalogWindow : DialogWindow
+    {
+        public CatalogWindow(Control content) : base("Choose models", content, "Add selected models")
+        {
+            FrameBackground = CaptionBackground = Palette.Window;
+        }
+    }
+
     internal static ImageApiCatalog.Model[] Recommend(IEnumerable<ImageApiCatalog.Model> models, ImageApiProvider provider,
         EngineCatalog engines)
     {
@@ -42,6 +55,10 @@ internal static class ImageApiModelPicker
         var chosen = new HashSet<string>(StringComparer.Ordinal);
         var search = SetupInput(new TextBox { Name = "ImageCatalogSearch", PlaceholderText = Locale.T("Search models") });
         var count = Caption("");
+        var source = Caption(service);
+        source.TextWrapping = TextWrapping.NoWrap;
+        source.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(source, service);
         var role = ImageModelRoles.None;
         DialogWindow dialog = null!;
         ListBox list = null!;
@@ -52,29 +69,83 @@ internal static class ImageApiModelPicker
             value => { role = value; Refresh(); }, double.NaN));
         list = new ListBox
         {
-            Name = "ImageCatalogResults", Height = 300,
+            Name = "ImageCatalogResults", Height = 318, Background = Avalonia.Media.Brushes.Transparent,
             SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle,
             ItemTemplate = new FuncDataTemplate<ImageApiCatalog.Model>((model, _) =>
             {
                 if (model == null) return new TextBlock();
                 var roles = ImageModelCapabilities.Confirmed(model.Parameters, provider);
-                var labels = ImageModelCapabilities.RoleFields.Where(item => roles.HasFlag(item.Role))
-                    .Select(item => Locale.T(item.Label));
-                return Ui.Column(3, Heading(model.Name, 13),
-                    Caption(string.Join(" · ", new[] { service, model.Id }.Concat(labels))),
-                    model.ProducesImages == null ? Caption(Locale.T("Image support unspecified")) : new Border());
+
+                var check = new EditorSwitch { Inline = true, IsHitTestVisible = false, Focusable = false,
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+                IDisposable? selection = null;
+                check.AttachedToVisualTree += (_, _) =>
+                {
+                    if (check.FindAncestorOfType<ListBoxItem>() is { } row)
+                        selection = check.Bind(ToggleButton.IsCheckedProperty, new Avalonia.Data.Binding("IsSelected") { Source = row, Mode = Avalonia.Data.BindingMode.OneWay });
+                };
+                check.DetachedFromVisualTree += (_, _) => selection?.Dispose();
+                var title = Heading(model.Name, 14);
+                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                title.TextWrapping = TextWrapping.NoWrap;
+                var description = model.ProducesImages == null ? Locale.T("Image support unspecified") :
+                    roles == ImageModelRoles.None ? "" : RoleSummary(roles);
+                var detail = Caption(string.Join("  ·  ", new[] { description, model.Name == model.Id ? "" : model.Id }
+                    .Where(part => part.Length > 0)));
+                detail.TextTrimming = TextTrimming.CharacterEllipsis;
+                detail.TextWrapping = TextWrapping.NoWrap;
+                detail.IsVisible = detail.Text?.Length > 0;
+                var line = Columns("*,Auto", Ui.Column(6, title, detail), check);
+                line.ColumnSpacing = 20;
+                ToolTip.SetTip(line, model.Name + "\n" + model.Id);
+                return line;
             })
         };
-        empty = Caption(Locale.T("No matching models. You can add a model by ID."));
-        dialog = new DialogWindow("Choose models", new Border
+        list.Styles.Add(new Style(x => x.OfType<ListBoxItem>())
         {
-            Width = Math.Clamp(owner.Bounds.Width - 90, 350, 580),
-            Child = Ui.Column(8, SetupColumns(search, filter), count, empty, list)
-        }, "Add selected models");
+            Setters =
+            {
+                new Setter(Layoutable.MarginProperty, new Thickness(0, 0, 0, 10)),
+                new Setter(TemplatedControl.BackgroundProperty, Palette.Panel),
+                new Setter(TemplatedControl.TemplateProperty, new FuncControlTemplate<ListBoxItem>((item, _) =>
+                    new Border
+                    {
+                        CornerRadius = Palette.SettingsCardRadius,
+                        Padding = new Thickness(18, 15),
+                        [!Border.BackgroundProperty] = item[!TemplatedControl.BackgroundProperty],
+                        Child = new Avalonia.Controls.Presenters.ContentPresenter
+                        {
+                            [!Avalonia.Controls.Presenters.ContentPresenter.ContentProperty] = item[!Avalonia.Controls.Presenters.ContentPresenter.ContentProperty],
+                            [!Avalonia.Controls.Presenters.ContentPresenter.ContentTemplateProperty] = item[!Avalonia.Controls.Presenters.ContentPresenter.ContentTemplateProperty],
+                            HorizontalContentAlignment = HorizontalAlignment.Stretch
+                        }
+                    }))
+            }
+        });
+        list.Styles.Add(new Style(x => x.OfType<ListBoxItem>().Class(":pointerover"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Palette.Hover) }
+        });
+        list.Styles.Add(new Style(x => x.OfType<ListBoxItem>().Class(":focus-visible"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Palette.SettingsSelection) }
+        });
+        empty = Caption(Locale.T("No matching models. You can add a model by ID."));
+        dialog = new CatalogWindow(new Border
+        {
+            Width = Math.Clamp(owner.Bounds.Width - 90, 350, 650),
+            Child = Ui.Column(20, SetupColumns(search, filter), Ui.Column(12, Columns("*,Auto", source, count),
+                new Grid { Children = { list, empty } }))
+        });
+        empty.HorizontalAlignment = HorizontalAlignment.Center;
+        empty.VerticalAlignment = VerticalAlignment.Center;
+        empty.IsHitTestVisible = false;
+        dialog.Opened += (_, _) => search.Focus();
         bool refreshing = false;
         void UpdateCount()
         {
-            count.Text = string.Format(Locale.T("{0} selected"), chosen.Count);
+            count.Text = chosen.Count > 0 ? string.Format(Locale.T("{0} selected"), chosen.Count)
+                : (Locale.Language == "ru" ? "Найдено " : "Found ") + list.ItemCount;
             dialog.CanAccept = chosen.Count > 0;
         }
         void Refresh()
@@ -103,13 +174,72 @@ internal static class ImageApiModelPicker
         return await dialog.Ask(owner) ? candidates.Where(item => chosen.Contains(item.Id)).ToArray() : null;
     }
 
+    internal static Border SuggestedRow(string id, string name, ImageModelRoles roles, bool selected,
+        Button edit, Action<bool> change, bool restoreFocus, bool recommended = true)
+    {
+        var title = Heading(string.IsNullOrWhiteSpace(name) ? id : name, 14);
+        title.TextWrapping = TextWrapping.NoWrap;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(title, title.Text + "\n" + id);
+        var state = Caption(Locale.Language == "ru" ? "Рекомендуем" : "Recommended");
+        state.IsVisible = recommended;
+        state.Foreground = Palette.SettingsSuccessText;
+        state.VerticalAlignment = VerticalAlignment.Center;
+        var identity = Columns("*,Auto", title, state);
+        identity.ColumnSpacing = 12;
+        identity.HorizontalAlignment = HorizontalAlignment.Left;
+        edit.IsVisible = selected;
+        var selector = new EditorSwitch
+        {
+            Name = "UseCatalogModel", Tag = id, Inline = true, IsChecked = selected,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right
+        };
+        Avalonia.Automation.AutomationProperties.SetName(selector, title.Text);
+        ToolTip.SetTip(selector, selected
+            ? Locale.Language == "ru" ? "Убрать из добавленных моделей" : "Remove from added models"
+            : Locale.Language == "ru" ? "Использовать модель" : "Use this model");
+        selector.IsCheckedChanged += (_, _) => change(selector.IsChecked == true);
+        if (restoreFocus)
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (selector.IsEffectivelyVisible) selector.Focus(); });
+        var content = Columns("*,Auto,Auto", Ui.Column(6, identity, Caption(RoleSummary(roles))), edit, selector);
+        content.ColumnSpacing = 18;
+        return SettingsGroup(content, 16);
+    }
+
+    internal static string DiscoveryStatus(int count)
+    {
+        if (count == 0) return Locale.Language == "ru" ? "Модели для изображений не подтверждены. Можно указать ID вручную."
+            : "No confirmed image models. You can enter a model ID manually.";
+        if (Locale.Language != "ru") return count == 1 ? "Connected · 1 image model" : $"Connected · {count} image models";
+        var noun = (count % 100, count % 10) switch
+        {
+            (>= 11 and <= 14, _) => "моделей", (_, 1) => "модель", (_, >= 2 and <= 4) => "модели", _ => "моделей"
+        };
+        return $"Подключено · {count} {noun} для изображений";
+    }
+
+    internal static string RoleSummary(ImageModelRoles roles)
+    {
+        if (roles == ImageModelRoles.None) return Locale.Language == "ru" ? "Роли не выбраны" : "No roles selected";
+        return string.Join(" · ", ImageModelCapabilities.RoleFields.Where(item => roles.HasFlag(item.Role))
+            .Select(item => RoleLabel(item.Role)));
+    }
+
+    private static string RoleLabel(ImageModelRoles role) => (role, Locale.Language == "ru") switch
+    {
+        (ImageModelRoles.Generate, true) => "Создание", (ImageModelRoles.Generate, false) => "Create",
+        (ImageModelRoles.Edit, true) => "Правка", (ImageModelRoles.Edit, false) => "Edit",
+        (ImageModelRoles.Upscale, true) => "Апскейл", (ImageModelRoles.Upscale, false) => "Upscale",
+        (_, true) => "Удаление фона", _ => "Remove background"
+    };
+
     internal static WrapPanel RolePicker(string name, ImageModelRoles roles, Func<ImageModelRoles, bool?> supports,
         Action<ImageModelRoles> changed)
     {
-        var row = new WrapPanel { ItemSpacing = 10, LineSpacing = 4 };
+        var row = new WrapPanel { ItemSpacing = 20, LineSpacing = 10 };
         foreach (var (role, _, label) in ImageModelCapabilities.RoleFields)
         {
-            var choice = new CheckBox { Name = name + role, Content = Locale.T(label), IsChecked = roles.HasFlag(role) };
+            var choice = new EditorSwitch { Inline = true, Name = name + role, Content = RoleLabel(role), IsChecked = roles.HasFlag(role) };
             var support = supports(role);
             choice.IsEnabled = support != false || choice.IsChecked == true;
             ToolTip.SetTip(choice, Locale.T(support switch

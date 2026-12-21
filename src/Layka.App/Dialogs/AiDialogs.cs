@@ -1052,6 +1052,12 @@ public static partial class AiDialogs
                     var current = index == 0 && viewingCloud ? 10 : index;
                     var tabs = AiSetupWizard.Tabs(current.ToString(), id => Open(int.Parse(id)),
                         routes.Select(r => (r.Id.ToString(), r.Label, true)).ToArray());
+                    if (tabs is Grid services)
+                    {
+                        // Keep Comfy Cloud legible alongside the overview action at minimum width.
+                        services.ColumnDefinitions[1].Width = new GridLength(1.35, GridUnitType.Star);
+                        services.ColumnDefinitions[2].Width = new GridLength(.65, GridUnitType.Star);
+                    }
                     var all = SettingsAction(Translated("Все подключения", "All connections"), () => Display(false));
                     all.Name = "ConnectionOverview";
                     var line = Columns("*,19,Auto", tabs, activeLight, all);
@@ -1156,14 +1162,16 @@ public static partial class AiDialogs
         enableExternal.IsVisible = !settings.ExternalModelsEnabled;
         operationTable.IsEnabled = settings.ExternalModelsEnabled;
         var operationsPage = Page("Operations", enableExternal, operationTable);
-        var apiTextLight = new Border();
-        var apiImageLight = new Border();
+        var apiTextLight = new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 0, 0) };
+
         Control ConnectionCard(string title, Control content, Border light) =>
             SettingsGroup(Ui.Column(15, Columns("*,19", Heading(title, 16), light), content));
+        var textDetails = Disclosure(Translated("Улучшение промптов", "Prompt enhancement"),
+            Ui.Column(16, SettingsGroup(textConnectionHost, 18), SetupLink(Locale.T("Prompt enhancer"), () => openPrompt?.Invoke(null, null), 13)),
+            out var textToggle);
+        textToggle.Name = "PromptApiDetails";
         var imagePage = firstRun ? new ContentControl() : ConnectionPage(5, Ui.Column(28,
-            Ui.Column(18, Columns("*,19", Heading("Image operations", 17), apiImageLight), imageConnection.View),
-            Ui.Column(18, Columns("*,19", Heading(Translated("Улучшение промптов", "Prompt enhancement"), 17), apiTextLight),
-                textConnectionHost, SetupLink(Locale.T("Prompt enhancer"), () => openPrompt?.Invoke(null, null), 13))));
+            imageConnection.View, new Grid { Children = { textDetails, apiTextLight } }));
         var cliLocation = SetupInput(Ui.Combo(new[] { "local", "remote" }, remoteHelp.IsVisible ||
             initialOperation is { } op && settings.ImageRouteFor(op) == ImageGenerationRoute.RemoteCodex ||
             initialOperation == null && settings.ImageRouteFor(AiTaskKind.GenerateImage) == ImageGenerationRoute.RemoteCodex ? "remote" : "local",
@@ -1338,7 +1346,9 @@ public static partial class AiDialogs
         void RefreshApiLights()
         {
             apiTextLight.Child = ConnectionLight(textCatalog.CheckMessage, textCatalog.Connected);
-            apiImageLight.Child = ConnectionLight(imageConnection.ApiCheckMessage, imageConnection.ApiConnected);
+            apiTextLight.IsVisible = textCatalog.Connected != null;
+            imageConnection.ApiLight.Child = ConnectionLight(imageConnection.ApiCheckMessage, imageConnection.ApiConnected);
+            imageConnection.ApiLight.IsVisible = imageConnection.ApiConnected != null;
             bool? combined = textCatalog.Connected == false || imageConnection.ApiConnected == false ? false :
                 textCatalog.Connected == true || imageConnection.ApiConnected == true ? true : null;
             RefreshConnectionLights(5, () => ConnectionLight("API", combined));
@@ -1408,7 +1418,7 @@ public static partial class AiDialogs
             ("Reasoning effort", "reasoning рассуждение", 2, effort, null, null),
             ("Response options", "token limit токены", 2, tokens, null, null),
             ("System instructions", "системный промт", 2, instructions, null, () => { ToggleInstructions(true); ShowInstructions(false); }),
-            ("Image generation", "api cli подключение генерация изображений", 5, imageConnection.ApiUrl, null, null),
+            ("Image generation", "api cli подключение генерация изображений", 5, imageConnection.ApiInput, null, null),
             ("Language", "language russian english русский английский язык", 3, languagePicker, null, null),
             ("Interface theme", "appearance light dark neutral classic graphite оформление тема светлая тёмная графит", 3, themePicker, null, null),
             ("Accent color", "color accent blue mint lilac terracotta цвет акцент синий мятный сиреневый терракотовый", 3, accentOptions, null, null),
@@ -1430,6 +1440,7 @@ public static partial class AiDialogs
             anchors.Add((pack.Name, pack.Engine.Id + " model модель", 1, models, null, () => SelectFileProfile(pack)));
         }
         var history = new Stack<int>();
+        imageConnection.OpenOperations = () => Navigate(6, false);
         void OpenMatch()
         {
             if (matches.SelectedItem is not ListBoxItem { Tag: int index }) return;
@@ -2221,7 +2232,7 @@ public static partial class AiDialogs
             else if (focusField == "server") url.Focus();
             else if (page == 1) models.Focus();
             else if (page == 2) provider.Focus();
-            else if (page == 5) imageConnection.ApiUrl.Focus();
+            else if (page == 5) imageConnection.ApiInput.Focus();
         };
         settingsDialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
@@ -2270,6 +2281,7 @@ public static partial class AiDialogs
                     if (!firstRun) body.SelectedIndex = tab;
                     if (revealConnection.TryGetValue(tab, out var reveal)) reveal(true);
                     if (tab == 2 && field != textModelField.Child) promptConnectionDetails.IsChecked = true;
+                    if (tab == 5 && field == apiUrl) textToggle.IsChecked = true;
                     field.Focus();
                     if (field is TextBox input) input.SelectAll();
                 }
