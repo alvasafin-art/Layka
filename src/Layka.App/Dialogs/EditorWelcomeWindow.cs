@@ -116,19 +116,22 @@ internal sealed class EditorWelcomeWindow : StudioWindow
             var button = Ui.TextButton("", () =>
             {
                 select(key);
-                foreach (var item in buttons) item.BorderThickness = new Thickness(item.Tag as string == key ? 2 : 0);
+                foreach (var item in buttons) item.BorderBrush = Equals(item.Tag, key) ? Palette.Weak : Brushes.Transparent;
             });
             button.Name = "Accent_" + key;
             button.Tag = key;
             button.Content = new Border { Background = new SolidColorBrush(Palette.AccentColor(EditorTheme.Classic, key)),
-                Width = 21, Height = 21, CornerRadius = Palette.Capsule,
+                CornerRadius = Palette.Capsule,
                 BorderBrush = Palette.SampleEdge, BorderThickness = new Thickness(key == "neutral" ? 1 : 0) };
             button.Width = button.Height = 32;
             button.MinWidth = button.MinHeight = 0;
-            button.Padding = default;
+            // Equal insets keep the swatch concentric with the ring at fractional display scales.
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.VerticalContentAlignment = VerticalAlignment.Stretch;
+            button.Padding = new Thickness(4);
             button.Background = Brushes.Transparent;
-            button.BorderBrush = Palette.Foreground;
-            button.BorderThickness = new Thickness(accent == key ? 2 : 0);
+            button.BorderThickness = new Thickness(1);
+            button.BorderBrush = accent == key ? Palette.Weak : Brushes.Transparent;
             var label = Locale.T(key switch { "blue" => "Blue", "mint" => "Mint", "lilac" => "Lilac", "terracotta" => "Terracotta", _ => "Neutral" });
             Avalonia.Automation.AutomationProperties.SetName(button, label);
             ToolTip.SetTip(button, label);

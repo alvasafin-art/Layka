@@ -10,7 +10,6 @@ namespace Layka.App.Dialogs;
 
 internal sealed partial class AiSetupWizard
 {
-    private const int SceneWidth = 900, SceneHeight = 600;
     private readonly Dictionary<string, Bitmap> illustrations = [];
     private static Stream Asset(string name) => AssetLoader.Open(new Uri("avares://layka/Assets/" + name));
 
@@ -29,37 +28,45 @@ internal sealed partial class AiSetupWizard
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
     };
 
-    private Bitmap Illustration(string mode)
+    private Image ScenePhoto(string mode, int width)
     {
-        if (illustrations.TryGetValue(mode, out var cached)) return cached;
-        using var sample = Landscape(mode);
-        return illustrations[mode] = Ui.ToAvaloniaBitmap(sample, SceneWidth);
+        var asset = mode switch
+        {
+            "Siax" => "balloon-upscale",
+            "Fog" => "balloon-fog",
+            "Light" => "balloon-light",
+            "Geometry" => "balloon-mockup",
+            "region" or "cut" => "balloon",
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        };
+        if (!illustrations.TryGetValue(asset, out var bitmap))
+        {
+            using var stream = Asset($"AiSetup/{asset}.jpg");
+            illustrations[asset] = bitmap = new Bitmap(stream);
+        }
+        var image = new Image { Source = bitmap, Width = width, Height = width * 2 / 3, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+        return image;
     }
-
-    private Control Art(string mode) => new Border
-    {
-        ClipToBounds = true, CornerRadius = new CornerRadius(9), Width = 180, Height = 120,
-        VerticalAlignment = VerticalAlignment.Center,
-        Child = new Image { Source = Illustration(mode), Stretch = Stretch.Uniform }
-    };
 
     private Control Example(string mode, string title, int width)
     {
-        int height = width * 2 / 3;
-        Image Photo(string sample)
+        var photo = ScenePhoto(mode, width);
+        Control scene = photo;
+        if (mode == "cut")
         {
-            var image = new Image { Source = Illustration(sample), Width = width, Height = height, Stretch = Stretch.Fill };
-            RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
-            return image;
-        }
-        var scene = new Grid { Width = width, Height = height };
-        scene.Children.Add(Photo(mode == "Siax" ? "region" : mode));
-        if (mode is "Siax" or "cut")
-        {
-            var left = Photo(mode == "Siax" ? "pixels" : "region");
-            left.Clip = new RectangleGeometry(new Rect(0, 0, width / 2, height));
-            scene.Children.Add(left);
-            scene.Children.Add(new Border { Width = 1, Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center });
+            // Keep the original left half and reveal transparency around the balloon on the right.
+            // The outline is in the source photo's 1248 x 832 coordinate space.
+            var clip = Avalonia.Media.Geometry.Parse(
+                "M0 0 H624 V105 C765 105 862 192 862 318 C862 452 757 518 657 644 " +
+                "L645 663 V692 H653 V730 H624 V832 H0 Z");
+            clip.Transform = new ScaleTransform(width / 1248d, width / 1248d);
+            photo.Clip = clip;
+            scene = new Grid
+            {
+                Width = width, Height = photo.Height, Background = RasterExportDialog.Checkerboard(),
+                Children = { photo, new Border { Width = 1, Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center } }
+            };
         }
         var thumbnail = new Border
         {
@@ -103,144 +110,5 @@ internal sealed partial class AiSetupWizard
         var image = new Image { Source = bitmap, Width = width, Height = 32, Stretch = Stretch.Uniform };
         RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
         return image;
-    }
-
-    private static SKBitmap Landscape(string mode)
-    {
-        var bitmap = new SKBitmap(SceneWidth, SceneHeight);
-        using var c = new SKCanvas(bitmap);
-        var bounds = SKRect.Create(SceneWidth, SceneHeight);
-        var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
-        if (mode == "cut")
-        {
-            using var square = new SKPaint { Color = SKColor.Parse("#BCC2CA") };
-            c.Clear(SKColor.Parse("#F0F2F4"));
-            for (int y = 0; y < SceneHeight; y += 36)
-                for (int x = y % 72 == 0 ? 0 : 36; x < SceneWidth; x += 72)
-                    c.DrawRect(x, y, 36, 36, square);
-        }
-        else
-        {
-            using var backdrop = new SKBitmap(SceneWidth, SceneHeight);
-            using (var sky = new SKCanvas(backdrop))
-            {
-                sky.Clear(SKColor.Parse("#7896BE"));
-                using var paint = new SKPaint { IsAntialias = true, Color = SKColor.Parse("#354E70") };
-                using var ridge = SKPath.ParseSvgPathData("M0 500 L220 310 L450 490 L680 290 L900 450 L900 600 L0 600 Z");
-                sky.DrawPath(ridge, paint);
-            }
-            using var plate = SKImage.FromBitmap(backdrop);
-            if (mode == "Fog")
-            {
-                using var blur = SKImageFilter.CreateBlur(11, 11, SKShaderTileMode.Clamp);
-                using var fog = new SKPaint { ImageFilter = blur };
-                c.DrawImage(plate, bounds, sampling, fog);
-                using var mist = SKShader.CreateLinearGradient(new(0, 40), new(0, 600),
-                    [SKColor.Parse("#16EAF9FF"), SKColor.Parse("#DFE8F9FF"), SKColor.Parse("#57D0EBF3")],
-                    [0f, .62f, 1f], SKShaderTileMode.Clamp);
-                using var veil = new SKPaint { Shader = mist };
-                c.DrawRect(bounds, veil);
-            }
-            else c.DrawImage(plate, bounds, sampling);
-            if (mode == "Light") Dusk(bitmap);
-        }
-
-        using var layer = new SKBitmap(412, 554);
-        using (var subject = new SKCanvas(layer))
-        {
-            subject.Clear(SKColors.Transparent);
-            using var fill = new SKPaint { IsAntialias = true, Color = SKColor.Parse("#CC6D54") };
-            subject.DrawOval(new SKRect(20, 20, 390, 422), fill);
-            fill.Color = SKColor.Parse("#733D31");
-            subject.DrawRoundRect(new SKRect(164, 428, 248, 501), 12, 12, fill);
-        }
-        if (mode == "Geometry") PrintOnFabric(layer);
-        if (mode == "Light") Illuminate(layer);
-        c.DrawBitmap(layer, 244, 23);
-        if (mode == "pixels")
-        {
-            using var small = bitmap.Resize(new SKImageInfo(30,20), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
-            using var blocks = SKImage.FromBitmap(small);
-            c.DrawImage(blocks, bounds, new SKSamplingOptions(SKFilterMode.Nearest));
-        }
-        return bitmap;
-    }
-
-    private static byte Channel(double value) => (byte)Math.Clamp(value, 0, 255);
-    private static void Dusk(SKBitmap scene)
-    {
-        var colors = scene.Pixels;
-        for (var i = 0; i < colors.Length; i++)
-        {
-            var pixel = colors[i];
-            var light = (.22 * pixel.Red + .7 * pixel.Green + .08 * pixel.Blue) / 255;
-            var horizon = Math.Exp(-Math.Pow((i / scene.Width - 324) / 146d, 2));
-            colors[i] = new SKColor(Channel(5 + light * (15 + 50 * horizon)),
-                Channel(6 + light * (28 + 39 * horizon)), Channel(22 + light * (78 + 40 * horizon)));
-        }
-        scene.Pixels = colors;
-    }
-
-    private static void Illuminate(SKBitmap subject)
-    {
-        var pixels = subject.Pixels;
-        for (var i = 0; i < pixels.Length; i++)
-        {
-            var p = pixels[i];
-            if (p.Alpha == 0) continue;
-            var x = (i % subject.Width - 206) / 206d;
-            var y = i / subject.Width;
-            var fiber = (.62 * p.Red + .28 * p.Green + .1 * p.Blue) / 255;
-            var cool = Math.Pow(Math.Clamp(.27 - x, 0, 1), 1.35) * fiber;
-            var pink = Math.Pow(Math.Clamp(.30 + x, 0, 1), 1.25) * fiber;
-            var flame = Math.Exp(-x * x * 9 - Math.Pow((y - 382) / 97d, 2)) * fiber;
-            pixels[i] = new SKColor(Channel(p.Red * .29 + 320 * pink + 410 * flame),
-                Channel(p.Green * .16 + 264 * cool + 52 * pink + 205 * flame),
-                Channel(p.Blue * .25 + 362 * cool + 183 * pink + 51 * flame), p.Alpha);
-        }
-        subject.Pixels = pixels;
-    }
-
-    // Follow the envelope's curve and retain the fabric lighting under the print.
-    private static void PrintOnFabric(SKBitmap layer)
-    {
-        const int size = 270;
-        using var sticker = new SKBitmap(size, size);
-        using (var mark = new SKCanvas(sticker))
-        {
-            mark.Clear(SKColors.Transparent);
-            using var paint = new SKPaint { IsAntialias = true, Color = SKColor.Parse("#F5C974") };
-            mark.DrawCircle(size / 2, size / 2, size / 3, paint);
-        }
-        var ink = sticker.Pixels;
-        var fabric = layer.Pixels;
-        // Map fabric longitude and latitude back into the flat artwork. The lower
-        // panels taper more steeply towards the basket than the crown does.
-        for (var y = 38; y < 352; y++)
-        {
-            var latitude = Math.Asin((y - 183) / 212d);
-            var radius = 196 * Math.Cos(latitude * (y > 183 ? .92 : 1));
-            for (var x = 26; x < 386; x++)
-            {
-                var dx = x - 206;
-                if (Math.Abs(dx) >= radius) continue;
-                var longitude = Math.Asin(dx / radius);
-                var u = (int)Math.Round(196 * (longitude - .17)) + size / 2;
-                var v = (int)Math.Round(210 * latitude - 14 + 40 * (1 - Math.Cos(longitude))) + size / 2;
-                if (u < 0 || u >= size || v < 0 || v >= size) continue;
-                var color = ink[v * size + u];
-                if (color.Alpha == 0) continue;
-                var index = y * layer.Width + x;
-                var pixel = fabric[index];
-                // Retain the warm backlight, alternating panels, stitching and shadow of the far edge.
-                var luminance = (.65 * pixel.Red + .27 * pixel.Green + .08 * pixel.Blue) / 255;
-                var light = (.56 + .55 * luminance) * (.70 + .40 * Math.Cos(longitude + .78) - .10 * latitude);
-                var opacity = .91 * color.Alpha / 255;
-                byte Tint(byte source, byte paint) => Channel(source * (1 - opacity) + paint * light * opacity);
-                fabric[index] = new SKColor(Tint(pixel.Red, color.Red), Tint(pixel.Green, color.Green),
-                    Tint(pixel.Blue, color.Blue), pixel.Alpha);
-            }
-        }
-        layer.Pixels = fabric;
     }
 }
