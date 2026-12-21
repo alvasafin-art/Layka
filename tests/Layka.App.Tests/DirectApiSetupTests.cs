@@ -65,6 +65,21 @@ public sealed class DirectApiSetupTests
             choice => choice.Identifier == "image-preview-x");
     }
 
+    [Fact]
+    public async Task The_result_is_downloaded_without_the_generation_key()
+    {
+        using var server = new Server("/studio/v1");
+        using var timeout = Timeout();
+        var api = DirectImageApi.Parse(server.Address);
+        var image = api.GenerateAsync("fixture-key", "fixture-image", "A test shape", 32, 32, null, timeout.Token);
+        await server.Reply("POST /studio/v1/images/generations", "Authorization", "Bearer fixture-key",
+            $$"""{"data":[{"url":"{{server.Address}}/files/sample.png"}]}""", timeout.Token);
+        await server.Reply("GET /studio/v1/files/sample.png", "Authorization", null, "", timeout.Token, image: Png());
+        using var result = await image;
+        Assert.Equal(SKColors.SteelBlue, result.GetPixel(0, 0));
+        Assert.False(server.Pending);
+    }
+
     [Theory]
     [InlineData("404 Not Found", "no model catalog")]
     [InlineData("401 Unauthorized", "refused authorization")]
@@ -612,8 +627,8 @@ public sealed class DirectApiSetupTests
             Address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}{prefix}";
         }
 
-        internal async Task<string> Reply(string request, string header, string key, string json, CancellationToken token,
-            string status = "200 OK", Func<Task>? beforeReply = null)
+        internal async Task<string> Reply(string request, string header, string? key, string json, CancellationToken token,
+            string status = "200 OK", Func<Task>? beforeReply = null, byte[]? image = null)
         {
             using var client = await listener.AcceptTcpClientAsync(token);
             await using var stream = client.GetStream();
@@ -625,7 +640,8 @@ public sealed class DirectApiSetupTests
                 var split = line.IndexOf(':');
                 headers.Add(line[..split], line[(split + 1)..].Trim());
             }
-            Assert.Equal(key, headers[header]);
+            if (key == null) Assert.False(headers.ContainsKey(header));
+            else Assert.Equal(key, headers[header]);
             var body = new StringBuilder();
             if (headers.GetValueOrDefault("Transfer-Encoding") == "chunked")
             {
@@ -644,8 +660,9 @@ public sealed class DirectApiSetupTests
                 Assert.Equal(count, await reader.ReadBlockAsync(chars.AsMemory(), token));
                 body.Append(chars);
             }
-            var bytes = Encoding.UTF8.GetBytes(json);
-            var metadata = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
+            var bytes = image ?? Encoding.UTF8.GetBytes(json);
+            var contentType = image == null ? "application/json" : "image/png";
+            var metadata = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: {contentType}\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
             if (beforeReply != null) await beforeReply();
             await stream.WriteAsync(metadata, token);
             await stream.WriteAsync(bytes, token);

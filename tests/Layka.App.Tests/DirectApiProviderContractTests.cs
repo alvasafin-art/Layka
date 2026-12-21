@@ -35,22 +35,11 @@ public sealed class DirectApiProviderContractTests
         var base64 = Convert.ToBase64String(png);
         bool gemini = preset.Provider == ImageApiProvider.Gemini;
         bool project = service == "Yandex AI Studio";
-        var imageUrl = service switch
-        {
-            "AI/ML API" => "https://cdn.aimlapi.com/eagle/files/fixture.png",
-            "SiliconFlow" => "https://api.siliconflow.cn/v1/fixture.png",
-            _ => null
-        };
+        var resultUrl = service is "AI/ML API" or "SiliconFlow" ? $"data:image/png;base64,{base64}" : null;
         var requests = new List<HttpMethod>();
         using var client = new HttpClient(new Stub(async (http, token) =>
         {
             requests.Add(http.Method);
-            if (http.Method == HttpMethod.Get)
-            {
-                Assert.Equal(imageUrl, http.RequestUri!.AbsoluteUri);
-                Assert.Null(http.Headers.Authorization);
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(png) };
-            }
             Assert.Equal(HttpMethod.Post, http.Method);
             Assert.Equal(endpoint, http.RequestUri!.AbsoluteUri);
             if (gemini)
@@ -72,7 +61,7 @@ public sealed class DirectApiProviderContractTests
                 Assert.Equal("b64_json", root.GetProperty("response_format").GetString());
             var response = gemini
                 ? $$"""{"steps":[{"type":"model_output","content":[{"type":"image","mime_type":"image/png","data":"{{base64}}"}]}]}"""
-                : imageUrl != null ? $$"""{"images":[{"url":"{{imageUrl}}"}]}"""
+                : resultUrl != null ? $$"""{"images":[{"url":"{{resultUrl}}"}]}"""
                 : $$"""{"data":[{"b64_json":"{{base64}}"}]}""";
             return Json(response);
         }));
@@ -90,7 +79,7 @@ public sealed class DirectApiProviderContractTests
                 advertised: ImageApiProviders.Describe(api, model), transport: client);
             Assert.Equal(SKColors.Blue, image.GetPixel(0, 0));
         }
-        Assert.Equal(imageUrl == null ? [HttpMethod.Post] : [HttpMethod.Post, HttpMethod.Get], requests.ToArray());
+        Assert.Equal(HttpMethod.Post, Assert.Single(requests));
     }
 
     [Fact]

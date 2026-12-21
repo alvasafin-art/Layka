@@ -250,7 +250,7 @@ internal sealed partial class DirectImageApi
             if (format == ImageApiProvider.Polza && edit)
                 return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress, maximumBytes);
             ReportCharge(json.RootElement, onCharge);
-            return await ReadImageAsync(client, json.RootElement, token, progress, maximumBytes, maskOutput);
+            return await ReadImageAsync(json.RootElement, token, progress, maximumBytes, maskOutput);
         }
         catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
         catch (JsonException) { throw new InvalidDataException("The image API returned an invalid image response."); }
@@ -284,7 +284,7 @@ internal sealed partial class DirectImageApi
         if (TryProperty(reply, "data", out var ready) && ready.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
         {
             ReportCharge(reply, onCharge);
-            return await ReadImageAsync(client, reply, token, progress, maximumBytes);
+            return await ReadImageAsync(reply, token, progress, maximumBytes);
         }
         if (!TryProperty(reply, "id", out var idNode) || idNode.ValueKind != JsonValueKind.String || idNode.GetString() is not { Length: > 0 and <= 128 } id
             || id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')))
@@ -303,13 +303,13 @@ internal sealed partial class DirectImageApi
             if (state.GetString() is "completed" or "succeeded" or "success")
             {
                 ReportCharge(detail.RootElement, onCharge);
-                return await ReadImageAsync(client, detail.RootElement, token, progress, maximumBytes);
+                return await ReadImageAsync(detail.RootElement, token, progress, maximumBytes);
             }
             throw new InvalidOperationException("The image provider did not complete the request.");
         }
     }
 
-    private async Task<SKBitmap> ReadImageAsync(HttpClient client, JsonElement response, CancellationToken token,
+    private async Task<SKBitmap> ReadImageAsync(JsonElement response, CancellationToken token,
         IProgress<TransferProgress>? progress, int maximumBytes, string? maskOutput = null)
     {
         var resultArray = WireProfile().ResultArray;
@@ -329,10 +329,7 @@ internal sealed partial class DirectImageApi
             if (Uri.TryCreate(value, UriKind.Absolute, out var maskLink) && maskLink.Scheme is "https" or "http")
             {
                 if (!IsResultAddress(maskLink)) throw new InvalidDataException("The image API returned an unsafe image download address.");
-                using var download = await client.GetAsync(maskLink, HttpCompletionOption.ResponseHeadersRead, token);
-                if (!download.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
-                using var file = await MeasuredHttpContent.ReadResultAsync(download.Content, progress, maximumBytes, token);
-                return DirectImageGenerator.Decode(file, maximumBytes: maximumBytes);
+                return await DownloadImageAsync(maskLink, token, progress, maximumBytes, pngOnly: true);
             }
             using var stream = new MemoryStream(Convert.FromBase64String(value[comma..]));
             return DirectImageGenerator.Decode(stream, maximumBytes: maximumBytes);
@@ -342,16 +339,31 @@ internal sealed partial class DirectImageApi
             using var stream = new MemoryStream(Convert.FromBase64String(base64));
             return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
         }
-        if (TryProperty(entry, "url", out var raw) && raw.ValueKind == JsonValueKind.String
-            && Uri.TryCreate(raw.GetString(), UriKind.Absolute, out var link) && IsResultAddress(link))
+        if (TryProperty(entry, "url", out var raw) && raw.ValueKind == JsonValueKind.String && raw.GetString() is { } resultAddress)
         {
-            using var result = await client.GetAsync(link, progress == null
-                ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
-            if (!result.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
-            using var stream = await MeasuredHttpContent.ReadResultAsync(result.Content, progress, maximumBytes, token);
-            return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
+            int comma = resultAddress.IndexOf(',');
+            if (comma > 0 && resultAddress[..comma] is "data:image/png;base64" or "data:image/jpeg;base64" or "data:image/webp;base64")
+            {
+                using var stream = new MemoryStream(Convert.FromBase64String(resultAddress[(comma + 1)..]));
+                return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
+            }
+            if (Uri.TryCreate(resultAddress, UriKind.Absolute, out var link) && IsResultAddress(link))
+                return await DownloadImageAsync(link, token, progress, maximumBytes, pngOnly: false);
         }
         throw new InvalidDataException("The image API returned no supported image data.");
+    }
+
+    private static async Task<SKBitmap> DownloadImageAsync(Uri address, CancellationToken token,
+        IProgress<TransferProgress>? progress, int maximumBytes, bool pngOnly)
+    {
+        using var downloads = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseProxy = ComfyServerAddress.UseProxy(address)
+        });
+        using var response = await downloads.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, token);
+        if (!response.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
+        using var stream = await MeasuredHttpContent.ReadResultAsync(response.Content, progress, maximumBytes, token);
+        return DirectImageGenerator.Decode(stream, pngOnly, maximumBytes);
     }
 
     private bool IsResultAddress(Uri uri)
