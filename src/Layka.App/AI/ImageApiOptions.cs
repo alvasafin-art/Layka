@@ -14,7 +14,8 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
     private static readonly string[] FieldNames =
-        ["resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio", "input_references", "n", "output_format"];
+        ["resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio", "input_references", "n", "output_format",
+            "mask", "upscale_factor", "image[]"];
 
     internal static Dictionary<string, string[]>? Read(JsonElement model)
     {

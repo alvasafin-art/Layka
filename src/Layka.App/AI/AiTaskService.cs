@@ -61,7 +61,6 @@ public sealed partial class AiTaskService : IAiTaskRunner
             engine = Engines.Profiles.FirstOrDefault(pack => !pack.PaidApi && pack.Binding(operation) != null);
         return engine;
     }
-    public AiOperationState? Operation { get; private set; }
     public ComfyConnectionState ConnectionState { get; private set; }
     public ComfyServerInfo? ServerInfo { get; private set; }
     public ComfyServerCapabilities? ServerCapabilities { get; private set; }
@@ -220,9 +219,13 @@ public sealed partial class AiTaskService : IAiTaskRunner
     public Task RunAsync(IEditorCommandService editor, AiTaskRequest request, CancellationToken cancellationToken = default) =>
         RunAsync(editor, request, null, cancellationToken);
 
-    internal async Task<bool> RunAsync(IEditorCommandService editor, AiTaskRequest request,
+    internal Task<bool> RunAsync(IEditorCommandService editor, AiTaskRequest request,
         Func<bool>? targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null,
-        bool allowTransaction = false)
+        bool allowTransaction = false) => RunQueuedAsync(editor.Session, targetAvailable,
+            token => RunWorkflowAsync(editor, request, targetAvailable, token, expansionFrameUnchanged, allowTransaction), cancellationToken);
+
+    private async Task<bool> RunWorkflowAsync(IEditorCommandService editor, AiTaskRequest request,
+        Func<bool>? targetAvailable, CancellationToken cancellationToken, Func<bool>? expansionFrameUnchanged, bool allowTransaction)
     {
         if (editor.Session.IsInteracting && !((allowTransaction || targetAvailable == null) && editor.Session.IsInTransaction))
             throw new InvalidOperationException("Finish the current interaction before running AI.");
@@ -604,7 +607,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { if (ReferenceEquals(running, linked)) running = null; }
     }
 
-    public void Cancel() => running?.Cancel();
+    public void Cancel() => activeDocumentOperation?.Cancellation?.Cancel();
 
     private static void EnsureTargetAvailable(Func<bool>? targetAvailable, CancellationToken token)
     {

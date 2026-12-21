@@ -10,17 +10,18 @@ namespace Layka.App.AI;
 
 public sealed partial class AiTaskService
 {
-    internal (DirectImageGenerator Generator, ImageApiRate Rate)? LastDirectImageCharge { get; private set; }
-
-    internal async Task<bool> RunDirectImageAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
+    internal Task<bool> RunDirectImageAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
         Func<bool> targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null,
-        bool allowTransaction = false)
+        bool allowTransaction = false) => RunQueuedAsync(editor.Session, targetAvailable,
+            token => RunDirectImageCoreAsync(editor, generator, request, targetAvailable, token, expansionFrameUnchanged, allowTransaction),
+            cancellationToken);
+
+    private async Task<bool> RunDirectImageCoreAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
+        Func<bool> targetAvailable, CancellationToken cancellationToken, Func<bool>? expansionFrameUnchanged, bool allowTransaction)
     {
-        if (running != null) throw new InvalidOperationException("Another AI operation is already running.");
         if (request.Task == AiTaskKind.MatchToScene && request.Scene.MatchMode == SceneMatchMode.ToneAndColor)
         {
-            await RunAsync(editor, request, cancellationToken);
-            return false;
+            return await RunWorkflowAsync(editor, request, targetAvailable, cancellationToken, expansionFrameUnchanged, allowTransaction);
         }
         var selectionTask = request.Task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject;
         var upscale = request.Task == AiTaskKind.Upscale;
@@ -35,6 +36,7 @@ public sealed partial class AiTaskService
             request = request with { Task = generator.Task, ReferenceImages = [], ReferenceImage = null,
                 Settings = request.Settings with { Variants = 1 } };
         }
+        generator = generator with { Task = request.Task };
         var unavailable = generator.Availability(request.Task, request.ReferenceImages.Count + (request.ReferenceImage == null ? 0 : 1));
         if (unavailable != null) throw new InvalidOperationException(unavailable);
         if (request.Settings.Variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
@@ -44,6 +46,8 @@ public sealed partial class AiTaskService
         request = PrepareRequest(target, request);
         var pixelPerfect = PixelPerfect.Enabled(request);
         if (!pixelPerfect) request = PrepareGenericCoordinates(target, request);
+        var initialRevision = target.Revision;
+        var initialSelection = target.Selection;
         var initialState = target.History.CurrentId;
         var initialLayer = target.Document.ActiveLayerId;
         var bounds = target.Document.Bounds;
@@ -65,10 +69,11 @@ public sealed partial class AiTaskService
         {
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
             {
-                await RunDirectSceneAsync(editor, generator, request, targetAvailable, initialState, initialLayer, linked, ReportCharge);
+                await RunDirectSceneAsync(editor, generator, request, () => targetAvailable() && DocumentUnchanged(),
+                    initialState, initialLayer, linked, ReportCharge);
                 return false;
             }
-            if (generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
+            if (generator.IsGeminiInteractions && generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
             {
                 nanoRoute = DirectCapabilityConnection(generator)
                     ?? throw new AiOperationUnavailableException(Locale.T("Add the image API key in AI Settings → Image generation."));
@@ -106,7 +111,7 @@ public sealed partial class AiTaskService
             if (editInputs != null)
             {
                 prompt = editInputs.RegionPromptFor(prompt, request);
-                var nativeMask = modelMask != null && (generator.UsesNativeMask || generator.IsGemini && fill);
+                var nativeMask = modelMask != null && generator.UsesNativeMask;
                 files = await Task.Run(() => editInputs.Encode(prepared!, modelMask, nativeMask, linked.Token), linked.Token);
                 prompt = "Edit the first image. Preserve its framing, proportions and unchanged details. "
                     + (hasReferences ? "Use the following reference images as guidance. " : "")
@@ -142,7 +147,7 @@ public sealed partial class AiTaskService
             }
             var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
                 ?? request.Settings.Values;
-            if (upscale && generator.IsGemini &&
+            if (upscale && generator.IsGeminiInteractions &&
                 NanoBanana.IsAutoResolution(generationSettings.GetValueOrDefault("apiQuality") as string))
                 generationSettings = new Dictionary<string, object?>(generationSettings)
                 {
@@ -155,14 +160,16 @@ public sealed partial class AiTaskService
                 ImageGenerationRoute.RemoteCodex => "Generating through Codex CLI on the ComfyUI server…",
                 _ => "Generating through the image API…"
             };
+            if (modelMask != null && files?.Mask == null)
+                stage = "Editing with a reference mask and local clipping…";
             var outputPixels = 0L;
             var maskPixels = outputMask == null ? 0L : (long)outputMask.Width * outputMask.Height;
             for (var i = 0; i < variants; i++)
             {
-                EnsureTargetAvailable(targetAvailable, linked.Token);
+                EnsureCurrentDocument();
                 Operation = new() { Status = AiOperationStatus.Running, Stage = variants == 1 ? stage : $"{i + 1}/{variants} · {stage}" };
                 StateChanged?.Invoke();
-                if (generator.IsGemini && !selectionTask)
+                if (generator.IsGemini && (decompose || svg || upscale))
                 {
                     if (upscale) files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
                     var width = upscale ? prepared!.SourceImage.Width :
@@ -172,8 +179,8 @@ public sealed partial class AiTaskService
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, generator.HasGeminiProfile || nanoRoute != null ? generationSettings : null,
-                        timeout.Token, progress, draftKey: nanoRoute?.Credential, transport: nanoRoute?.Transport));
+                        width, height, files, generationSettings, timeout.Token, progress,
+                        draftKey: nanoRoute?.Credential, transport: nanoRoute?.Transport ?? NanoBananaTransport, onCharge: ReportCharge));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
                     while (output.Images.Count != 0)
@@ -202,7 +209,7 @@ public sealed partial class AiTaskService
                     {
                         image = await TrackTransfer(linked, progress => Task.Run(() => upscale
                             ? DirectImageUtilities.UpscaleAsync(generator, prepared!.SourceImage, request.Settings.UpscaleFactor, timeout.Token, ReportCharge, progress)
-                            : DirectImageUtilities.SelectAsync(generator, prepared!.SourceImage, timeout.Token, progress), timeout.Token));
+                            : DirectImageUtilities.SelectAsync(generator, prepared!.SourceImage, timeout.Token, progress, ReportCharge), timeout.Token));
                     }
                     catch (OperationCanceledException) when (!linked.IsCancellationRequested)
                     { throw new InvalidOperationException("The selected AI operation timed out."); }
@@ -211,7 +218,7 @@ public sealed partial class AiTaskService
                 {
                     image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
                         editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit,
-                        progress: progress, settings: generationSettings));
+                        progress: progress, settings: generationSettings, transport: NanoBananaTransport));
                     if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image, linked.Token));
                     if (remove && prepared!.SelectionMask is { } removal)
                     {
@@ -231,6 +238,8 @@ public sealed partial class AiTaskService
             Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
             if (!pixelPerfect) await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard, allowTransaction);
+            EnsureCurrentDocument();
+
             var depthScale = target.Document.Depth == ColorDepth.Sixteen ? 4 : 1;
             if (!utility && !pixelPerfect && target.Document.RasterPixels() + outputPixels * depthScale + maskPixels * variants > DocumentLimits.DocumentPixelBudget)
                 throw new InvalidOperationException("These variants exceed the document's raster budget.");
@@ -238,7 +247,7 @@ public sealed partial class AiTaskService
             var hasExpansionFrame = expand && prepared?.ExpansionBounds != null;
             layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
             if (svg)
-                await ApplyNanoBananaSvg(target, svgSource!, remaining, targetAvailable, artboard, linked.Token);
+                await ApplyNanoBananaSvg(target, svgSource!, remaining, () => targetAvailable() && DocumentUnchanged(), artboard, linked.Token);
             else if (decompose)
                 InsertNanoBananaLayers(target, remaining, bounds);
             else if (pixelPerfect)
@@ -284,6 +293,16 @@ public sealed partial class AiTaskService
         {
             foreach (var image in remaining) image.Dispose();
             if (ReferenceEquals(running, linked)) running = null;
+        }
+
+        bool DocumentUnchanged() => target.Revision == initialRevision && target.History.CurrentId == initialState &&
+            target.Document.ActiveLayerId == initialLayer && target.Selection == initialSelection && target.ActiveArtboard?.Id == artboard;
+
+        void EnsureCurrentDocument()
+        {
+            EnsureTargetAvailable(targetAvailable, linked.Token);
+            if (!DocumentUnchanged())
+                throw new InvalidOperationException("The document changed while the image request was in progress.");
         }
     }
 

@@ -15,7 +15,6 @@ internal static class DirectImageUtilities
     internal static readonly Uri FalEndpoint = new("https://fal.run/fal-ai/birefnet/v2");
     internal static readonly string PolzaKeyTarget = UserApiKeys.Target("UpscaleApi", DirectImageGenerator.Endpoint(PolzaAddress));
     internal static readonly string FalKeyTarget = UserApiKeys.Target("SegmentationApi", FalEndpoint);
-    private const string DataPrefix = "data:image/png;base64,";
 
     private static string? ApiKey(bool upscale) =>
         (Settings.Persist ? UserApiKeys.Read(upscale ? PolzaKeyTarget : FalKeyTarget) : null)
@@ -61,7 +60,18 @@ internal static class DirectImageUtilities
             var api = connection.Api;
             var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint)
                 ?? throw new InvalidOperationException("Add the image API key in Connections.");
-            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress);
+            var contract = connection.Contract(AiTaskKind.Upscale)
+                ?? throw new AiOperationUnavailableException("This image API model does not offer upscaling.");
+            if (contract.Protocol == DirectImageProtocol.GeminiInteractions)
+            {
+                var settings = new Dictionary<string, object?> { ["apiQuality"] = factor == 4 ? "4K" : "2K" };
+                using var reply = await connection.RunGeminiAsync(AiTaskKind.Upscale, "", source.Width, source.Height,
+                    new([png]), settings, token, progress, key, onCharge: onCharge, contract: contract);
+                result = reply.TakeFirst();
+            }
+            else
+                result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge,
+                    progress, connection.AdvertisedParameters, contract.Protocol);
         }
         else
             result = await DirectImageApi.Parse(PolzaAddress).UpscaleAsync(ApiKey(upscale: true)!, png, factor, token, progress);
@@ -71,7 +81,7 @@ internal static class DirectImageUtilities
     }
 
     internal static async Task<SKBitmap> SelectAsync(DirectImageGenerator connection, SKBitmap source, CancellationToken token,
-        IProgress<TransferProgress>? progress = null)
+        IProgress<TransferProgress>? progress = null, Action<ImageApiRate>? onCharge = null)
     {
         var png = DirectImageEdit.EncodePng(source);
         using var result = connection.Route == ImageGenerationRoute.LocalCodex
@@ -79,14 +89,27 @@ internal static class DirectImageUtilities
                 string.IsNullOrWhiteSpace(connection.UtilityModel) ? ["i", "-om", input, output]
                     : ["i", "-m", connection.UtilityModel, "-om", input, output], token)
             : connection.UsesConfiguredCutout
-                ? await connection.Api.GenerateAsync(DirectImageGenerator.ReadKey(connection.Api.CredentialEndpoint)
-                    ?? throw new InvalidOperationException("Enter an image API key."), connection.Model,
-                    "Remove the background. Return the original subject on transparent pixels at the exact original dimensions, without moving or rescaling it.",
-                    source.Width, source.Height, new DirectImageFiles([png]), token, progress: progress)
+                ? await CutoutThroughApiAsync(connection, source, png, token, progress, onCharge)
             : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token, progress);
         if (Math.Abs((double)result.Width / result.Height / ((double)source.Width / source.Height) - 1) > 0.025)
             throw new InvalidDataException("The segmentation model returned a mask with a different aspect ratio.");
         return connection.UsesConfiguredCutout ? CutoutMask(result, token) : MaskCoverage(result, token);
+    }
+
+    private static async Task<SKBitmap> CutoutThroughApiAsync(DirectImageGenerator connection, SKBitmap source,
+        byte[] png, CancellationToken token, IProgress<TransferProgress>? progress, Action<ImageApiRate>? onCharge)
+    {
+        const string prompt = "Remove the background. Return the original subject on transparent pixels, without moving or rescaling it.";
+        var options = new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" };
+        if (connection.Contract(connection.Task) is not { IsGemini: true })
+            return await connection.GenerateAsync(prompt, source.Width, source.Height, token, files: new([png]),
+                edit: true, progress: progress, onCharge: onCharge, settings: options);
+
+        using var padded = NanoBanana.Pad(source, out var content);
+        var paddedPng = DirectImageEdit.EncodePng(padded);
+        var output = await connection.GenerateAsync(prompt, padded.Width, padded.Height, token, files: new([paddedPng]),
+            edit: true, progress: progress, onCharge: onCharge, settings: options);
+        return NanoBanana.Unpad(output, content, padded.Info.Size);
     }
 
     internal static SKBitmap CutoutMask(SKBitmap image, CancellationToken token)
@@ -94,7 +117,7 @@ internal static class DirectImageUtilities
         var mask = Pixels.NewMask(image.Width, image.Height);
         try
         {
-            bool transparent = false, foreground = false, grayscale = true;
+            bool transparent = false, foreground = false;
             var pixels = mask.GetPixelSpan();
             for (int y = 0; y < image.Height; y++)
             {
@@ -104,13 +127,11 @@ internal static class DirectImageUtilities
                     var color = image.GetPixel(x, y);
                     transparent |= color.Alpha < 255;
                     foreground |= color.Alpha > 0;
-                    grayscale &= color.Red == color.Green && color.Green == color.Blue;
                     pixels[y * mask.RowBytes + x] = color.Alpha;
                 }
             }
             if (transparent && foreground) { Pixels.Invalidate(mask); return mask; }
-            if (!transparent && grayscale) { mask.Dispose(); return MaskCoverage(image, token); }
-            throw new InvalidDataException("The service did not return a cutout with transparency or a grayscale mask.");
+            throw new InvalidDataException("The service did not return an image with both foreground and transparent background.");
         }
         catch { mask.Dispose(); throw; }
     }
@@ -143,7 +164,7 @@ internal static class DirectImageUtilities
 
     private static async Task<SKBitmap> SelectThroughApiAsync(byte[] png, string key, CancellationToken token, IProgress<TransferProgress>? progress)
     {
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(FalEndpoint) })
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = ComfyServerAddress.UseProxy(FalEndpoint) })
             { MaxResponseContentBufferSize = DirectImageApi.MaximumResponseBytes, Timeout = Timeout.InfiniteTimeSpan };
         var bodyContent = CreateSegmentationBody(png);
         using var request = new HttpRequestMessage(HttpMethod.Post, FalEndpoint)
@@ -152,17 +173,23 @@ internal static class DirectImageUtilities
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Key", key.Trim());
         request.Headers.Add("X-Fal-Store-IO", "0");
-        using var response = await client.SendAsync(request, progress == null
-            ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"The segmentation API request failed (HTTP {(int)response.StatusCode}).");
-        await using var body = await MeasuredHttpContent.ReadResultAsync(response.Content, progress, DirectImageApi.MaximumResponseBytes, token);
-        using var json = await JsonDocument.ParseAsync(body, cancellationToken: token);
-        if (!json.RootElement.TryGetProperty("image", out var image) || !image.TryGetProperty("url", out var url)
-            || url.GetString() is not { } data || !data.StartsWith(DataPrefix, StringComparison.Ordinal))
-            throw new InvalidDataException("The segmentation API returned no PNG mask.");
-        using var stream = new MemoryStream(Convert.FromBase64String(data[DataPrefix.Length..]));
-        return DirectImageGenerator.Decode(stream);
+        using var deadline = DirectImageHttp.StartDeadline(token);
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode)
+                throw await DirectImageHttp.FailureAsync(response, deadline.Token);
+            await using var body = await DirectImageHttp.ReadBoundedAsync(response.Content, progress, DirectImageApi.MaximumResponseBytes, deadline.Token);
+            using var json = await JsonDocument.ParseAsync(body, cancellationToken: deadline.Token);
+            if (!json.RootElement.TryGetProperty("image", out var image) || !image.TryGetProperty("url", out var url)
+                || url.GetString() is not { } data)
+                throw new InvalidDataException("The segmentation API returned no PNG mask.");
+            return await DirectImageHttp.ReadImageAsync(data, FalEndpoint, DirectImageApi.MaximumResponseBytes, progress, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        { throw new InvalidOperationException("The selected AI operation timed out."); }
+        catch (HttpRequestException)
+        { throw new InvalidOperationException("Could not reach the segmentation API or read its response."); }
     }
 
     private static string? FindExecutable(string command, string selectedPath)

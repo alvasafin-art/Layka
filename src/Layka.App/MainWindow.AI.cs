@@ -169,7 +169,7 @@ public sealed partial class MainWindow
         (crop.Left < 0 || crop.Top < 0 || crop.Right > session.Document.Width || crop.Bottom > session.Document.Height);
 
     private bool CanRunAi(AiTaskKind task) =>
-        AiAvailability(task).Available && aiTasks.Operation?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
+        AiAvailability(task).Available && aiTasks.OperationFor(session)?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
 
     private AiTaskAvailability AiAvailability(AiTaskKind task, EditorSession? target = null)
     {
@@ -299,7 +299,7 @@ public sealed partial class MainWindow
                 Locale.Tip(button, $"Variant {i + 1}");
                 Avalonia.Automation.AutomationProperties.SetName(button, Locale.Message($"Variant {i + 1}"));
                 button.Padding = new Thickness(2);
-                button.MinWidth = 28; button.IsEnabled = aiTasks.Operation?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
+                button.MinWidth = 28; button.IsEnabled = aiTasks.OperationFor(session)?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
                 aiVariantStrip.Children.Add(button);
             }
             aiVariantStrip.Children.Add(CompareVariants(session, variants.Id));
@@ -316,7 +316,7 @@ public sealed partial class MainWindow
             !ReferenceEquals(modelListRemote, aiTasks.RemoteImageCatalog))
             RefreshEditorModels();
         if (shownProgress?.Status is AiOperationStatus.Queued or AiOperationStatus.Running &&
-            aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running &&
+            aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running &&
             shownConnection == aiTasks.ConnectionState)
             RefreshAiProgress();
         else RefreshAiUi();
@@ -325,7 +325,7 @@ public sealed partial class MainWindow
 
     private void RefreshAiProgress()
     {
-        var operation = aiTasks.Operation;
+        var operation = aiTasks.OperationFor(session);
         aiInlineRun?.Update(operation, operation?.DirectCharge);
         var active = operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
         var panelOwnsProgress = AiProgressInEditor;
@@ -355,7 +355,7 @@ public sealed partial class MainWindow
             IsVisible = operation.TransferBytes == null || operation.Maximum > 0,
             Minimum = 0, Maximum = operation.Maximum ?? 1, Value = operation.Value ?? 0
         });
-        var cancel = Ui.TextButton("Cancel", aiTasks.Cancel);
+        var cancel = Ui.TextButton("Cancel", () => aiTasks.Cancel(session));
         cancel.MinWidth = 0;
         aiProgressHost.Children.Add(cancel);
     }
@@ -498,7 +498,7 @@ public sealed partial class MainWindow
         ToolTip.SetShowOnDisabled(aiFloatingGenerate, true);
         aiFloatingMore = AiGenerationControls.IconAction(Icons.MoreActions, "AiMore", "More AI operations", () => { });
         aiFloatingMore.Flyout = BuildAiFloatingTaskMenu();
-        aiInlineRun = new AiInlineRun(aiFloatingGenerate, Launch, aiTasks.Cancel, RefreshAiFloatingUi);
+        aiInlineRun = new AiInlineRun(aiFloatingGenerate, Launch, () => aiTasks.Cancel(session), RefreshAiFloatingUi);
         var run = aiInlineRun.View;
         aiConnectModels = Ui.TextButton("Connect models", () => _ = ShowAiSettings(0, operation: EditorTask));
         aiConnectModels.Name = "ConnectAiModels";
@@ -635,7 +635,7 @@ public sealed partial class MainWindow
 
     private bool CanChooseAiOperation(AiTaskKind task)
     {
-        if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return false;
+        if (aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return false;
         // Selectable editor modes can be chosen before the user supplies a selection or prompt.
         return session != null && (IsPanelEdit(task) || task == AiTaskKind.GenerateImage ||
             task == AiTaskKind.Upscale && HasGeminiUpscale()) || CanRunAi(task);
@@ -692,7 +692,7 @@ public sealed partial class MainWindow
         if (aiFloatingMore != null) aiFloatingMore.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingCollapse != null) aiFloatingCollapse.IsVisible = settings.AiFloatingCollapsed && !DockEditorVisible;
         if (!visible && !DockEditorVisible && !editorInToolbar) return;
-        var busy = aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
+        var busy = aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
         aiPixelAlignment.IsEnabled = hasModels && !busy;
         aiFloatingPrompt.IsEnabled = hasModels && !busy;
         if (aiEnhance != null) aiEnhance.IsEnabled = hasModels && !busy;
@@ -721,7 +721,7 @@ public sealed partial class MainWindow
         if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
-        var operation = aiTasks.Operation;
+        var operation = aiTasks.OperationFor(session);
         var status = aiWarning ?? (busy ? operation?.Stage : AiAvailability(task).Reason)
             ?? (direct == null && DockEditorVisible && aiTasks.ConnectionState != ComfyConnectionState.Connected ? "ComfyUI · " + aiTasks.ConnectionState.ToString().ToLowerInvariant() : null) ?? (operation?.Status switch
         {
@@ -738,7 +738,7 @@ public sealed partial class MainWindow
         PartnerPriceEstimate? estimate = null;
         if (aiPriceBadge.IsVisible && directApi)
         {
-            var previous = aiTasks.LastDirectImageCharge;
+            var previous = aiTasks.DirectChargeFor(session);
             var charge = previous is { } last && last.Generator.Task == direct!.Task &&
                 last.Generator.ApiAddress == direct.ApiAddress && last.Generator.Model == direct.Model ? last.Rate : null;
             var catalogRate = ImageOperationModels.ApiRate(settings, direct!);
@@ -1197,7 +1197,7 @@ public sealed partial class MainWindow
                 await Prompts.Alert(this, "AI operation unavailable", reason);
             return;
         }
-        if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running)
+        if (aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running)
         {
             const string message = "Another AI operation is already running.";
             if (assistantSelectionTarget != null) throw new InvalidOperationException(message);
@@ -1210,7 +1210,7 @@ public sealed partial class MainWindow
             var models = PanelModels(task).Where(model => model.Available).ToArray();
             if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
                 PanelChoice(task), models) is not { } selected || session != target ||
-                aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
+                aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
             chosenModel = modelDrafts[modelTask] = selected;
             panelEngine = selected.Engine;
             direct = selected.Direct;

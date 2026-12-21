@@ -15,7 +15,7 @@ using SkiaSharp;
 
 namespace Layka.App.Tests;
 
-public sealed class ImageConnectionTests
+public sealed partial class ImageConnectionTests
 {
     [AvaloniaFact]
     public async Task Configured_API_upscaler_sends_the_model_and_source_and_inserts_the_returned_image()
@@ -38,6 +38,7 @@ public sealed class ImageConnectionTests
             settings.ImageOperationApiModels[AiTaskKind.Upscale] = model;
             settings.ImageApiCatalogs[scope] = new() { [model] = "My upscaler", ["example/image-edit"] = "Image editor" };
             settings.ImageApiUpscalers[scope] = [model];
+            settings.ImageApiParameters[scope] = new() { [model] = new() { ["upscale_factor"] = ["2", "4"], ["size"] = [] } };
             settings = Settings.FromJson(JsonSerializer.Serialize(settings));
             var generator = DirectImageGenerator.For(settings, AiTaskKind.Upscale);
             var choices = ImageOperationModels.DirectChoices(generator, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
@@ -78,7 +79,9 @@ public sealed class ImageConnectionTests
             var multipart = new string(body);
             Assert.Contains(model, multipart);
             Assert.Contains("96x64", multipart);
-            Assert.Contains("image[]", multipart);
+            Assert.Contains("name=image", multipart.Replace("\"", ""));
+            Assert.DoesNotContain("image[]", multipart);
+            Assert.Contains("upscale_factor", multipart);
             Assert.Contains("\u0089PNG", multipart);
             using var pixels = new SKBitmap(96, 64);
             pixels.Erase(SKColors.CornflowerBlue);

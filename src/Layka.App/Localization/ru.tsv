@@ -2187,6 +2187,20 @@ Layka could not read the saved image API key.	Не удалось прочита
 The image API refused the credentials or model access.	API изображений отклонил ключ или доступ к выбранной модели.
 Could not reach the image API or read its response.	Не удалось подключиться к API изображений или прочитать его ответ.
 Enter a prompt to generate an image.	Введите промпт для создания изображения.
+Editing with a reference mask and local clipping…	Правка по маске-референсу с локальным ограничением…
+The image API balance or spending limit is insufficient.	Недостаточно средств или исчерпан лимит расходов API изображений.
+The image provider blocked this request with its content filter.	Провайдер заблокировал запрос фильтром содержимого.
+The image provider rate limit was reached.	Превышен лимит частоты запросов к провайдеру изображений.
+The image API request exceeds the provider's size limit.	Размер запроса превышает лимит провайдера изображений.
+The image API rejected an unsupported or invalid parameter.	API изображений отклонил неподдерживаемый или неверный параметр.
+The image API rejected the request. Check the selected model and image settings.	API изображений отклонил запрос. Проверьте модель и настройки изображения.
+The image provider reported a server error.	Провайдер изображений сообщил об ошибке сервера.
+The image API rejected the request.	API изображений отклонил запрос.
+The document changed while the image request was in the queue.	Документ изменился, пока запрос ожидал в очереди.
+The document changed while the image request was in progress.	Документ изменился во время выполнения запроса.
+This image API model does not offer upscaling. Choose an upscaling model.	Модель не поддерживает увеличение разрешения. Выберите модель для апскейла.
+This image API model does not offer transparent image editing.	Модель не возвращает изображение с прозрачным фоном.
+The image API request timed out.	Истекло время ожидания ответа API изображений.
 The image generator timed out.	Время ожидания генерации истекло.
 Generating through Codex CLI…	Генерация через Codex CLI…
 Generating through the image API…	Генерация через API изображений…

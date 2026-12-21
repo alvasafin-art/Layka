@@ -44,7 +44,7 @@ public sealed partial class MainWindow
     }
 
     private bool ToolbarAiMode => settings.AiToolbar && generationSection?.State.Visible != true;
-    private bool ToolbarBusy => aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
+    private bool ToolbarBusy => aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
     private readonly Dictionary<Control, Border> toolbarSlots = [];
     private readonly StackPanel aiTools = Ui.Row(0);
     private readonly StackPanel aiQuick = Ui.Row(2);
@@ -728,7 +728,7 @@ public sealed partial class MainWindow
         var mask = owner.Selection == null ? null : new WeakReference<SKBitmap>(owner.Selection);
         await RunAi(task, prompt, useInlinePrompt: true, runCount: count, collectVariants: RegionPrompt.Supports(task),
             appendTo: repeat?.Group, sourceLayer: source);
-        if (!sessions.Contains(owner) || owner.Revision == revision || aiTasks.Operation?.Status != AiOperationStatus.Completed) return;
+        if (!sessions.Contains(owner) || owner.Revision == revision || aiTasks.OperationFor(owner)?.Status != AiOperationStatus.Completed) return;
         if (owner.AiVariantGroup is { } group && (group.Id != oldGroup || repeat != null))
         {
             state.HideResults = false;

@@ -128,7 +128,7 @@ internal static class ImageOperationModels
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if (candidate.HasGeminiProfile) yield return DirectChoice(candidate, label, apiName);
+                    if (candidate.Contract(draft.Task) != null) yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
         }
@@ -136,14 +136,11 @@ internal static class ImageOperationModels
         {
             var legacy = api with { ApiModel = "" };
             if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
-            if (apiEnabled && draft.Task == AiTaskKind.ObjectSelection)
-                foreach (var (id, label) in availableApiModels.Where(item => cutouts?.Contains(item.Id) == true))
-                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
-            if (apiEnabled && draft.Task == AiTaskKind.Upscale)
+            if (apiEnabled)
                 foreach (var (id, label) in availableApiModels)
                 {
-                    var candidate = api with { ApiModel = id };
-                    if (candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true)
+                    var candidate = api with { ApiModel = id, DeclaredCutoutModel = cutouts?.Contains(id) == true ? id : null };
+                    if (candidate.Contract(draft.Task) != null)
                         yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
@@ -152,7 +149,7 @@ internal static class ImageOperationModels
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
-            if (candidate.UsesGeminiProtocol && !candidate.IsGemini || cutouts?.Contains(id) == true ||
+            if (candidate.Contract(draft.Task) == null || cutouts?.Contains(id) == true ||
                 candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
