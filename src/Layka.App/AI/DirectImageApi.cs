@@ -31,7 +31,13 @@ internal sealed partial class DirectImageApi
         try { return Parse(address, provider).UsesNativeMask; }
         catch (FormatException) { return false; }
     }
-    internal Uri CredentialEndpoint => Endpoint(edit: false);
+    internal const string BetterTokenGeminiAddress = "https://bettertoken.ai/v1";
+    internal const string BetterTokenGeminiLabel = "BetterToken · Gemini";
+    internal bool IsBetterTokenGemini => format == ImageApiProvider.Gemini && DirectImageProtocols.IsBetterToken(this);
+    internal DirectImageProtocol? RequiredProtocol => IsBetterTokenGemini ? DirectImageProtocol.GeminiContent : null;
+    internal Uri CredentialEndpoint => IsBetterTokenGemini && configuredPath == "/v1"
+        ? new(baseAddress.GetLeftPart(UriPartial.Authority) + "/v1" + GenerationPath)
+        : Endpoint(edit: false);
     internal Uri CatalogEndpoint
     {
         get
@@ -46,7 +52,7 @@ internal sealed partial class DirectImageApi
             };
         }
     }
-    internal string Protocol => format switch
+    internal string Protocol => IsBetterTokenGemini ? BetterTokenGeminiLabel : format switch
     {
         ImageApiProvider.Polza => "Polza Images",
         ImageApiProvider.OpenRouter => "OpenRouter Images",
@@ -103,6 +109,7 @@ internal sealed partial class DirectImageApi
 
     internal DirectImageProtocol PreferredProtocol(string model)
     {
+        if (RequiredProtocol is { } required) return required;
         if (configuredPath.EndsWith(":generateContent", StringComparison.Ordinal)) return DirectImageProtocol.GeminiContent;
         if (configuredPath.EndsWith("/chat/completions", StringComparison.Ordinal)) return DirectImageProtocol.ImageChat;
         return format switch

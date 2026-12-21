@@ -147,6 +147,7 @@ internal static class DirectImageProtocols
             (advertised?.GetValueOrDefault(field) is not { } values ||
                 values.Select(Normalize).Select(OperationAlias).Contains(Operation(task)));
         bool Permits(DirectImageProtocol protocol, bool fallback) =>
+            (api.RequiredProtocol is not { } required || required == protocol) &&
             !Denied(advertised, AdvertisedEndpoints) && (declared == null ? fallback : declared.Contains(protocol));
         bool ImagesMethod(string operation) => advertised?.GetValueOrDefault(AdvertisedEndpoints) is not { } endpoints ||
             endpoints.Select(Normalize).Any(endpoint => Parse(endpoint) == DirectImageProtocol.Images &&

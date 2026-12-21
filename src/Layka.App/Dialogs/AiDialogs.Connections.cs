@@ -466,25 +466,39 @@ public static partial class AiDialogs
             codexName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
             var protocol = new TextBox { IsReadOnly = true, PlaceholderText = Locale.Language == "ru" ? "По адресу API" : "Based on API URL" };
-            var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>().Where(value => value != ImageApiProvider.Polza).ToArray(), apiProvider, value => Locale.T(value switch
+            var providers = new (string Label, ImageApiProvider Provider, string? Address)[]
             {
-                ImageApiProvider.Gemini => "Google Gemini", ImageApiProvider.OpenRouter => "OpenRouter",
-                ImageApiProvider.OpenAiImages => "OpenAI-compatible", _ => "Auto"
-            }), selected =>
+                ("Auto", ImageApiProvider.Automatic, null),
+                ("OpenAI-compatible", ImageApiProvider.OpenAiImages, "https://api.openai.com/v1"),
+                ("OpenRouter", ImageApiProvider.OpenRouter, "https://openrouter.ai/api/v1"),
+                ("Google Gemini", ImageApiProvider.Gemini, "https://" + GeminiImageProfile.Host + "/v1beta"),
+                (DirectImageApi.BetterTokenGeminiLabel, ImageApiProvider.Gemini, DirectImageApi.BetterTokenGeminiAddress)
+            };
+            var selectedProvider = providers.FirstOrDefault(item => item.Provider == apiProvider && item.Address == url.Text?.Trim().TrimEnd('/'));
+            if (selectedProvider.Label == null) selectedProvider = providers.First(item => item.Provider == apiProvider);
+            var providerPicker = Ui.Combo(providers, selectedProvider, item => Locale.T(item.Label), selected =>
             {
-                var previousAddress = ProviderAddress(apiProvider);
-                apiProvider = selected;
-                var suggested = ProviderAddress(selected);
-                if (suggested != null && (string.IsNullOrWhiteSpace(url.Text) || url.Text.TrimEnd('/') == previousAddress) &&
-                    url.Text != suggested)
+                var previousEndpoint = CredentialEndpoint();
+                var previousAddress = selectedProvider.Address;
+                selectedProvider = selected;
+                apiProvider = selected.Provider;
+                if (selected.Address is { } suggested && url.Text != suggested &&
+                    (suggested == DirectImageApi.BetterTokenGeminiAddress || string.IsNullOrWhiteSpace(url.Text) ||
+                        url.Text.TrimEnd('/') == previousAddress))
                 {
-                    key.Text = "";
                     url.Text = suggested;
+                    if (previousEndpoint != CredentialEndpoint()) key.Text = "";
                 }
                 catalog.SelectEndpoint();
                 RefreshFamily();
                 RefreshProtocol();
             }, double.NaN);
+
+            Uri? CredentialEndpoint()
+            {
+                try { return DirectImageApi.Parse(url.Text ?? "", apiProvider).CredentialEndpoint; }
+                catch (FormatException) { return null; }
+            }
             providerPicker.Name = "ImageApiProvider";
             var familyPicker = Ui.Combo(Enum.GetValues<ImageModelFamily>(), modelFamily, value => Locale.T(value switch
             {
@@ -519,7 +533,8 @@ public static partial class AiDialogs
 
             void RefreshFamily()
             {
-                if (modelFamily == ImageModelFamily.NanoBanana3 && NanoBananaModelForConnection() is { } familyModel)
+                if ((modelFamily == ImageModelFamily.NanoBanana3 || IsBetterTokenGemini()) &&
+                    NanoBananaModelForConnection() is { } familyModel)
                 {
                     foreach (var operation in modelOverrides.Where(item => item.Value != familyModel &&
                         item.Value is NanoBanana.Model3 or GeminiImageProfile.GatewayModel).Select(item => item.Key).ToArray())
@@ -771,6 +786,8 @@ public static partial class AiDialogs
         private string DefaultApiModel()
         {
             var known = NanoBananaModelForConnection();
+            if (IsBetterTokenGemini())
+                return catalog.LegacySelection is { Length: > 0 } previous ? previous : known ?? "";
             if (known != null && (modelFamily == ImageModelFamily.NanoBanana3 ||
                 known == NanoBanana.Model3 && catalog.Models.Any(item => item.Id == known)))
                 return known;
@@ -781,7 +798,9 @@ public static partial class AiDialogs
         {
             try
             {
-                return DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider).Provider switch
+                var api = DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider);
+                if (api.IsBetterTokenGemini) return "nano-banana-3";
+                return api.Provider switch
                 {
                     ImageApiProvider.Gemini => NanoBanana.Model3,
                     ImageApiProvider.OpenRouter or ImageApiProvider.Polza => GeminiImageProfile.GatewayModel,
@@ -791,13 +810,11 @@ public static partial class AiDialogs
             catch (FormatException) { return null; }
         }
 
-        private static string? ProviderAddress(ImageApiProvider provider) => provider switch
+        private bool IsBetterTokenGemini()
         {
-            ImageApiProvider.Gemini => "https://" + GeminiImageProfile.Host + "/v1beta",
-            ImageApiProvider.OpenRouter => "https://openrouter.ai/api/v1",
-            ImageApiProvider.OpenAiImages => "https://api.openai.com/v1",
-            _ => null
-        };
+            try { return DirectImageApi.Parse(url.Text ?? "", apiProvider).IsBetterTokenGemini; }
+            catch (FormatException) { return false; }
+        }
 
         private DirectImageGenerator Draft() => new(route, path.Text?.Trim() ?? "", url.Text?.Trim() ?? "", DefaultApiModel())
         { CodexDisplayName = codexName.Text?.Trim() ?? "", CodexLanguageModel = codexLanguageModel,
