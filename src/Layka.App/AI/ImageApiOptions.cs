@@ -16,7 +16,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
     private static readonly string[] FieldNames =
-        ["resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio",
+        ["resolution", "image_resolution", "image_size", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio",
             "input_references", "n", "output_format", "mask", "image"];
 
     internal static Dictionary<string, string[]>? Read(JsonElement model)
@@ -74,7 +74,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return new(new Dictionary<string, string[]>());
     }
 
-    internal string? ResolutionField => new[] { "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
+    internal string? ResolutionField => new[] { "image_size", "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
     internal string? ReasoningField => new[] { "thinking_level", "reasoning_effort" }.FirstOrDefault(fields.ContainsKey);
     internal string[] ResolutionChoices => ResolutionField is { } parameter
         ? Choices(parameter).Where(value => value != "auto").ToArray() : [];

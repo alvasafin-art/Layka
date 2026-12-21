@@ -10,6 +10,7 @@ internal static class ImageApiCatalog
     internal const string ImageInput = "image_input";
     internal const string ImageOutput = "image_output";
     internal const string Operations = "operations";
+    internal const string ConfiguredRoles = "configured_roles";
 
     internal sealed record Model(string Id, string Name, bool? AcceptsImages, Dictionary<string, string[]>? Parameters,
         ImageApiRate? Rate);
@@ -170,15 +171,16 @@ internal static class ImageApiCatalog
         metadata ??= new(StringComparer.Ordinal);
         // The gateway documents native Gemini and Images contracts for these literal aliases.
         metadata.TryAdd(EndpointTypes, ["openai-images", "gemini"]);
-        metadata.TryAdd("resolution", ["1K", "2K", "4K"]);
+        metadata.TryAdd("image_size", ["1K", "2K", "4K"]);
         if (model == "nano-banana-3")
         {
             metadata.TryAdd("background", ["auto", "opaque", "transparent"]);
+            metadata.TryAdd("aspect_ratio", ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"]);
             metadata.TryAdd("mask_protocols", ["gemini"]);
             metadata.TryAdd("transparent_protocols", ["gemini"]);
             metadata.TryAdd("layers_protocols", ["gemini"]);
             metadata.TryAdd("svg_protocols", ["gemini"]);
-            metadata.TryAdd(Operations, ["remove_background"]);
+            metadata.TryAdd(Operations, ["generate", "edit", "remove_background"]);
         }
         return true;
     }

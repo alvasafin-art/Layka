@@ -206,7 +206,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal static Uri Endpoint(string value) => DirectImageApi.Parse(value).CredentialEndpoint;
     internal bool UsesNativeMask => Route == ImageGenerationRoute.DirectApi && Api.UsesNativeMask &&
         (AdvertisedParameters?.ContainsKey("mask") == true ||
-         Api.CredentialEndpoint.IdnHost == "api.openai.com" && Model.StartsWith("gpt-image-", StringComparison.Ordinal));
+         Api.CredentialEndpoint.IdnHost == "api.openai.com" && Model.StartsWith("gpt-image-", StringComparison.Ordinal) ||
+         Connection is null or { Legacy: true } && !ImageApiOptions.HasOptions(AdvertisedParameters));
 
     internal bool SupportsCustomSize => (Model is "gpt-image-2" or "gpt-image-2.5-sunburst" or "gpt-image-2.5-flare"
         or "gpt-image-2.6-sunburst" or "gpt-image-2.6-flare" ||
@@ -262,11 +263,11 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         if (Route == ImageGenerationRoute.LocalCodex)
             return LocalCodex.FindExecutable(CodexPath) != null ? null : "Codex CLI was not found. Select its executable in AI Settings → Image generation.";
         if (string.IsNullOrWhiteSpace(ApiModel)) return "Choose the image model in AI Settings → Image generation.";
-        if (UsesGeminiProtocol && !HasGeminiImageOutput)
-            return "Choose a Gemini model that supports image output.";
         // The provider's live model check runs when the operation starts.
         try
         {
+            if (UsesGeminiProtocol && !HasGeminiImageOutput)
+                return "Choose a Gemini model that supports image output.";
             return string.IsNullOrWhiteSpace(ConnectionKey(Api.CredentialEndpoint))
                 ? "Add the image API key in AI Settings → Image generation." : null;
         }

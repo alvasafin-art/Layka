@@ -259,7 +259,13 @@ internal sealed class ConnectionModelCatalog
         {
             if (model.AcceptsImages == false) generation.Add(model.Id);
             else if (model.AcceptsImages == true) generation.Remove(model.Id);
-            if (model.Parameters != null) parameters[model.Id] = model.Parameters;
+            if (model.Parameters != null)
+            {
+                var refreshed = new Dictionary<string, string[]>(model.Parameters, StringComparer.Ordinal);
+                if (parameters.GetValueOrDefault(model.Id)?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles) is { } roles)
+                    refreshed[ImageApiCatalog.ConfiguredRoles] = roles;
+                parameters[model.Id] = refreshed;
+            }
             if (model.Rate is { } rate) prices[model.Id] = rate;
             if (import && entries.Count < 500 && !entries.Any(entry => entry.Id == model.Id))
             {

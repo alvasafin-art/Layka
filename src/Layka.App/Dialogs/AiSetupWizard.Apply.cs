@@ -375,9 +375,19 @@ internal sealed partial class AiSetupWizard
             if (!s.ImageApiRates.TryGetValue(scope, out var rates)) s.ImageApiRates[scope] = rates = [];
             foreach (var entry in entries)
             {
-                if (discoveredImages.GetValueOrDefault(entry.Id) is not { } model) continue;
-                if (model.Parameters != null) parameters[entry.Id] = model.Parameters;
-                if (model.Rate is { } rate) rates[entry.Id] = rate;
+                if (discoveredImages.GetValueOrDefault(entry.Id) is { } model)
+                {
+                    if (model.Parameters != null) parameters[entry.Id] = model.Parameters;
+                    if (model.Rate is { } rate) rates[entry.Id] = rate;
+                }
+                if (!parameters.TryGetValue(entry.Id, out var fields))
+                    parameters[entry.Id] = fields = new(StringComparer.Ordinal);
+                var roles = new List<string>(4);
+                if (entry.Generates) roles.Add("generate");
+                if (entry.Edits) roles.Add("edit");
+                if (entry.Scales) roles.Add("upscale");
+                if (entry.RemovesBackground) roles.Add("remove_background");
+                fields[ImageApiCatalog.ConfiguredRoles] = roles.ToArray();
             }
             if (TextConfigured)
             {
@@ -413,7 +423,16 @@ internal sealed partial class AiSetupWizard
                         _ => e.Edits
                     }).OrderByDescending(e => e.Id == prior)
                     .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();
-                if (entry == null) continue;
+                if (entry == null)
+                {
+                    if (!ReusingApi && imageConnection is { Legacy: true } &&
+                        s.ImageRouteFor(task) == ImageGenerationRoute.DirectApi && !ImageOperationModels.IsUtility(task))
+                    {
+                        s.ImageOperationApiConnections[task] = connection.Id;
+                        s.ImageOperationApiModels[task] = "";
+                    }
+                    continue;
+                }
                 s.ImageOperationApiConnections[task] = connection.Id;
                 s.ImageOperationApiModels[task] = entry.Id;
                 if (task == AiTaskKind.GenerateImage) s.ImageGenerationApiModel = entry.Id;

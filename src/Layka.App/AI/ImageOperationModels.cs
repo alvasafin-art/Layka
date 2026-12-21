@@ -15,7 +15,7 @@ internal static class ImageOperationModels
 
     internal static int DefaultPriority(string engineId, string? model, bool paid)
     {
-        if (paid && (engineId == "nano-banana-3" || GeminiImageProfile.IsNanoBanana3Model(model))) return 0;
+        if (paid && (engineId == "nano-banana-3" || model == "nano-banana-3" || GeminiImageProfile.IsNanoBanana3Model(model))) return 0;
         if (paid && (engineId == "chatgpt-image-2.5" ||
             model?.Split('/').Last().StartsWith("gpt-image-2.5", StringComparison.OrdinalIgnoreCase) == true)) return 1;
         if (!paid && engineId == IdeogramWorkflow.EngineId) return 2;
@@ -184,7 +184,11 @@ internal static class ImageOperationModels
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
-            if (candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
+            var configuredRoles = candidate.AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
+            var legacyUtilityOnly = configuredRoles == null && candidate.Connection is null or { Legacy: true } &&
+                !candidate.IsNanoBanana3 && (cutouts?.Contains(id) == true || upscalers?.Contains(id) == true);
+            if (configuredRoles?.Contains(draft.Task == AiTaskKind.GenerateImage ? "generate" : "edit") == false ||
+                legacyUtilityOnly || candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);
