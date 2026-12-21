@@ -1342,6 +1342,7 @@ Shift+Alt intersect	Shift+Alt оставляет пересечение
 Shift-click adds a color, Alt-click takes one away. {0} pixels selected.	Shift + щелчок добавляет цвет, Alt + щелчок убирает. Выбрано пикселей: {0}.
 Shift-click draws a line	Shift + щелчок рисует прямую
 Show	Показать
+AI context	Контекст ИИ
 Show AI context bounds after selection	Показывать область контекста ИИ после выделения
 Generations	Генерации
 Selection context padding (%)	Отступ контекста вокруг выделения (%)
@@ -2189,13 +2190,14 @@ Could not reach the image API or read its response.	Не удалось подк
 Enter a prompt to generate an image.	Введите промпт для создания изображения.
 Editing with a reference mask and local clipping…	Правка по маске-референсу с локальным ограничением…
 The API receives the mask as a reference. Layka clips the result to your selection.	API получает маску как референс. Layka ограничит результат выделением.
-Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.	Для маски выберите разрешение 1K или 2K в настройках ИИ.
-Native image masks use a matching 1K or 2K source and mask.	Исходник и маска отправляются в одном размере, 1K или 2K.
+Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.	Для маски выберите 1K или 2K в параметрах генерации.
+For masked edits, choose Auto, 1K or 2K in generation settings.	Для правки по маске выберите «Авто», 1K или 2K в параметрах генерации.
+Native image masks use a matching 1K or 2K source and mask.	Маска и изображение должны быть одного размера — 1K или 2K.
 Editing with a native {0} mask…	Правка с нативной маской {0}…
 This image API model cannot accept a mask for the selected operation.	Модель API не принимает маску для выбранной операции.
 Parameter {0}.	Параметр {0}.
 Allowed values are {0}.	Допустимые значения: {0}.
-The image API balance or spending limit is insufficient.	Недостаточно средств или исчерпан лимит расходов API изображений.
+The image API balance or spending limit is insufficient.	Недостаточно средств или исчерпан лимит. Проверьте баланс сервиса.
 The image provider blocked this request with its content filter.	Провайдер заблокировал запрос фильтром содержимого.
 The image provider rate limit was reached.	Превышен лимит частоты запросов к провайдеру изображений.
 The image API request exceeds the provider's size limit.	Размер запроса превышает лимит провайдера изображений.
@@ -2534,6 +2536,7 @@ Number of variants	Количество вариантов
 2 variants	2 варианта
 3 variants	3 варианта
 Queued	Очередь
+Waiting in queue	В очереди
 Inserting	Вставка
 Stopping	Отмена…
 Failed	Ошибка

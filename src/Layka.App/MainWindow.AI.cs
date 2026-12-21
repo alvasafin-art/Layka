@@ -87,11 +87,7 @@ public sealed partial class MainWindow
     private readonly StackPanel aiActionHost = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
     private readonly StackPanel aiVariantStrip = new() { Orientation = Orientation.Horizontal, Spacing = 4, IsVisible = false };
     private readonly ContentControl aiFloatingVariants = new() { IsVisible = false };
-    private readonly TextBlock aiMaskNotice = new()
-    {
-        Name = "AiMaskNotice", Foreground = Palette.Secondary, FontSize = 11,
-        TextWrapping = TextWrapping.Wrap, IsVisible = false
-    };
+    private (EditorSession Session, AiTaskKind Task)? maskWarning;
     private readonly StackPanel aiProgressHost = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private readonly Canvas aiFloatingLayer = new();
     private readonly Border aiFloatingHost = new()
@@ -192,7 +188,7 @@ public sealed partial class MainWindow
             var reason = direct.Availability(task, references, task == AiTaskKind.GenerativeExpand
                 ? options.ExpansionMode == AiExpansionMode.MaskedRegion : null);
             if (reason == null && direct.MaskResolutionUnavailable(task, options.ExpansionMode, options.ApiResolution, options.ApiQuality, references))
-                reason = "Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.";
+                reason = MaskSizeWarning;
             return reason == null ? AiTaskAvailability.Resolve(target, direct.PromptProfile(), task, CropExpands)
                 : new(task, false, reason);
         }
@@ -350,7 +346,8 @@ public sealed partial class MainWindow
 
     private void AddProgress(AiOperationState operation)
     {
-        var stage = operation.Error ?? operation.Stage ?? operation.Status.ToString();
+        var queued = operation.Status == AiOperationStatus.Queued;
+        var stage = queued ? Locale.T("Waiting in queue") : operation.Error ?? operation.Stage ?? operation.Status.ToString();
         var detail = operation.TransferBytes is { } bytes
             ? " · " + (operation.Value is { } percent ? $"{percent}%" : string.Format(Locale.T("{0:0.0} MB"), bytes / 1_000_000d))
             : operation is { Value: { } step, Maximum: > 0 } ? $" · {step}/{operation.Maximum}"
@@ -362,7 +359,7 @@ public sealed partial class MainWindow
         aiProgressHost.Children.Add(new ProgressBar
         {
             Width = 110, IsIndeterminate = operation.IsIndeterminate,
-            IsVisible = operation.TransferBytes == null || operation.Maximum > 0,
+            IsVisible = !queued && (operation.TransferBytes == null || operation.Maximum > 0),
             Minimum = 0, Maximum = operation.Maximum ?? 1, Value = operation.Value ?? 0
         });
         var cancel = Ui.TextButton("Cancel", () => aiTasks.Cancel(session));
@@ -556,7 +553,7 @@ public sealed partial class MainWindow
         var bar = new AiPromptToolbar(Ui.Row(0, aiEngineCombo), Ui.Row(3, aiFloatingMore, close, run));
         aiFloatingPrompt.HorizontalAlignment = HorizontalAlignment.Stretch;
         return Ui.Column(AiGenerationControls.EditorSpacing, aiFloatingHeader, aiFloatingPrompt, promptRegionList,
-            aiMaskNotice, bar, aiConnectModels, aiReferenceHost, aiFloatingVariants);
+            bar, aiConnectModels, aiReferenceHost, aiFloatingVariants);
     }
 
     private void RefreshEditorModels()
@@ -701,7 +698,11 @@ public sealed partial class MainWindow
         if (aiFloatingHeader != null) aiFloatingHeader.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingMore != null) aiFloatingMore.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingCollapse != null) aiFloatingCollapse.IsVisible = settings.AiFloatingCollapsed && !DockEditorVisible;
-        if (!visible && !DockEditorVisible && !editorInToolbar) return;
+        if (!visible && !DockEditorVisible && !editorInToolbar)
+        {
+            UpdateMaskWarning(task, false);
+            return;
+        }
         var busy = aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
         aiPixelAlignment.IsEnabled = hasModels && !busy;
         aiFloatingPrompt.IsEnabled = hasModels && !busy;
@@ -733,11 +734,9 @@ public sealed partial class MainWindow
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var operation = aiTasks.OperationFor(session);
-        var maskNotice = direct?.MaskNotice(task, fillProfile.ExpansionMode, fillProfile.ApiResolution, fillProfile.ApiQuality,
-            ReferencesFor(session)?.Count ?? 0);
-        aiMaskNotice.IsVisible = expanded && hasModels && !busy && maskNotice != null;
-        aiMaskNotice.Text = maskNotice == null ? "" : Locale.T(maskNotice);
-        var status = aiWarning ?? (busy ? operation?.Stage : availability.Reason ?? maskNotice)
+        UpdateMaskWarning(task, expanded && (!editorInToolbar || aiComposer.IsVisible) && hasModels &&
+            !busy && availability.Reason == MaskSizeWarning);
+        var status = aiWarning ?? (busy ? operation?.Stage : availability.Reason)
             ?? (direct == null && DockEditorVisible && aiTasks.ConnectionState != ComfyConnectionState.Connected ? "ComfyUI · " + aiTasks.ConnectionState.ToString().ToLowerInvariant() : null) ?? (operation?.Status switch
         {
             AiOperationStatus.Queued or AiOperationStatus.Running => operation.Stage ?? "Working…",
@@ -1389,12 +1388,33 @@ public sealed partial class MainWindow
         catch (Exception error) when (assistantSelectionTarget == null) { if (target == session) AiFailed(error.Message); }
     }
 
+    private const string MaskSizeWarning = "For masked edits, choose Auto, 1K or 2K in generation settings.";
+
+    private void UpdateMaskWarning(AiTaskKind task, bool unavailable)
+    {
+        // Only notify on entry. Typing in the prompt must not restart a dismissed warning.
+        if (!unavailable || session == null)
+        {
+            if (maskWarning != null && aiWarning == MaskSizeWarning) ClearAiWarning();
+            maskWarning = null;
+            return;
+        }
+        if (maskWarning == (session, task)) return;
+        maskWarning = (session, task);
+        ShowAiWarning(MaskSizeWarning);
+    }
+
     private void AiFailed(string message)
+    {
+        ShowAiWarning(message);
+        RefreshAiUi();
+    }
+
+    private void ShowAiWarning(string message)
     {
         ClearAiWarning();
         aiWarning = message;
         UpdateStatus();
-        RefreshAiUi();
         aiWarningTimer = DispatcherTimer.RunOnce(() =>
         {
             ClearAiWarning();

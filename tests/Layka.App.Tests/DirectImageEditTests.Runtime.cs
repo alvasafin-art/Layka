@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -18,6 +19,45 @@ namespace Layka.App.Tests;
 
 public sealed partial class DirectImageEditTests
 {
+    [AvaloniaFact]
+    public void Toolbar_run_and_variants_have_the_same_rendered_fill_for_each_interface_accent()
+    {
+        var app = (App)Application.Current!;
+        var previous = (app.CurrentTheme, app.CurrentAccent);
+        var run = Ui.TextButton("Run", () => { });
+        var action = new AiInlineRun(run, _ => { }, () => { }, () => { });
+        var variants = action.View.Children.OfType<Button>().Single(b => b.Name == "AiRunVariants");
+        var host = new Window { Width = 180, Height = 65, Background = Palette.Panel, Content = action.View };
+        try
+        {
+            host.Show();
+            using var pixel = Pixels.NewColor(1, 1);
+            foreach (var theme in Enum.GetValues<EditorTheme>())
+            foreach (var accent in new[] { "neutral", "blue", "mint", "lilac", "terracotta" })
+            foreach (var enabled in new[] { true, false })
+            {
+                app.ApplyTheme(theme, accent);
+                action.Configure(enabled, true, "Run");
+                Screenshots.WaitForCanvas(host);
+                using var frame = host.CaptureRenderedFrame()!;
+                SKColor Fill(Button button)
+                {
+                    var position = button.TranslatePoint(new Point(6, button.Bounds.Height / 2), host)!.Value;
+                    frame.CopyPixels(new PixelRect((int)(position.X * host.RenderScaling), (int)(position.Y * host.RenderScaling), 1, 1),
+                        pixel.GetPixels(), pixel.ByteCount, pixel.RowBytes);
+                    return pixel.GetPixel(0, 0);
+                }
+                Assert.Equal(enabled, variants.IsEnabled);
+                Assert.Equal(Fill(run), Fill(variants));
+            }
+        }
+        finally
+        {
+            host.Close();
+            app.ApplyTheme(previous.CurrentTheme, previous.CurrentAccent);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.Classic, 1380, ColorDepth.Eight, true)]
     [InlineData("en", EditorTheme.LightNeutral, 940, ColorDepth.Sixteen, false)]
@@ -107,13 +147,41 @@ public sealed partial class DirectImageEditTests
             var prefix = $"api-runtime-{language}-{theme}";
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(window, prefix + "-before"));
-            var notice = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<TextBlock>(),
-                item => item.Name == "AiMaskNotice");
-            Assert.True(notice.IsEffectivelyVisible);
-            Assert.Equal(Locale.T("Native image masks use a matching 1K or 2K source and mask."), notice.Text);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), item => item.Name == "AiMaskNotice");
             Assert.True(Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Button>(),
                 item => item.Name == "AiRun").IsEnabled);
 
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            Dispatcher.UIThread.RunJobs();
+            void Press(string name)
+            {
+                window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+            }
+            Press("AiToolsToggle");
+            Press("AiPrimary");
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(field => field.IsEffectivelyVisible);
+            prompt.Text = language == "ru" ? "Перекрась выделенную область в оранжевый" : "Recolor the selected area in orange";
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), item => item.IsEffectivelyVisible && item.Text?.Contains("1K") == true);
+            Assert.True(Screenshots.Save(window, prefix + "-toolbar"));
+            var profile = DirectImageGenerator.For(window.Settings, AiTaskKind.GenerativeFill).OptionsProfileId;
+            var options = window.Settings.OperationFor(profile, AiTaskKind.GenerativeFill);
+            window.Settings.SetOperation(profile, AiTaskKind.GenerativeFill, options with { ApiResolution = "4K", ApiQuality = "4K" });
+            prompt.Text += ".";
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(window, prefix + "-blocked"));
+            var run = window.GetVisualDescendants().OfType<Button>().Single(item => item.Name == "AiRun" && item.IsEffectivelyVisible);
+            Assert.False(run.IsEnabled);
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), item => item.IsEffectivelyVisible &&
+                item.Text?.Contains("1K") == true && item.TranslatePoint(default, window)?.Y < window.Bounds.Height / 2);
+            Assert.Equal(0, called);
+            window.Settings.SetOperation(profile, AiTaskKind.GenerativeFill, options);
+            prompt.Text = prompt.Text.TrimEnd('.');
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(run.IsEnabled);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), item => item.IsEffectivelyVisible && item.Text?.Contains("1K") == true);
             using var reference = Pixels.NewColor(23, 31);
             reference.Erase(SKColors.Bisque);
             await window.AiTasks.RunDirectImageAsync(new EditorCommandService(document), generator,

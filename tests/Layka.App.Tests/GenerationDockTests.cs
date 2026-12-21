@@ -1685,6 +1685,60 @@ public class GenerationDockTests
     }
 
     [AvaloniaFact]
+    public void Toolbar_close_restores_selection_context_while_collapse_keeps_the_manual_task()
+    {
+        var language = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1320, Height = 820 };
+        var owner = EditorSession.NewCanvas(520, 340, SKColors.CornflowerBlue);
+        try
+        {
+            window.Settings.AiShowContextBounds = true;
+            window.Settings.RememberAiPrompts = true;
+            window.Show();
+            window.AddSession(owner);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            owner.SelectRect(new SKRect(180, 120, 320, 235));
+            window.Canvas.Fit();
+            Pump();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiPrimary");
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(field => field.IsEffectivelyVisible);
+            prompt.Text = "Заменить выделение";
+            Pump();
+            Assert.NotNull(window.Canvas.AiContextBounds);
+            void Create()
+            {
+                ClickToolbar(window, "AiOperationChoice");
+                var menu = window.GetVisualDescendants().OfType<MenuFlyoutPresenter>().Single();
+                var create = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Locale.T("AI create")));
+                var at = create.TranslatePoint(new Point(26, create.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
+                Pump();
+                Assert.Empty(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+                Assert.Null(window.Canvas.AiContextBounds);
+            }
+            Create();
+            prompt.Text = "Создать градиент";
+            Pump();
+            foreach (var collapse in new[] { true, false })
+            {
+                ClickToolbar(window, collapse ? "CollapseAiPrompt" : "CloseAiPrompt");
+                Assert.False(prompt.IsEffectivelyVisible);
+                Assert.Equal(!collapse, window.Canvas.AiContextBounds.HasValue);
+                Assert.True(Screenshots.Save(window, collapse ? "ux-toolbar-minimized" : "ux-toolbar-closed"));
+                ClickToolbar(window, "AiPrimary");
+                Assert.Equal("Заменить выделение", prompt.Text);
+                Create();
+                Assert.Equal("Создать градиент", prompt.Text);
+            }
+        }
+        finally { owner.MarkSaved("selection.lk"); window.Close(); Locale.Language = language; }
+    }
+
+    [AvaloniaFact]
     public void Toolbar_blank_canvas_with_a_selection_offers_fill_and_uses_the_same_draft_when_collapsed()
     {
         var window = new MainWindow { Width = 1152, Height = 720 };
