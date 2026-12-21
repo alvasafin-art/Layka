@@ -66,7 +66,9 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
             if (details == null) return;
             Dictionary<string, string[]> fields = advertised == null ? new(StringComparer.Ordinal) : new(advertised, StringComparer.Ordinal);
             foreach (var (field, values) in details)
-                if (values.Length > 0 || !fields.ContainsKey(field)) fields[field] = values;
+                if (values.Length > 0 || !fields.ContainsKey(field) || field == ImageApiCatalog.EndpointTypes ||
+                    field == ImageApiCatalog.Operations || field.EndsWith("_protocols", StringComparison.Ordinal)) fields[field] = values;
+            foreach (var field in fields.GetValueOrDefault(ImageApiOptions.Unsupported) ?? []) fields.Remove(field);
             if (!settings.ImageApiParameters.TryGetValue(scope, out var catalog))
                 settings.ImageApiParameters[scope] = catalog = new(StringComparer.Ordinal);
             catalog[Model] = fields;
@@ -149,7 +151,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
             UtilityModel = settings.SegmentationCliModel
         };
         if (route != ImageGenerationRoute.DirectApi ||
-            ImageOperationModels.IsUtility(modelTask) && settings.ImageOperationApiModels.GetValueOrDefault(modelTask) == "")
+            ImageOperationModels.IsUtility(modelTask) && settings.ImageOperationApiModels.GetValueOrDefault(modelTask) == "" &&
+            !settings.ImageOperationApiConnections.ContainsKey(modelTask))
             return generator;
         return ImageApiConnection.For(settings, modelTask) is { } connection ? generator.OnConnection(connection) :
             generator with { MissingConnection = settings.ImageOperationApiConnections.ContainsKey(modelTask) };
@@ -211,6 +214,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
 
     internal static Uri Endpoint(string value) => DirectImageApi.Parse(value).CredentialEndpoint;
     internal bool UsesNativeMask => Route == ImageGenerationRoute.DirectApi && Api.UsesNativeMask &&
+        !ImageApiOptions.IsDenied(AdvertisedParameters, "mask") &&
+        AdvertisedParameters?.GetValueOrDefault("mask_protocols") is not { Length: 0 } &&
         (AdvertisedParameters?.ContainsKey("mask") == true ||
          Api.CredentialEndpoint.IdnHost == "api.openai.com" && Model.StartsWith("gpt-image-", StringComparison.Ordinal) ||
          Connection is null or { Legacy: true } && !ImageApiOptions.HasOptions(AdvertisedParameters));
@@ -294,8 +299,12 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         try
         {
             if (Route == ImageGenerationRoute.DirectApi &&
-                !ImageModelCapabilities.IsAvailable(this, edit && Task == AiTaskKind.GenerateImage ? AiTaskKind.ImageEdit : Task))
+                (ConnectionDisabled || !ImageModelCapabilities.IsAvailable(this, edit && Task == AiTaskKind.GenerateImage ? AiTaskKind.ImageEdit : Task)))
                 throw new InvalidOperationException("This operation is unavailable for the selected model. Choose another model in AI Settings.");
+            if (Route == ImageGenerationRoute.DirectApi && files?.Mask != null &&
+                (ImageApiOptions.IsDenied(AdvertisedParameters, "mask") ||
+                 AdvertisedParameters?.GetValueOrDefault("mask_protocols") is { Length: 0 }))
+                throw new InvalidOperationException("The selected image transport does not accept a native mask.");
             var gateway = GatewayProfileId != null;
             var (requestWidth, requestHeight) = edit || gateway ? (width, height) : GenerationSize(width, height);
             if (Route == ImageGenerationRoute.LocalCodex)

@@ -3738,3 +3738,26 @@ Delete connection	Удалить подключение
 Assign models on the Operations page.	Назначьте модели на странице «Операции».
 Output format	Формат изображения
 Aspect ratio	Пропорции
+Manage the shared key in the image API connection.	Управляйте общим ключом в подключении API изображений.
+Choose models	Выбрать модели
+Add recommendations	Добавить рекомендации
+Search models	Поиск моделей
+All operations	Все операции
+Image support unspecified	Поддержка изображений не указана
+No matching models. You can add a model by ID.	Совпадений нет. Можно добавить модель по ID.
+Add selected models	Добавить выбранные модели
+{0} selected	Выбрано {0}
+Operation unavailable for this model	Модель не поддерживает эту операцию
+Operation support unspecified	Поддержка операции не указана
+Model no longer listed. Choose another model.	Модели больше нет в каталоге. Выберите другую модель.
+Catalog loaded. Confirmed image models: {0}.	Каталог получен. Подтверждённых графических моделей — {0}.
+This operation is unavailable for the selected model. Choose another model in AI Settings.	Выбранная модель не поддерживает эту операцию. Выберите другую в настройках ИИ.
+The selected image transport does not accept a native mask.	Выбранный формат API не принимает маску.
+The selected upscale factor is unavailable for this model.	Выбранный масштаб недоступен для этой модели.
+The image API returned no separate mask.	API изображений не вернул отдельную маску.
+The segmentation mask dimensions do not match the input image.	Размеры маски не совпадают с размерами исходного изображения.
+Enter the AI Studio model as art://folder/model.	Укажите ID модели AI Studio в формате art://folder/model.
+Guidance scale	Соответствие промпту
+Creativity	Креативность
+Watermark	Водяной знак
+Upscale factor	Масштаб увеличения

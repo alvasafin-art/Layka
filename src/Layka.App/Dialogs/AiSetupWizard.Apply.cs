@@ -120,10 +120,15 @@ internal sealed partial class AiSetupWizard
             var upscalers = ImageOperationModels.ApiUpscalers(settings, generator);
             var cutouts = ImageOperationModels.ApiCutouts(settings, generator);
             foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings, generator))
+            {
+                var parameters = generator.ModelParameters.GetValueOrDefault(generator.CatalogScope)?.GetValueOrDefault(id);
                 entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name,
-                    ImageModelCapabilities.SavedRoles(generator.ModelParameters.GetValueOrDefault(generator.CatalogScope)?
-                        .GetValueOrDefault(id)?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles),
+                    ImageModelCapabilities.SavedRoles(parameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles),
                         generation?.Contains(id) == true, upscalers?.Contains(id) == true, cutouts?.Contains(id) == true)));
+                if (parameters?.ContainsKey(ImageApiCatalog.Discovered) == true)
+                    discoveredImages[id] = new(id, name, parameters.GetValueOrDefault(ImageApiCatalog.ImageInput)?.Contains("true") == true,
+                        parameters, null);
+            }
             if (entries.Count == 0 && !string.IsNullOrWhiteSpace(settings.ImageGenerationApiModel))
                 entries.Add(new Entry(settings.ImageGenerationApiModel, settings.ImageGenerationApiModel, ImageModelRoles.Generate | ImageModelRoles.Edit));
             if (settings.EffectiveEnhancerProvider() == "direct")
@@ -382,7 +387,7 @@ internal sealed partial class AiSetupWizard
             {
                 if (discoveredImages.GetValueOrDefault(entry.Id) is { } model)
                 {
-                    if (model.Parameters != null) parameters[entry.Id] = model.Parameters;
+                    if (model.Parameters != null) parameters[entry.Id] = new(model.Parameters, StringComparer.Ordinal);
                     if (model.Rate is { } rate) rates[entry.Id] = rate;
                 }
                 if (!parameters.TryGetValue(entry.Id, out var fields))

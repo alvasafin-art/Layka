@@ -13,6 +13,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     internal const string ReasoningSetting = "imageApiReasoning";
     internal const string AspectSetting = "imageApiAspect";
     internal const string FormatSetting = "imageApiFormat";
+    internal const string Unsupported = "unsupported_image_parameters";
     internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
     private static readonly string[] FieldNames =
@@ -27,6 +28,10 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         _ = model.TryGetProperty("parameter_schema", out var definition) || model.TryGetProperty("input_schema", out definition);
         if (parameters.ValueKind == JsonValueKind.Undefined && definition.ValueKind == JsonValueKind.Undefined) return null;
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var denied = new HashSet<string>(StringComparer.Ordinal);
+        ReadDenials(parameters);
+        ReadDenials(definition);
+        if (denied.Count > 0) result[Unsupported] = denied.ToArray();
         if (parameters.ValueKind == JsonValueKind.Array)
         {
             foreach (var name in Strings(parameters).Where(FieldNames.Contains)) result[name] = [];
@@ -54,7 +59,23 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             if (scale != null) result["upscale_factor"] = scale.Values;
         }
         return result;
+
+        void ReadDenials(JsonElement node, int depth = 0)
+        {
+            if (depth > 3 || node.ValueKind != JsonValueKind.Object) return;
+            foreach (var field in node.EnumerateObject())
+            {
+                if (field.Name is "properties" or "parameters" or "generation_config") ReadDenials(field.Value, depth + 1);
+                if ((FieldNames.Contains(field.Name) || ImageApiFields.IsKnown(field.Name)) &&
+                    (field.Value.ValueKind == JsonValueKind.False || field.Value.ValueKind == JsonValueKind.Object &&
+                      field.Value.TryGetProperty("supported", out var flag) && flag.ValueKind == JsonValueKind.False))
+                    denied.Add(field.Name);
+            }
+        }
     }
+
+    internal static bool IsDenied(IReadOnlyDictionary<string, string[]>? advertised, string name) =>
+        advertised?.GetValueOrDefault(Unsupported)?.Contains(name) == true;
 
     internal static string[] Strings(JsonElement values) => values.ValueKind == JsonValueKind.Array
         ? values.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String ? value.GetString() : null)
@@ -67,15 +88,19 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
 
     internal static ImageApiOptions For(ImageApiProvider provider, string model, IReadOnlyDictionary<string, string[]>? advertised)
     {
-        if (advertised != null && HasOptions(advertised)) return new(advertised);
+        ImageApiOptions Filter(IReadOnlyDictionary<string, string[]> options) => new(
+            advertised?.ContainsKey(Unsupported) == true
+                ? options.Where(pair => !IsDenied(advertised, pair.Key)).ToDictionary(StringComparer.Ordinal)
+                : options);
+        if (advertised != null && HasOptions(advertised)) return Filter(advertised);
         if (provider == ImageApiProvider.OpenAiImages && model.StartsWith("gpt-image-", StringComparison.Ordinal))
         {
             var quality = model.StartsWith("gpt-image-2.5-", StringComparison.Ordinal) ||
                 model.StartsWith("gpt-image-2.6-", StringComparison.Ordinal) ? Qualities.Concat(["xhigh", "max"]).ToArray() : Qualities;
-            return new(new Dictionary<string, string[]> { ["size"] = [], ["quality"] = quality, ["background"] = Backgrounds });
+            return Filter(new Dictionary<string, string[]> { ["size"] = [], ["quality"] = quality, ["background"] = Backgrounds });
         }
         if (GeminiImageProfile.GatewayEngineId(provider) != null && GeminiImageProfile.IsNanoBanana3Model(model))
-            return new(new Dictionary<string, string[]>
+            return Filter(new Dictionary<string, string[]>
             {
                 [provider == ImageApiProvider.Polza ? "image_resolution" : "resolution"] = NanoBanana.Resolutions(NanoBanana.Model3).ToArray(),
                 ["background"] = Backgrounds, ["aspect_ratio"] = []
@@ -160,7 +185,13 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             var sizes = choices.Select(value => (Value: value, Size: Dimensions(value, 'x')))
                 .Where(size => size.Size.HasValue)
                 .Select(size => (size.Value, W: size.Size!.Value.Width, H: size.Size.Value.Height)).ToArray();
-            if (sizes.Length == 0) return Choices(field).Contains("auto") ? "auto" : null;
+            if (sizes.Length == 0)
+            {
+                var tiersForSize = NanoBanana.OrderResolutionTiers(choices);
+                if (tiersForSize.Length > 0)
+                    return NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3, width, height, tiersForSize);
+                return Choices(field).Contains("auto") ? "auto" : null;
+            }
             return sizes.OrderBy(size => size.W < width || size.H < height)
                 .ThenBy(size => Math.Abs(Math.Log((double)size.W / size.H * height / width)))
                 .ThenBy(size => size.W >= width && size.H >= height ? (long)size.W * size.H : -(long)size.W * size.H)

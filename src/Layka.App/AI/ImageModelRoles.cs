@@ -49,6 +49,11 @@ internal static class ImageModelCapabilities
             fields?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("false") == true) return false;
         if (role != ImageModelRoles.Generate &&
             fields?.GetValueOrDefault(ImageApiCatalog.ImageInput)?.Contains("false") == true) return false;
+        if (fields?.GetValueOrDefault(ImageApiCatalog.EndpointTypes) is { Length: 0 }) return false;
+        if (role == ImageModelRoles.Upscale && ImageApiOptions.IsDenied(fields, "upscale_factor")) return false;
+        var separateMask = MaskOutput(fields);
+        if (role == ImageModelRoles.Cutout && separateMask == null && ImageApiOptions.IsDenied(fields, "background") &&
+            fields?.GetValueOrDefault("transparent_protocols") is null or { Length: 0 }) return false;
         var declared = fields?.GetValueOrDefault(ImageApiCatalog.Operations);
         var known = declared == null ? (ImageModelRoles?)null : ReadRoles(declared);
         if (known.HasValue && !known.Value.HasFlag(role)) return false;
@@ -61,11 +66,14 @@ internal static class ImageModelCapabilities
                 (fields?.ContainsKey("upscale_factor") == true || provider == ImageApiProvider.Polza && known != null) ||
                 fields?.GetValueOrDefault(ImageApiCatalog.EndpointTypes)?.Contains("interactions") == true && known != null
                 ? true : known != null ? false : null,
-            ImageModelRoles.Cutout => fields?.GetValueOrDefault("background")?.Contains("transparent") == true ||
+            ImageModelRoles.Cutout => separateMask != null || fields?.GetValueOrDefault("background")?.Contains("transparent") == true ||
                 fields?.GetValueOrDefault("transparent_protocols")?.Length > 0 || known != null ? true : null,
             _ => false
         };
     }
+
+    internal static string? MaskOutput(IReadOnlyDictionary<string, string[]>? fields) =>
+        fields?.GetValueOrDefault(ImageApiCatalog.MaskOutput)?.FirstOrDefault(value => value is "white_foreground" or "black_foreground");
 
     internal static ImageModelRoles Confirmed(IReadOnlyDictionary<string, string[]>? fields, ImageApiProvider provider)
     {

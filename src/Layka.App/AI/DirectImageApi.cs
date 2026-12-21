@@ -164,13 +164,14 @@ internal sealed class DirectImageApi
             input["model"] = model;
             return JsonContent.Create(input);
         }
-        if (!hasOptions && !input.ContainsKey("size") && (service?.Parameters == null || service.Parameters.Contains("size"))) input["size"] = size;
+        if (!hasOptions && !ImageApiOptions.IsDenied(advertised, "size") && !input.ContainsKey("size") && (service?.Parameters == null || service.Parameters.Contains("size"))) input["size"] = size;
         if (files is not { Images.Count: > 0 })
         {
             input["model"] = model;
-            if (!hasOptions && service?.Parameters?.Contains("n") != false || advertised?.ContainsKey("n") == true) input["n"] = 1;
+            if (!ImageApiOptions.IsDenied(advertised, "n") &&
+                (!hasOptions && service?.Parameters?.Contains("n") != false || advertised?.ContainsKey("n") == true)) input["n"] = 1;
             if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
-            else if (!input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
+            else if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
                 input["output_format"] = "png";
             return JsonContent.Create(input);
         }
@@ -179,7 +180,7 @@ internal sealed class DirectImageApi
         form.Add(new StringContent(model), "model");
         foreach (var (field, value) in input)
             if (value != null) form.Add(new StringContent(value is JsonValue node && node.TryGetValue<string>(out var text) ? text : value.ToJsonString()), field);
-        if (!input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
+        if (!ImageApiOptions.IsDenied(advertised, "output_format") && !input.ContainsKey("output_format") && (!hasOptions && service?.Parameters?.Contains("output_format") != false || advertised?.ContainsKey("output_format") == true))
             form.Add(new StringContent("png"), "output_format");
         for (var i = 0; i < files.Images.Count; i++)
             AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");
@@ -203,24 +204,32 @@ internal sealed class DirectImageApi
         var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nano;
         return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target),
             token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes, transport,
-            ImageApiProviders.Project(ImageApiProviders.Match(CatalogEndpoint), model));
+            ImageApiProviders.Project(ImageApiProviders.Match(CatalogEndpoint), model),
+            settings?.GetValueOrDefault(ImageApiCatalog.MaskOutput) as string);
     }
 
     internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token, IProgress<TransferProgress>? progress = null) =>
         GenerateAsync(key, true, CreateUpscaleBody(png, factor), token, progress: progress);
 
     internal Task<SKBitmap> UpscaleAsync(string key, string model, byte[] png, int factor, int width, int height,
-        CancellationToken token, Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress = null)
+        CancellationToken token, Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress = null,
+        IReadOnlyDictionary<string, string[]>? advertised = null)
     {
         if (format == ImageApiProvider.Polza)
             return GenerateAsync(key, true, CreateUpscaleBody(png, factor, model), token, onCharge, progress);
+        var scale = ImageApiFields.Read(advertised).FirstOrDefault(field => field.Name == "upscale_factor");
+        var selected = factor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (scale != null && scale.Value(selected) == null)
+            throw new InvalidOperationException("The selected upscale factor is unavailable for this model.");
+        var settings = new Dictionary<string, object?> { ["upscale_factor"] = selected,
+            [ImageApiFields.Setting] = new Dictionary<string, string> { ["upscale_factor"] = selected } };
         return GenerateAsync(key, model, $"Upscale the source image by {factor}x to {width}x{height} pixels. Preserve its content and framing.",
-            width, height, new DirectImageFiles([png]), token, onCharge, progress);
+            width, height, new DirectImageFiles([png]), token, onCharge, progress, settings, advertised);
     }
 
     private async Task<SKBitmap> GenerateAsync(string key, bool edit, HttpContent body, CancellationToken token,
         Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
-        int maximumBytes = MaximumResponseBytes, HttpClient? transport = null, string? project = null)
+        int maximumBytes = MaximumResponseBytes, HttpClient? transport = null, string? project = null, string? maskOutput = null)
     {
         var endpoint = Endpoint(edit);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -241,7 +250,7 @@ internal sealed class DirectImageApi
             if (format == ImageApiProvider.Polza && edit)
                 return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress, maximumBytes);
             ReportCharge(json.RootElement, onCharge);
-            return await ReadImageAsync(client, json.RootElement, token, progress, maximumBytes);
+            return await ReadImageAsync(client, json.RootElement, token, progress, maximumBytes, maskOutput);
         }
         catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
         catch (JsonException) { throw new InvalidDataException("The image API returned an invalid image response."); }
@@ -301,7 +310,7 @@ internal sealed class DirectImageApi
     }
 
     private async Task<SKBitmap> ReadImageAsync(HttpClient client, JsonElement response, CancellationToken token,
-        IProgress<TransferProgress>? progress, int maximumBytes)
+        IProgress<TransferProgress>? progress, int maximumBytes, string? maskOutput = null)
     {
         var resultArray = ImageApiProviders.Match(CatalogEndpoint)?.ResultArray;
         if (!TryProperty(response, "data", out var entry) &&
@@ -311,6 +320,22 @@ internal sealed class DirectImageApi
         {
             if (entry.GetArrayLength() != 1) throw new InvalidDataException("The image API did not return exactly one image.");
             entry = entry[0];
+        }
+        if (maskOutput != null)
+        {
+            if (!TryProperty(entry, "mask", out var mask) || mask.ValueKind != JsonValueKind.String || mask.GetString() is not { Length: > 0 } value)
+                throw new InvalidDataException("The image API returned no separate mask.");
+            var comma = value.StartsWith(PngPrefix, StringComparison.Ordinal) ? PngPrefix.Length : 0;
+            if (Uri.TryCreate(value, UriKind.Absolute, out var maskLink) && maskLink.Scheme is "https" or "http")
+            {
+                if (!IsResultAddress(maskLink)) throw new InvalidDataException("The image API returned an unsafe image download address.");
+                using var download = await client.GetAsync(maskLink, HttpCompletionOption.ResponseHeadersRead, token);
+                if (!download.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
+                using var file = await MeasuredHttpContent.ReadResultAsync(download.Content, progress, maximumBytes, token);
+                return DirectImageGenerator.Decode(file, maximumBytes: maximumBytes);
+            }
+            using var stream = new MemoryStream(Convert.FromBase64String(value[comma..]));
+            return DirectImageGenerator.Decode(stream, maximumBytes: maximumBytes);
         }
         if (TryProperty(entry, "b64_json", out var encoded) && encoded.ValueKind == JsonValueKind.String && encoded.GetString() is { Length: > 0 } base64)
         {

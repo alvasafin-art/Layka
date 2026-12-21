@@ -101,12 +101,14 @@ internal static class ImageApiFields
                 if (json.Length <= 8192 && JsonSerializer.Deserialize<ImageApiField>(json) is { } spec &&
                     Allowed.TryGetValue(spec.Name, out var rule) && spec.Container is null or "parameters" or "generation_config" &&
                     (spec.Type == rule.Type || spec.Type == "integer" && rule.Type == "number"))
-                    if (fields.All(field => field.Name != spec.Name)) fields.Add(spec with { Label = rule.Label });
+                    if (!ImageApiOptions.IsDenied(advertised, spec.Name) && fields.All(field => field.Name != spec.Name))
+                        fields.Add(spec with { Label = rule.Label });
             }
             catch (JsonException) { }
         }
         foreach (var (name, rule) in Allowed)
-            if (advertised.TryGetValue(name, out var values) && fields.All(field => field.Name != name))
+            if (!ImageApiOptions.IsDenied(advertised, name) &&
+                advertised.TryGetValue(name, out var values) && fields.All(field => field.Name != name))
                 fields.Add(new(name, rule.Label, rule.Type, values, rule.Min, rule.Max, null, null, null, []));
         return fields.ToArray();
     }

@@ -13,6 +13,7 @@ internal static class ImageApiCatalog
     internal const string ConfiguredRoles = "configured_roles";
     internal const string MissingFromCatalog = "catalog_missing";
     internal const string Discovered = "catalog_discovered";
+    internal const string MaskOutput = "mask_output";
 
     internal sealed record Model(string Id, string Name, bool? AcceptsImages, Dictionary<string, string[]>? Parameters,
         ImageApiRate? Rate)
@@ -155,6 +156,7 @@ internal static class ImageApiCatalog
             input ??= advertised.ContainsKey("input_references");
         if (input != null) parameters[ImageInput] = [input.Value ? "true" : "false"];
         else if (parameters.GetValueOrDefault(ImageInput) is { } knownInput) input = knownInput.Contains("true");
+        foreach (var field in parameters.GetValueOrDefault(ImageApiOptions.Unsupported) ?? []) parameters.Remove(field);
         parameters[Discovered] = ["true"];
         return new(id, String(row, "displayName", "display_name") ??
             (provider == ImageApiProvider.Gemini ? null : String(row, "name")) ?? id,
@@ -173,14 +175,20 @@ internal static class ImageApiCatalog
         var parameters = ImageApiOptions.Read(row);
         var caps = Property(row, "capabilities");
         parameters = Merge(parameters, ImageApiOptions.Read(caps));
+        foreach (var (field, aliases) in new[] { (ImageInput, new[] { "input_modalities", "inputModalities" }),
+            (ImageOutput, new[] { "output_modalities", "outputModalities" }) })
+        {
+            if ((Modality(row, caps, aliases[0], aliases[1]) ?? Boolean(row, caps, field)) is { } supported)
+                (parameters ??= new(StringComparer.Ordinal))[field] = [supported ? "true" : "false"];
+        }
         foreach (var (field, alt) in new[] { (EndpointTypes, "supportedEndpointTypes"), (Operations, "supported_operations"),
             ("mask_protocols", "maskProtocols"), ("transparent_protocols", "transparentProtocols"),
             ("layers_protocols", "layersProtocols"), ("svg_protocols", "svgProtocols") })
         {
             var node = Property(row, field, alt);
-            if (node.ValueKind != JsonValueKind.Array) node = Property(caps, field, alt);
-            if (field == EndpointTypes && node.ValueKind != JsonValueKind.Array) node = Property(row, "endpoints");
-            if (node.ValueKind != JsonValueKind.Array) continue;
+            if (node.ValueKind == JsonValueKind.Undefined) node = Property(caps, field, alt);
+            if (field == EndpointTypes && node.ValueKind == JsonValueKind.Undefined) node = Property(row, "endpoints");
+            if (node.ValueKind is not (JsonValueKind.Array or JsonValueKind.False)) continue;
             var values = ImageApiOptions.Strings(node);
             if (field == Operations) values = values.Select(value => value.Replace('-', '_').ToLowerInvariant() switch
             {
@@ -190,6 +198,14 @@ internal static class ImageApiCatalog
                 _ => value.Replace('-', '_').ToLowerInvariant()
             }).ToArray();
             (parameters ??= new(StringComparer.Ordinal))[field] = values;
+        }
+        var maskOutput = Property(row, MaskOutput);
+        if (maskOutput.ValueKind == JsonValueKind.Undefined) maskOutput = Property(caps, MaskOutput);
+        if (maskOutput.ValueKind != JsonValueKind.Undefined)
+        {
+            string[] declaredMask = maskOutput.ValueKind == JsonValueKind.String ? [maskOutput.GetString()!] : ImageApiOptions.Strings(maskOutput);
+            (parameters ??= new(StringComparer.Ordinal))[MaskOutput] =
+                declaredMask.Where(value => value is "white_foreground" or "black_foreground").Take(1).ToArray();
         }
         return parameters;
     }

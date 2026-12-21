@@ -321,6 +321,124 @@ public sealed class DirectApiSetupTests
     }
 
     [Fact]
+    public async Task Explicit_server_denials_survive_a_saved_profile_and_prevent_paid_requests()
+    {
+        using var server = new Server("/workspace/v1");
+        using var timeout = Timeout();
+        var preset = new ImageApiConnection("deny-fixture", "Test gateway", server.Address, ImageApiProvider.OpenAiImages);
+        var api = preset.Api;
+        var get = ImageApiCatalog.ReadAsync(api, "fixture-only", timeout.Token);
+        await server.Reply("GET /workspace/v1/models", "Authorization", "Bearer fixture-only", """
+            {"data":[{"id":"gpt-image-2","output_modalities":["image"],"image_input":false,
+                "operations":["generate"],"supported_endpoint_types":["openai-images"],"mask_protocols":[],
+                "supported_parameters":{"mask":false,"upscale_factor":false,"quality":{"supported":false},"seed":{"type":"integer"}}}]}
+            """, timeout.Token);
+        var model = Assert.Single(await get);
+        var fields = model.Parameters!;
+        fields[ImageApiCatalog.ConfiguredRoles] = ["generate", "edit", "upscale", "remove_background"];
+        var settings = new Settings { ImageApiConnectionsConfigured = true, ImageApiConnections = [preset] };
+        var scope = preset.CatalogScope(api.CredentialEndpoint);
+        settings.ImageApiCatalogs[scope] = new() { [model.Id] = model.Name };
+        settings.ImageApiParameters[scope] = new() { [model.Id] = fields };
+        foreach (var task in new[] { AiTaskKind.GenerateImage, AiTaskKind.ImageEdit, AiTaskKind.Upscale, AiTaskKind.ObjectSelection })
+        {
+            settings.ImageOperationRoutes[task] = ImageGenerationRoute.DirectApi;
+            settings.ImageOperationApiConnections[task] = preset.Id;
+            settings.ImageOperationApiModels[task] = model.Id;
+        }
+        var dir = Directory.CreateTempSubdirectory("layka-test-denials-");
+        var path = Path.Combine(dir.FullName, "settings.json");
+        var target = preset.KeyTarget(api.CredentialEndpoint);
+        try
+        {
+            Assert.True(settings.SaveTo(path));
+            var restarted = Settings.LoadFrom(path);
+            UserApiKeys.WriteSession(target, "fixture-only");
+            var direct = DirectImageGenerator.For(restarted, AiTaskKind.GenerateImage);
+            Assert.False(direct.UsesNativeMask);
+            Assert.NotNull(direct.Availability(AiTaskKind.GenerateImage, references: 1));
+            Assert.Empty(direct.Options.Choices("quality"));
+            Assert.Equal("seed", Assert.Single(direct.Options.ProviderFields).Name);
+            Assert.Empty(direct.AdvertisedParameters!["mask_protocols"]);
+            Assert.True(ImageApiOptions.IsDenied(direct.AdvertisedParameters, "upscale_factor"));
+            var edit = DirectImageGenerator.For(restarted, AiTaskKind.ImageEdit);
+            var upscale = DirectImageGenerator.For(restarted, AiTaskKind.Upscale);
+            Assert.NotNull(edit.Availability(AiTaskKind.ImageEdit));
+            Assert.NotNull(upscale.Availability(AiTaskKind.Upscale));
+            Assert.NotNull(DirectImageGenerator.For(restarted, AiTaskKind.SelectSubject).Availability(AiTaskKind.SelectSubject));
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => edit.GenerateAsync("fixture", 32, 32,
+                timeout.Token, files: new([Png()], Png()), edit: true));
+            using var bitmap = new SKBitmap(32, 32);
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => DirectImageUtilities.UpscaleAsync(upscale, bitmap, 2, timeout.Token));
+            Assert.False(server.Pending);
+            var post = direct.GenerateAsync("fixture", 32, 32, timeout.Token);
+            var request = await server.Reply("POST /workspace/v1/images/generations", "Authorization", "Bearer fixture-only",
+                $$"""{"data":[{"b64_json":"{{Convert.ToBase64String(Png())}}"}]}""", timeout.Token);
+            Assert.DoesNotContain("unsupported_image_parameters", request);
+            Assert.DoesNotContain("quality", request);
+            using var result = await post;
+            Assert.Equal(SKColors.SteelBlue, result.GetPixel(0, 0));
+        }
+        finally
+        {
+            UserApiKeys.WriteSession(target, null);
+            File.Delete(path);
+            dir.Delete();
+        }
+    }
+
+    [Theory]
+    [InlineData("white_foreground", true)]
+    [InlineData("black_foreground", false)]
+    public async Task Cutout_uses_the_declared_separate_mask_without_requesting_rgba(string polarity, bool whiteForeground)
+    {
+        using var server = new Server("/segmentation/v3");
+        using var timeout = Timeout();
+        var profile = new ImageApiConnection("mask-only", "Mask only gateway", server.Address, ImageApiProvider.OpenAiImages);
+        var api = profile.Api;
+        var lookup = ImageApiCatalog.ReadAsync(api, "mask-fixture", timeout.Token);
+        await server.Reply("GET /segmentation/v3/models", "Authorization", "Bearer mask-fixture", $$"""
+            {"data":[{"id":"segmentor","type":"image","image_input":true,"operations":["remove_background"],
+                "supported_endpoint_types":["openai-images"],"capabilities":{"mask_output":"{{polarity}}"},
+                "supported_parameters":{"background":false} } ] }
+            """, timeout.Token);
+        var model = Assert.Single(await lookup);
+        Assert.True(ImageModelCapabilities.Supports(model.Parameters, api.Provider, ImageModelRoles.Cutout));
+        var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", "", model.Id)
+        {
+            Task = AiTaskKind.ObjectSelection,
+            ModelParameters = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>
+            {
+                [profile.CatalogScope(api.CredentialEndpoint)] = new() { [model.Id] = model.Parameters! }
+            }
+        }.OnConnection(profile);
+        var keyTarget = profile.KeyTarget(api.CredentialEndpoint);
+        try
+        {
+            UserApiKeys.WriteSession(keyTarget, "mask-fixture");
+            Assert.Null(generator.Availability(AiTaskKind.ObjectSelection));
+            Assert.False(generator.UsesNativeMask);
+            using var source = new SKBitmap(32, 32);
+            source.Erase(SKColors.Red);
+            using var stencil = new SKBitmap(32, 32);
+            stencil.Erase(whiteForeground ? SKColors.Black : SKColors.White);
+            stencil.SetPixel(12, 14, whiteForeground ? SKColors.White : SKColors.Black);
+            var mask = Convert.ToBase64String(DirectImageEdit.EncodePng(stencil));
+            var call = DirectImageUtilities.SelectAsync(generator, source, timeout.Token);
+            var request = await server.Reply("POST /segmentation/v3/images/edits", "Authorization", "Bearer mask-fixture",
+                $$"""{"data":[{"mask":"{{mask}}"}]}""", timeout.Token);
+            Assert.DoesNotContain("name=mask_output", request);
+            Assert.DoesNotContain("name=background", request);
+            Assert.Contains("segmentor", request);
+            using var result = await call;
+            Assert.Equal((byte)255, result.GetPixel(12, 14).Alpha);
+            Assert.Equal((byte)0, result.GetPixel(0, 0).Alpha);
+            Assert.False(server.Pending);
+        }
+        finally { UserApiKeys.WriteSession(keyTarget, null); }
+    }
+
+    [Fact]
     public async Task BetterToken_preserves_the_literal_id_and_both_advertised_transports()
     {
         using var client = new HttpClient(new CatalogFixture());
@@ -332,6 +450,8 @@ public sealed class DirectApiSetupTests
         Assert.Equal(["openai-images", "gemini"], model.Parameters![ImageApiCatalog.EndpointTypes]);
         Assert.Equal(["gemini"], model.Parameters["mask_protocols"]);
         Assert.Contains("transparent", model.Parameters["background"]);
+        Assert.False(ImageModelCapabilities.Supports(model.Parameters, ImageApiProvider.OpenAiImages, ImageModelRoles.Upscale));
+        Assert.DoesNotContain("8K", model.Parameters["image_size"]);
     }
 
     [AvaloniaTheory]
@@ -449,6 +569,7 @@ public sealed class DirectApiSetupTests
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         internal string Address { get; }
+        internal bool Pending => listener.Pending();
 
         internal Server(string prefix)
         {

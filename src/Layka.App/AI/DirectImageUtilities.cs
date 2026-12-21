@@ -46,6 +46,7 @@ internal static class DirectImageUtilities
     internal static async Task<SKBitmap> UpscaleAsync(DirectImageGenerator connection, SKBitmap source, int factor, CancellationToken token,
         Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null)
     {
+        RequireConfiguredOperation(connection, AiTaskKind.Upscale);
         if (factor is not (2 or 4)) throw new ArgumentException("Choose an upscale factor of ×2 or ×4.");
         var width = checked(source.Width * factor);
         var height = checked(source.Height * factor);
@@ -61,7 +62,8 @@ internal static class DirectImageUtilities
             var api = connection.Api;
             var key = connection.ConnectionKey(api.CredentialEndpoint)
                 ?? throw new InvalidOperationException("Add the image API key in Connections.");
-            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress);
+            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress,
+                connection.AdvertisedParameters);
         }
         else
             result = await DirectImageApi.Parse(PolzaAddress).UpscaleAsync(ApiKey(upscale: true)!, png, factor, token, progress);
@@ -73,7 +75,12 @@ internal static class DirectImageUtilities
     internal static async Task<SKBitmap> SelectAsync(DirectImageGenerator connection, SKBitmap source, CancellationToken token,
         IProgress<TransferProgress>? progress = null)
     {
+        RequireConfiguredOperation(connection, AiTaskKind.ObjectSelection);
         var png = DirectImageEdit.EncodePng(source);
+        var separateMask = connection.UsesConfiguredCutout ? ImageModelCapabilities.MaskOutput(connection.AdvertisedParameters) : null;
+        var requestOptions = separateMask == null
+            ? new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" }
+            : new Dictionary<string, object?> { [ImageApiCatalog.MaskOutput] = separateMask };
         using var result = connection.Route == ImageGenerationRoute.LocalCodex
             ? await RunCliAsync("rembg", connection.UtilityPath, png, (input, output) =>
                 string.IsNullOrWhiteSpace(connection.UtilityModel) ? ["i", "-om", input, output]
@@ -82,11 +89,25 @@ internal static class DirectImageUtilities
                 ? await connection.GenerateAsync(
                     "Remove the background. Return the original subject on transparent pixels at the exact original dimensions, without moving or rescaling it.",
                     source.Width, source.Height, token, files: new DirectImageFiles([png]), edit: true, progress: progress,
-                    settings: new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" })
+                    settings: requestOptions)
             : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token, progress);
         if (Math.Abs((double)result.Width / result.Height / ((double)source.Width / source.Height) - 1) > 0.025)
             throw new InvalidDataException("The segmentation model returned a mask with a different aspect ratio.");
+        if (separateMask != null)
+        {
+            if (result.Width != source.Width || result.Height != source.Height)
+                throw new InvalidDataException("The segmentation mask dimensions do not match the input image.");
+            return MaskCoverage(result, token, separateMask == "black_foreground");
+        }
         return connection.UsesConfiguredCutout ? CutoutMask(result, token) : MaskCoverage(result, token);
+    }
+
+    private static void RequireConfiguredOperation(DirectImageGenerator connection, AiTaskKind task)
+    {
+        if (connection.Route != ImageGenerationRoute.DirectApi) return;
+        if (connection.ConnectionDisabled || connection.Connection != null && connection.Model.Length == 0 ||
+            connection.Model.Length > 0 && !ImageModelCapabilities.IsAvailable(connection, task))
+            throw new InvalidOperationException("This operation is unavailable for the selected model. Choose another model in AI Settings.");
     }
 
     internal static SKBitmap CutoutMask(SKBitmap image, CancellationToken token)
@@ -115,7 +136,7 @@ internal static class DirectImageUtilities
         catch { mask.Dispose(); throw; }
     }
 
-    internal static SKBitmap MaskCoverage(SKBitmap image, CancellationToken token)
+    internal static SKBitmap MaskCoverage(SKBitmap image, CancellationToken token, bool invert = false)
     {
         var mask = Pixels.NewMask(image.Width, image.Height);
         try
@@ -127,7 +148,8 @@ internal static class DirectImageUtilities
                 for (var x = 0; x < image.Width; x++)
                 {
                     var pixel = image.GetPixel(x, y);
-                    plane[y * mask.RowBytes + x] = (byte)((pixel.Red * 54 + pixel.Green * 183 + pixel.Blue * 19) * pixel.Alpha / (255 * 256));
+                    var intensity = (pixel.Red * 54 + pixel.Green * 183 + pixel.Blue * 19) >> 8;
+                    plane[y * mask.RowBytes + x] = (byte)((invert ? 255 - intensity : intensity) * pixel.Alpha / 255);
                 }
             }
             Pixels.Invalidate(mask);

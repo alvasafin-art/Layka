@@ -36,7 +36,8 @@ internal static class ImageApiModelPicker
     internal static async Task<IReadOnlyList<ImageApiCatalog.Model>?> Show(Window owner, ImageApiProvider provider,
         string service, IEnumerable<ImageApiCatalog.Model> catalog, IReadOnlySet<string> configured)
     {
-        var candidates = catalog.Where(model => !configured.Contains(model.Id) && model.ProducesImages != false)
+        var candidates = catalog.Where(model => !configured.Contains(model.Id) && model.ProducesImages != false &&
+                model.Parameters?.ContainsKey(ImageApiCatalog.MissingFromCatalog) != true)
             .OrderByDescending(model => model.ProducesImages).ThenBy(model => model.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         var chosen = new HashSet<string>(StringComparer.Ordinal);
         var search = SetupInput(new TextBox { Name = "ImageCatalogSearch", PlaceholderText = Locale.T("Search models") });
