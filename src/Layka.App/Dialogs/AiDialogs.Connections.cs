@@ -545,7 +545,8 @@ public static partial class AiDialogs
                 lifetime, images: true, compactSetup: firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
                 savedCutouts: settings.ImageApiCutouts, savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates,
                 savedImageParameters: settings.ImageApiParameters, imageApi: () => ConnectionDraft().Api,
-                catalogScope: endpoint => ConnectionDraft().CatalogScope(endpoint), engines: service.Engines);
+                catalogScope: endpoint => ConnectionDraft().CatalogScope(endpoint), engines: service.Engines,
+                assignedRoles: (_, id) => ImageModelCapabilities.AssignedRoles(settings, ConnectionDraft().Id, id));
             void ForgetKey()
             {
                 forgetKey = true;
@@ -700,7 +701,7 @@ public static partial class AiDialogs
                 (Locale.T("Gemini-compatible"), "", ImageApiProvider.Gemini),
                 (Locale.T("Custom API"), "", ImageApiProvider.Automatic)
             }.Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider))).ToArray();
-            var addressField = StudioSettingsLayout.SetupField("API base URL", StudioSettingsLayout.SetupInput(url));
+            var addressField = StudioSettingsLayout.SetupField(firstRun ? "Base URL" : "API base URL", StudioSettingsLayout.SetupInput(url));
             var editAddress = StudioSettingsLayout.SetupLink("Change API URL", () => addressField.IsVisible = true);
             var servicePicker = new ComboBox { Name = "ImageConnectionService", ItemsSource = presets.Select(item => item.Item1).ToArray() };
             servicePicker.SelectionChanged += (_, _) =>
@@ -719,8 +720,7 @@ public static partial class AiDialogs
             };
             var profileActions = new WrapPanel { ItemSpacing = 8, LineSpacing = 4, Children = { create, remove, enabledToggle } };
             var api = firstRun ? Ui.Column(9, connectionProfile, StudioSettingsLayout.SetupColumns(
-                    StudioSettingsLayout.SetupField("Base URL", StudioSettingsLayout.SetupInput(url)),
-                    StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), billing, catalog.View)
+                    addressField, StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), billing, catalog.View)
                 : Ui.Column(14, profilePicker, profileActions, StudioSettingsLayout.SetupField("Service", StudioSettingsLayout.SetupInput(servicePicker)),
                     StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
                         StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),

@@ -346,7 +346,9 @@ public sealed class AiSetupPreviewTests
             Click("EditApi_1");
             Find<TextBox>("ApiAlias").Text = "Studio 4×";
             Find<TextBox>("ApiId").Text = "studio/detail-4x";
-            Find<ComboBox>("ApiRole").SelectedIndex = 2;
+            Find<CheckBox>("ApiRoleGenerate").IsChecked = false;
+            Find<CheckBox>("ApiRoleEdit").IsChecked = false;
+            Find<CheckBox>("ApiRoleUpscale").IsChecked = true;
             Shot("31-edit-api");
             Click("AddModel");
             Click("Apply_API");

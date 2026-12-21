@@ -50,6 +50,7 @@ internal sealed class ConnectionModelCatalog
     private readonly Dictionary<string, HashSet<string>> savedCutouts, savedUpscalers;
     private readonly Dictionary<string, Dictionary<string, ImageApiRate>> rates;
     private readonly Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> imageParameters;
+    private readonly Func<string, string, ImageModelRoles>? assignedRoles;
     internal IReadOnlySet<string>? GenerationOnly => current == null ? null : generationOnly.GetValueOrDefault(current);
     internal IReadOnlySet<string> Cutouts => current == null ? new HashSet<string>() :
         Entries().Where(row => row.Cutout && !string.IsNullOrWhiteSpace(row.Id)).Select(row => row.Id.Trim()).ToHashSet(StringComparer.Ordinal);
@@ -83,12 +84,14 @@ internal sealed class ConnectionModelCatalog
         Dictionary<string, HashSet<string>>? savedUpscalers = null,
         Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null,
         Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>? savedImageParameters = null,
-        Func<DirectImageApi>? imageApi = null, Func<Uri, string>? catalogScope = null, EngineCatalog? engines = null)
+        Func<DirectImageApi>? imageApi = null, Func<Uri, string>? catalogScope = null, EngineCatalog? engines = null,
+        Func<string, string, ImageModelRoles>? assignedRoles = null)
     {
         this.saved = saved;
         this.imageApi = imageApi;
         this.catalogScope = catalogScope;
         this.engines = engines;
+        this.assignedRoles = assignedRoles;
         this.address = address;
         this.credential = credential;
         this.images = images;
@@ -440,10 +443,15 @@ internal sealed class ConnectionModelCatalog
         {
             var upscalers = savedUpscalers.GetValueOrDefault(current!);
             drafts[current!] = entries = saved.GetValueOrDefault(current!)?
-                .Select(pair => new Entry(pair.Key, pair.Value, ImageModelCapabilities.SavedRoles(
-                    imageParameters.GetValueOrDefault(current!)?.GetValueOrDefault(pair.Key)?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles),
-                    generationOnly.GetValueOrDefault(current!)?.Contains(pair.Key) == true,
-                    upscalers?.Contains(pair.Key) == true, savedCutouts.GetValueOrDefault(current!)?.Contains(pair.Key) == true))).ToList() ?? [];
+                .Select(pair =>
+                {
+                    var configured = imageParameters.GetValueOrDefault(current!)?.GetValueOrDefault(pair.Key)?
+                        .GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
+                    var roles = ImageModelCapabilities.SavedRoles(configured, generationOnly.GetValueOrDefault(current!)?.Contains(pair.Key) == true,
+                        upscalers?.Contains(pair.Key) == true, savedCutouts.GetValueOrDefault(current!)?.Contains(pair.Key) == true);
+                    if (configured == null && assignedRoles != null) roles |= assignedRoles(current!, pair.Key);
+                    return new Entry(pair.Key, pair.Value, roles);
+                }).ToList() ?? [];
             if (current == legacyScope && legacyModel.Length > 0 && !entries.Any(entry => entry.Id == legacyModel))
                 entries.Add(new(legacyModel, ""));
         }

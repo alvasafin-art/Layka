@@ -183,7 +183,8 @@ internal static class ImageApiCatalog
         }
         foreach (var (field, alt) in new[] { (EndpointTypes, "supportedEndpointTypes"), (Operations, "supported_operations"),
             ("mask_protocols", "maskProtocols"), ("transparent_protocols", "transparentProtocols"),
-            ("layers_protocols", "layersProtocols"), ("svg_protocols", "svgProtocols") })
+            ("layers_protocols", "layersProtocols"), ("svg_protocols", "svgProtocols"),
+            ("mask_output_protocols", "maskOutputProtocols") })
         {
             var node = Property(row, field, alt);
             if (node.ValueKind == JsonValueKind.Undefined) node = Property(caps, field, alt);

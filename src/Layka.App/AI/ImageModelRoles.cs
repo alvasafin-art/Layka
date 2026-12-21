@@ -40,6 +40,17 @@ internal static class ImageModelCapabilities
         return ImageModelRoles.Generate | (generationOnly ? ImageModelRoles.None : ImageModelRoles.Edit);
     }
 
+    internal static ImageModelRoles AssignedRoles(Settings settings, string connection, string id)
+    {
+        var roles = ImageModelRoles.None;
+        foreach (var (task, model) in settings.ImageOperationApiModels)
+            if (id == model && (settings.ImageOperationApiConnections.GetValueOrDefault(task) == connection ||
+                connection == ImageApiConnection.LegacyId && !settings.ImageOperationApiConnections.ContainsKey(task)) &&
+                settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
+                roles |= ForTask(task);
+        return roles;
+    }
+
     internal static string[] WriteRoles(ImageModelRoles roles) =>
         RoleFields.Where(option => roles.HasFlag(option.Role)).Select(option => option.Field).ToArray();
 

@@ -122,9 +122,11 @@ internal sealed partial class AiSetupWizard
             foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings, generator))
             {
                 var parameters = generator.ModelParameters.GetValueOrDefault(generator.CatalogScope)?.GetValueOrDefault(id);
-                entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name,
-                    ImageModelCapabilities.SavedRoles(parameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles),
-                        generation?.Contains(id) == true, upscalers?.Contains(id) == true, cutouts?.Contains(id) == true)));
+                var configured = parameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
+                var roles = ImageModelCapabilities.SavedRoles(configured,
+                    generation?.Contains(id) == true, upscalers?.Contains(id) == true, cutouts?.Contains(id) == true);
+                if (configured == null) roles |= ImageModelCapabilities.AssignedRoles(settings, imageConnection.Id, id);
+                entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name, roles));
                 if (parameters?.ContainsKey(ImageApiCatalog.Discovered) == true)
                     discoveredImages[id] = new(id, name, parameters.GetValueOrDefault(ImageApiCatalog.ImageInput)?.Contains("true") == true,
                         parameters, null);

@@ -108,6 +108,27 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return new(new Dictionary<string, string[]>());
     }
 
+    internal static ImageApiOptions ForTask(ImageApiProvider provider, string model,
+        IReadOnlyDictionary<string, string[]>? advertised, AiTaskKind task)
+    {
+        var options = For(provider, model, advertised);
+        var endpoints = advertised?.GetValueOrDefault(ImageApiCatalog.EndpointTypes);
+        if (endpoints is { Length: > 0 } && endpoints.All(endpoint => endpoint is "image-chat" or "chat-completions" or "openai-chat"))
+            return new(new Dictionary<string, string[]>());
+        if (task is not (AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand) ||
+            advertised?.GetValueOrDefault("mask_protocols")?.Contains("gemini") != true ||
+            options.ResolutionField is not { } resolution) return options;
+        return options.WithMaskResolution(resolution);
+    }
+
+    private ImageApiOptions WithMaskResolution(string field)
+    {
+        var sizes = Choices(field).Where(GeminiImageProfile.MaskSizes.Contains).ToArray();
+        var scoped = new Dictionary<string, string[]>(fields, StringComparer.Ordinal)
+            { [field] = sizes.Length > 0 ? sizes : GeminiImageProfile.MaskSizes };
+        return new(scoped);
+    }
+
     internal ImageApiField[] ProviderFields => ImageApiFields.Read(fields);
     internal string? ResolutionField => new[] { "image_size", "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
     internal string? ReasoningField => new[] { "thinking_level", "reasoning_effort" }.FirstOrDefault(fields.ContainsKey);

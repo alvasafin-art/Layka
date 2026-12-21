@@ -7,7 +7,7 @@ namespace Layka.App.AI;
 
 public enum ImageGenerationRoute { ComfyWorkflow, LocalCodex, DirectApi, BuiltIn, RemoteCodex }
 
-internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string CodexPath, string ApiAddress, string ApiModel)
+internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, string CodexPath, string ApiAddress, string ApiModel)
 {
     internal static readonly AiTaskKind[] Operations = Enum.GetValues<AiTaskKind>().Where(task => task != AiTaskKind.SelectSubject).ToArray();
     internal static readonly ImageGenerationRoute[] Connections = [ImageGenerationRoute.ComfyWorkflow, ImageGenerationRoute.LocalCodex,
@@ -23,62 +23,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal string RemoteReasoningEffort { get; init; } = "default";
     internal ImageApiProvider ApiProvider { get; init; }
     internal ImageModelFamily ModelFamily { get; init; }
-    internal ImageApiConnection? Connection { get; init; }
-    internal bool MissingConnection { get; init; }
-    internal string CatalogScope
-    {
-        get
-        {
-            var endpoint = DirectImageApi.Parse(ApiAddress, ApiProvider).CredentialEndpoint;
-            return Connection?.CatalogScope(endpoint) ?? endpoint.AbsoluteUri;
-        }
-    }
-    internal bool ConnectionDisabled => MissingConnection || Connection?.Enabled == false;
-    internal string? ConnectionKey(Uri endpoint) => MissingConnection ? null : Connection is { } connection
-        ? connection.ReadKey(connection.Api.CredentialEndpoint) : ReadKey(endpoint);
-    internal IReadOnlyDictionary<string, Dictionary<string, Dictionary<string, string[]>>> ModelParameters { get; init; } =
-        new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>();
-
-    internal IReadOnlyDictionary<string, string[]>? AdvertisedParameters
-    {
-        get
-        {
-            try { return ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model); }
-            catch (FormatException) { return null; }
-        }
-    }
-
     internal ImageApiOptions Options => ImageApiOptions.For(Api.Provider, Model, AdvertisedParameters);
-
-    internal async Task RefreshModelParametersAsync(Settings settings, CancellationToken token)
-    {
-        if (Route != ImageGenerationRoute.DirectApi || ConnectionDisabled || Model.Length == 0) return;
-        try
-        {
-            var api = Api;
-            var scope = CatalogScope;
-            var advertised = AdvertisedParameters;
-            if (ConnectionKey(api.CredentialEndpoint) is not { Length: > 0 } key) return;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
-            var details = await ImageApiCatalog.ReadDetailsAsync(api, Model, key, timeout.Token);
-            token.ThrowIfCancellationRequested();
-            if (details == null) return;
-            Dictionary<string, string[]> fields = advertised == null ? new(StringComparer.Ordinal) : new(advertised, StringComparer.Ordinal);
-            foreach (var (field, values) in details)
-                if (values.Length > 0 || !fields.ContainsKey(field) || field == ImageApiCatalog.EndpointTypes ||
-                    field == ImageApiCatalog.Operations || field.EndsWith("_protocols", StringComparison.Ordinal)) fields[field] = values;
-            foreach (var field in fields.GetValueOrDefault(ImageApiOptions.Unsupported) ?? []) fields.Remove(field);
-            if (!settings.ImageApiParameters.TryGetValue(scope, out var catalog))
-                settings.ImageApiParameters[scope] = catalog = new(StringComparer.Ordinal);
-            catalog[Model] = fields;
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException or
-            FormatException or InvalidOperationException or OperationCanceledException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        {
-            // Keep the protocol defaults when a provider has no compatible catalog.
-        }
-    }
 
     internal string Model => Route switch
     {
@@ -89,11 +34,18 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal bool UsesConfiguredCutout => Task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool UsesConfiguredUpscaler => Task == AiTaskKind.Upscale && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool IsGemini => IsNanoBanana3 && UsesGeminiProtocol;
-    internal bool HasGeminiImageOutput => IsGemini || ImageApiCatalog.IsDocumentedGeminiImage(Model) ||
-        AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("true") == true;
-    internal bool UsesGeminiProtocol => ApiProvider == ImageApiProvider.Gemini ||
-        ApiProvider == ImageApiProvider.Automatic && Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) &&
-        GeminiImageProfile.IsNativeAddress(address);
+    internal bool HasGeminiImageOutput => AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("false") != true &&
+        (IsGemini || ImageApiCatalog.IsDocumentedGeminiImage(Model) ||
+         AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("true") == true ||
+         AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles)?.Length > 0);
+    internal bool UsesGeminiProtocol
+    {
+        get
+        {
+            try { return Api.Provider == ImageApiProvider.Gemini; }
+            catch (FormatException) { return false; }
+        }
+    }
     internal bool HasGeminiProfile => IsGemini && ModelFamily != ImageModelFamily.Basic;
     internal bool IsNanoBanana3 => Route == ImageGenerationRoute.DirectApi &&
         GeminiImageProfile.IsNanoBanana3Model(Model);
@@ -118,10 +70,6 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         _ when HasGeminiProfile => GeminiImageProfile.EngineId,
         _ => GatewayProfileId ?? "direct-api-image"
     };
-    internal string OptionsProfileId => Connection is { Legacy: false }
-        ? $"direct-api-image:{CatalogScope}:{Model}" : Id == "direct-api-image"
-        ? $"{Id}:{ApiProvider}:{ApiAddress.Trim().TrimEnd('/')}:{Model}" : Id;
-
     internal const string CodexImageName = "GPT Image CLI";
     internal string Label => Task switch
     {
@@ -131,50 +79,6 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         _ when Route == ImageGenerationRoute.RemoteCodex => CodexImageName,
         _ => Model.Length > 0 ? $"{Model} · API" : "Direct image API"
     };
-
-    internal static DirectImageGenerator From(Settings settings) =>
-        new(settings.ImageGenerationRoute, settings.ImageGenerationCodexPath, settings.ImageGenerationApiUrl, settings.ImageGenerationApiModel)
-        { CodexDisplayName = settings.ImageCodexDisplayName, CodexLanguageModel = settings.ImageCodexLanguageModel,
-            CodexReasoningEffort = settings.ImageCodexReasoningEffort, ComfyServer = settings.ComfyServerUrl,
-            RemoteLanguageModel = settings.ImageRemoteCodexModel, RemoteReasoningEffort = settings.ImageRemoteCodexEffort,
-            ApiProvider = settings.ImageApiProvider, ModelFamily = settings.ImageModelFamily, ModelParameters = settings.ImageApiParameters };
-
-    internal static DirectImageGenerator For(Settings settings, AiTaskKind task)
-    {
-        var modelTask = ImageOperationModels.ModelTask(task);
-        var route = settings.ImageRouteFor(modelTask);
-        var generator = From(settings) with
-        {
-            Task = task, Route = route,
-            ApiModel = settings.ImageOperationApiModels.GetValueOrDefault(modelTask) ?? DefaultApiModel(settings, modelTask),
-            UtilityPath = task == AiTaskKind.Upscale ? settings.UpscaleCliPath : settings.SegmentationCliPath,
-            UtilityModel = settings.SegmentationCliModel
-        };
-        if (route != ImageGenerationRoute.DirectApi ||
-            ImageOperationModels.IsUtility(modelTask) && settings.ImageOperationApiModels.GetValueOrDefault(modelTask) == "" &&
-            !settings.ImageOperationApiConnections.ContainsKey(modelTask))
-            return generator;
-        return ImageApiConnection.For(settings, modelTask) is { } connection ? generator.OnConnection(connection) :
-            generator with { MissingConnection = settings.ImageOperationApiConnections.ContainsKey(modelTask) };
-    }
-
-    internal DirectImageGenerator OnConnection(ImageApiConnection connection) => this with
-    {
-        Connection = connection, MissingConnection = false, ApiAddress = connection.Address,
-        ApiProvider = connection.Provider, ModelFamily = connection.ModelFamily
-    };
-
-    private static string DefaultApiModel(Settings settings, AiTaskKind task)
-    {
-        var editingModel = settings.ImageOperationApiModels.GetValueOrDefault(AiTaskKind.ImageEdit) ?? settings.ImageGenerationApiModel;
-        if (GeminiImageProfile.IsSpecialOperation(task) && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
-        {
-            if (editingModel is NanoBanana.Model3 or GeminiImageProfile.GatewayModel) return editingModel;
-            if (task == AiTaskKind.Upscale && From(settings).UsesGeminiProtocol && settings.ImageModelFamily != ImageModelFamily.Basic)
-                return NanoBanana.Model3;
-        }
-        return ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel;
-    }
 
     internal EngineProfile PromptProfile() => new()
     {

@@ -94,6 +94,15 @@ jobs:
           path: artifacts/screenshots/
           if-no-files-found: ignore
 
+      - name: Upload Direct API setup screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-api-setup-windows
+          path: artifacts/screenshots/direct-*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
   packaging:
     runs-on: ubuntu-22.04
     steps:

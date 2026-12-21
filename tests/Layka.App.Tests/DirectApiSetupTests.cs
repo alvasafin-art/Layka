@@ -299,6 +299,18 @@ public sealed class DirectApiSetupTests
             await WaitFor(() => !window.IsVisible);
             Assert.Equal("nano-banana-3", DirectImageGenerator.For(settings, AiTaskKind.GenerateImage).Model);
             Assert.Equal("nano-banana-3", DirectImageGenerator.For(settings, AiTaskKind.ImageEdit).Model);
+            var reopened = new AiSetupWizard(settings, engine, null);
+            reopened.LoadInventory([]);
+            var reopenedWindow = reopened.CreateWindow();
+            try
+            {
+                reopenedWindow.Show();
+                reopenedWindow.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Start_api")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(Screenshots.Save(reopenedWindow, $"direct-setup-{language}-{theme}-reopen"));
+            }
+            finally { reopenedWindow.Close(); }
         }
         finally
         {
@@ -452,6 +464,8 @@ public sealed class DirectApiSetupTests
         Assert.Contains("transparent", model.Parameters["background"]);
         Assert.False(ImageModelCapabilities.Supports(model.Parameters, ImageApiProvider.OpenAiImages, ImageModelRoles.Upscale));
         Assert.DoesNotContain("8K", model.Parameters["image_size"]);
+        Assert.Equal(["1K", "2K"], ImageApiOptions.ForTask(ImageApiProvider.OpenAiImages, model.Id, model.Parameters,
+            AiTaskKind.GenerativeFill).ResolutionChoices);
     }
 
     [AvaloniaTheory]
@@ -477,11 +491,17 @@ public sealed class DirectApiSetupTests
         settings.ImageApiCatalogs[firstScope] = new() { [NanoBanana.Model3] = "Nano Banana 3" };
         settings.ImageApiCutouts[firstScope] = [NanoBanana.Model3];
         settings.ImageApiUpscalers[firstScope] = [NanoBanana.Model3];
-        settings.ImageApiCatalogs[secondScope] = new() { ["studio-image"] = "Studio Image" };
+        settings.ImageApiCatalogs[secondScope] = new() { ["studio-image"] = "Studio Image", ["generate-only"] = "Generation only" };
         settings.ImageApiParameters[secondScope] = new() { ["studio-image"] = new()
         {
             ["size"] = ["640x640", "1024x768"], ["quality"] = ["draft", "fine"],
-            ["output_format"] = ["png", "webp"], ["background"] = ["opaque"]
+            ["output_format"] = ["png", "webp"], ["background"] = ["opaque"],
+            [ImageApiFields.Schema] = [JsonSerializer.Serialize(
+                new ImageApiField("seed", "Seed", "integer", [], 0, 1000000, 1, "42", null, ["generate"]))]
+        }, ["generate-only"] = new()
+        {
+            [ImageApiCatalog.ImageOutput] = ["true"], [ImageApiCatalog.ImageInput] = ["false"],
+            [ImageApiCatalog.Operations] = ["generate"], [ImageApiCatalog.ConfiguredRoles] = ["generate"]
         } };
         var firstKey = first.KeyTarget(first.Api.CredentialEndpoint);
         var secondKey = second.KeyTarget(second.Api.CredentialEndpoint);
@@ -504,6 +524,13 @@ public sealed class DirectApiSetupTests
             Dispatcher.UIThread.RunJobs();
             Assert.True(string.IsNullOrEmpty(Find<TextBox>(dialog, "ImageApiKey").Text));
             Assert.True(Screenshots.Save(dialog, $"direct-profiles-{language}-{theme}"));
+            profiles.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains(dialog.GetVisualDescendants().OfType<CheckBox>(),
+                box => box.Name == "CatalogRoleEdit" && !box.IsEnabled && box.IsChecked == false);
+            Assert.True(Screenshots.Save(dialog, $"direct-unavailable-{language}-{theme}"));
+            profiles.SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
             Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 6;
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(first.Id, DirectImageGenerator.For(settings, AiTaskKind.SelectSubject).Connection?.Id);
