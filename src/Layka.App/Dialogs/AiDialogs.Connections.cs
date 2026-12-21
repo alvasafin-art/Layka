@@ -330,8 +330,13 @@ public static partial class AiDialogs
         {
             Name = displayName.Text?.Trim() ?? "", Address = url.Text?.Trim() ?? "", Provider = apiProvider,
             ModelFamily = modelFamily, Legacy = activeConnection.Legacy &&
-                url.Text?.Trim() == activeConnection.Address && apiProvider == activeConnection.Provider
+                url.Text?.Trim() == activeConnection.Address && (apiProvider == activeConnection.Provider ||
+                    activeConnection.Address.TrimEnd('/') == DirectImageApi.BetterTokenGeminiAddress &&
+                    IsBetterTokenFormat(activeConnection.Provider) && IsBetterTokenFormat(apiProvider))
         };
+
+        private static bool IsBetterTokenFormat(ImageApiProvider provider) =>
+            provider is ImageApiProvider.Automatic or ImageApiProvider.Gemini or ImageApiProvider.OpenAiImages;
 
         private void RememberConnection()
         {
@@ -342,7 +347,8 @@ public static partial class AiDialogs
             if (previous.Address.Length > 0 && (previous.Address != edited.Address || previous.Provider != edited.Provider))
             {
                 bool changed;
-                try { changed = previous.Api.Provider != edited.Api.Provider || previous.Api.CredentialEndpoint != edited.Api.CredentialEndpoint; }
+                try { changed = previous.Api.CredentialEndpoint != edited.Api.CredentialEndpoint ||
+                    previous.Api.Provider != edited.Api.Provider && !(previous.Legacy && edited.Legacy); }
                 catch (FormatException) { changed = true; }
                 if (changed)
                     foreach (var task in operationConnections.Where(item => item.Value == edited.Id).Select(item => item.Key))
@@ -732,15 +738,21 @@ public static partial class AiDialogs
             {
                 if (syncingService || servicePicker.SelectedIndex < 0) return;
                 var preset = presets[servicePicker.SelectedIndex];
-                key.Text = "";
-                forgetKey = false;
+                var sameGateway = preset.Item2 == DirectImageApi.BetterTokenGeminiAddress &&
+                    url.Text?.TrimEnd('/') == preset.Item2 && IsBetterTokenFormat(apiProvider);
+                var retained = sameGateway ? key.Text : "";
+                var forgotten = sameGateway && forgetKey;
                 switchingConnection = true;
                 providerPicker.SelectedIndex = (int)preset.Item3;
                 displayName.Text = preset.Item2.Length > 0 ? preset.Item1 : "";
                 url.Text = preset.Item2;
                 PreventKeyTransfer();
                 switchingConnection = false;
+                key.Text = retained;
+                forgetKey = forgotten;
                 catalog.SelectEndpoint();
+                if (preset.Item1 == DirectImageApi.BetterTokenGeminiLabel)
+                    catalog.AddKnownModel("nano-banana-3", "Nano Banana 3");
                 addressField.IsVisible = preset.Item2.Length == 0;
                 editAddress.IsVisible = !addressField.IsVisible;
                 RefreshProtocol();
@@ -1056,7 +1068,9 @@ public static partial class AiDialogs
         {
             try
             {
-                return DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider).Provider switch
+                var api = DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider);
+                if (api.IsBetterTokenGemini) return "nano-banana-3";
+                return api.Provider switch
                 {
                     ImageApiProvider.Gemini => NanoBanana.Model3,
                     ImageApiProvider.OpenRouter or ImageApiProvider.Polza => GeminiImageProfile.GatewayModel,

@@ -22,7 +22,16 @@ internal sealed partial record DirectImageGenerator
     {
         get
         {
-            try { return ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model); }
+            try
+            {
+                var metadata = ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model);
+                var defaults = ImageApiProviders.Describe(Api, Model);
+                if (defaults == null) return metadata;
+                if (metadata != null)
+                    foreach (var (name, values) in metadata) defaults[name] = values;
+                foreach (var denied in defaults.GetValueOrDefault(ImageApiOptions.Unsupported) ?? []) defaults.Remove(denied);
+                return defaults;
+            }
             catch (FormatException) { return null; }
         }
     }

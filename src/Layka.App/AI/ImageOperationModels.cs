@@ -156,8 +156,7 @@ internal static class ImageOperationModels
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if (candidate.HasGeminiProfile && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
-                        yield return DirectChoice(candidate, label, apiName);
+                    if (candidate.Contract(draft.Task) != null) yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
         }
@@ -165,19 +164,11 @@ internal static class ImageOperationModels
         {
             var legacy = api with { ApiModel = "" };
             if (draft.Connection == null && legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
-            if (apiEnabled && draft.Task == AiTaskKind.ObjectSelection)
+            if (apiEnabled)
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if ((cutouts?.Contains(id) == true || candidate.HasGeminiProfile) && ImageModelCapabilities.IsAvailable(candidate, draft.Task))
-                        yield return DirectChoice(candidate, label, apiName);
-                }
-            if (apiEnabled && draft.Task == AiTaskKind.Upscale)
-                foreach (var (id, label) in availableApiModels)
-                {
-                    var candidate = api with { ApiModel = id };
-                    if ((candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true) &&
-                        ImageModelCapabilities.IsAvailable(candidate, draft.Task))
+                    if (candidate.Contract(draft.Task) != null)
                         yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
@@ -189,8 +180,7 @@ internal static class ImageOperationModels
             var configuredRoles = candidate.AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
             var legacyUtilityOnly = configuredRoles == null && candidate.Connection is null or { Legacy: true } &&
                 !candidate.IsNanoBanana3 && (cutouts?.Contains(id) == true || upscalers?.Contains(id) == true);
-            if (!ImageModelCapabilities.IsAvailable(candidate, draft.Task) ||
-                legacyUtilityOnly || candidate.UsesGeminiProtocol && !candidate.HasGeminiImageOutput ||
+            if (candidate.Contract(draft.Task) == null || legacyUtilityOnly ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);

@@ -69,7 +69,16 @@ jobs:
 
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # Avoid running both Skia-heavy test hosts at the same time on one runner.
         run: dotnet test tests/Layka.App.Tests/Layka.App.Tests.csproj --configuration Release --no-build -m:1
+
+      - name: Upload direct image API screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-image-api-linux
+          path: artifacts/screenshots/api-runtime-*.png
+          if-no-files-found: ignore
 
       # Screenshots are how a UI regression is inspected without a display, so they are worth
       # keeping when something failed.
@@ -137,6 +146,23 @@ jobs:
 
       - name: Test
         run: dotnet test --configuration Release --no-build -m:1
+
+      - name: Upload direct image API screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-image-api-windows
+          path: artifacts/screenshots/api-runtime-*.png
+          if-no-files-found: ignore
+
+      - name: Upload Direct API setup screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-api-setup-windows
+          path: artifacts/screenshots/direct-*.png
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload screenshots
         if: failure()

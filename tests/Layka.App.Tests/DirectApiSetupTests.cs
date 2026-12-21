@@ -230,7 +230,8 @@ public sealed class DirectApiSetupTests
             body = await second.Reply("POST /service/v1/images/edits", "Authorization", "Bearer test-b",
                 scaledResponse, timeout.Token);
             Assert.Contains(model, body);
-            Assert.Contains("64x64", body);
+            Assert.Contains("name=upscale_factor", body);
+            Assert.Contains("\r\n2\r\n", body);
             using var scaled = await upscaling;
             Assert.Equal(64, scaled.Width);
 
@@ -288,7 +289,7 @@ public sealed class DirectApiSetupTests
             Press("Start_api");
             Snapshot("start");
             var preset = Find<ComboBox>("ImageServiceProvider");
-            preset.SelectedItem = "BetterToken";
+            preset.SelectedItem = "BetterToken · Gemini";
             Dispatcher.UIThread.RunJobs();
             Assert.False(Find<TextBox>("ImageServiceUrl").IsEffectivelyVisible);
             Snapshot("preset");
@@ -796,8 +797,8 @@ public sealed class DirectApiSetupTests
                 "{\"data\":[{\"b64_json\":\"" + payload + "\"}]}", timeout.Token,
                 beforeReply: () => { Assert.True(Screenshots.Save(window, "ux-toolbar-running")); return Task.CompletedTask; });
             Assert.Contains("gpt-image-2", body);
-            await Until(() => window.AiTasks.Operation?.Status is AiOperationStatus.Completed or AiOperationStatus.Failed);
-            Assert.Equal(AiOperationStatus.Completed, window.AiTasks.Operation?.Status);
+            await Until(() => window.AiTasks.OperationFor(doc)?.Status is AiOperationStatus.Completed or AiOperationStatus.Failed);
+            Assert.Equal(AiOperationStatus.Completed, window.AiTasks.OperationFor(doc)?.Status);
             Assert.True(Screenshots.Save(window, "ux-toolbar-result"));
             Assert.False(server.Pending);
         }

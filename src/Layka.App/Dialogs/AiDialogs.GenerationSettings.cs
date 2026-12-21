@@ -25,7 +25,8 @@ public static partial class AiDialogs
         profile = profile with { AlignPixels = initialProfile?.AlignPixels ?? settings.AiAlignMaskedEdits };
         var api = direct is { Route: ImageGenerationRoute.DirectApi, IsGemini: false } && !ImageOperationModels.IsUtility(task)
             ? direct.OptionsForTask : null;
-        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, api);
+        var options = direct?.NativeGeminiOptions(task, profile.ExpansionMode) ?? api;
+        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, options);
         var height = owner.Owner?.Bounds.Height ?? owner.Bounds.Height;
         var width = owner.Owner?.Bounds.Width ?? owner.Bounds.Width;
         var title = Locale.T(task.DisplayName());

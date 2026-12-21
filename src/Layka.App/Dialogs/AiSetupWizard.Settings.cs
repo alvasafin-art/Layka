@@ -73,7 +73,8 @@ internal sealed partial class AiSetupWizard
         new[] { (T("Совместимый с OpenAI", "OpenAI-compatible"), "", ImageApiProvider.OpenAiImages),
             (T("Совместимый с Gemini", "Gemini-compatible"), "", ImageApiProvider.Gemini),
             (T("Свой API", "Custom API"), "", ImageApiProvider.Automatic) }
-            .Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider))).ToArray();
+            .Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider)))
+            .Append((DirectImageApi.BetterTokenGeminiLabel, DirectImageApi.BetterTokenGeminiAddress, ImageApiProvider.Gemini)).ToArray();
     private static readonly (string Provider, string Url, Entry Model)[] Samples =
     [
         ("OpenRouter", "https://openrouter.ai/api/v1", new("google/gemini-nano-banana-3", "Nano Banana 3", ImageModelRoles.Generate | ImageModelRoles.Edit)),

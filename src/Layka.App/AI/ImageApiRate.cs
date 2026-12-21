@@ -32,6 +32,10 @@ public sealed record ImageApiRate(decimal Minimum, decimal Maximum, string Curre
 
     internal static ImageApiRate? FromResponse(JsonElement response, string? defaultCurrency)
     {
+        var receipt = Property(response, "bettertoken_image_billing");
+        if (CurrencyCode(Property(receipt, "currency")) is { } billedCurrency &&
+            Amount(Property(receipt, "settled_amount")) is { } settled)
+            return new(settled, settled, billedCurrency);
         var usage = Property(response, "usage");
         var currency = CurrencyCode(Property(usage, "currency")) ?? defaultCurrency;
         return currency != null && Amount(Property(usage, "cost")) is { } cost ? new(cost, cost, currency) : null;

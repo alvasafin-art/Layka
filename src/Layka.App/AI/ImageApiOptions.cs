@@ -18,7 +18,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
     private static readonly string[] FieldNames =
         ["resolution", "image_resolution", "image_size", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio",
-            "input_references", "n", "output_format", "mask", "image"];
+            "input_references", "n", "output_format", "mask", "image", "image[]"];
 
     internal static Dictionary<string, string[]>? Read(JsonElement model)
     {
@@ -26,7 +26,6 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         _ = model.TryGetProperty("supported_parameters", out var parameters) ||
             model.TryGetProperty("supportedParameters", out parameters) || model.TryGetProperty("parameters", out parameters);
         _ = model.TryGetProperty("parameter_schema", out var definition) || model.TryGetProperty("input_schema", out definition);
-        if (parameters.ValueKind == JsonValueKind.Undefined && definition.ValueKind == JsonValueKind.Undefined) return null;
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var denied = new HashSet<string>(StringComparer.Ordinal);
         ReadDenials(parameters);
@@ -41,6 +40,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             foreach (var field in parameters.EnumerateObject().Where(field => FieldNames.Contains(field.Name)))
             {
                 var values = field.Value;
+                if (DirectImageCatalogMetadata.IsDenied(values)) continue;
                 if (values.ValueKind == JsonValueKind.Object)
                 {
                     if (values.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.False) continue;
@@ -58,7 +58,9 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             var scale = ImageApiFields.Read(result).FirstOrDefault(field => field.Name == "upscale_factor" && field.Container == null);
             if (scale != null) result["upscale_factor"] = scale.Values;
         }
-        return result;
+        DirectImageCatalogMetadata.AddDeclarations(model, result);
+        return result.Count > 0 || parameters.ValueKind is JsonValueKind.Array or JsonValueKind.Object ||
+            definition.ValueKind == JsonValueKind.Object ? result : null;
 
         void ReadDenials(JsonElement node, int depth = 0)
         {

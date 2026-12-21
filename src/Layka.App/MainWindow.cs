@@ -964,6 +964,7 @@ public sealed partial class MainWindow : StudioWindow
         if (item == session) RememberToolSettings();
         var index = sessions.IndexOf(item);
         sessions.Remove(item);
+        aiTasks.Cancel(item);
         if (documentAiReferences.Remove(item, out var references)) DisposeAiReferences(references);
         aiToolbarStates.Remove(item);
         foreach (var key in documentAiPrompts.Keys.Where(key => ReferenceEquals(key.Document, item)).ToArray())

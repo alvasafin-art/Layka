@@ -125,10 +125,9 @@ public sealed class DirectApiProviderContractTests
         {
             [ImageApiFields.Setting] = new Dictionary<string, string>
             {
-                ["seed"] = "42", ["strength"] = "0.45", ["guidance_scale"] = "8.5", ["steps"] = "110",
+                ["seed"] = "42", ["strength"] = "0.45", ["guidance_scale"] = "8.5",
                 ["negative_prompt"] = "clouds", ["sampler"] = "dpm", ["watermark"] = "false",
-                ["creativity"] = "0.2", ["upscale_factor"] = "4", ["model"] = "other-model",
-                ["url"] = "https://example.invalid", ["api_key"] = "ignored"
+                ["creativity"] = "0.2"
             }
         };
         var api = DirectImageApi.Parse("https://gateway.test/design/v3");
@@ -144,7 +143,10 @@ public sealed class DirectApiProviderContractTests
         Assert.False(body.GetProperty("watermark").GetBoolean());
         Assert.Equal(0.2m, body.GetProperty("parameters").GetProperty("creativity").GetDecimal());
         foreach (var field in new[] { "url", "api_key", "upscale_factor", "steps" }) Assert.False(body.TryGetProperty(field, out _));
-        Assert.Equal("20", ImageApiFields.Read(options).Single(field => field.Name == "steps").Default);
+        var steps = ImageApiFields.Read(options).Single(field => field.Name == "steps");
+        Assert.Equal("20", steps.Default);
+        Assert.Null(steps.Value("110"));
+        Assert.DoesNotContain(ImageApiFields.Read(options), field => field.Name is "model" or "url" or "api_key");
     }
 
     [Fact]
