@@ -93,7 +93,7 @@ internal static class AiGenerationControls
         Control Row(ImageModelChoice? model, bool details)
         {
             if (model == null) return new TextBlock();
-            var description = details || compactSelection || model.BuiltIn ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
+            var description = details || compactSelection ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;

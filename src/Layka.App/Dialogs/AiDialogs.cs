@@ -2427,10 +2427,11 @@ public static partial class AiDialogs
         Control modelField = Ui.Label(model?.Name ?? Locale.T("Choose an upscaler in Operations."));
         if (models.Length > 0)
         {
-            var picker = StudioSettingsLayout.SetupInput(new ComboBox { Name = "UpscaleModelPicker" });
+            var picker = new ComboBox { Name = "UpscaleModelPicker" };
+            AiGenerationControls.PresentImageModels(picker, models, compactSelection: true, inline: false);
+            StudioSettingsLayout.SetupInput(picker);
             picker.Width = 270;
             picker.HorizontalAlignment = HorizontalAlignment.Left;
-            AiGenerationControls.PresentImageModels(picker, models, inline: false);
             picker.SelectedItem = model;
             picker.SelectionChanged += (_, _) =>
             {

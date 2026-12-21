@@ -216,7 +216,7 @@ public sealed partial class MainWindow
         if (session == null || ToolbarBusy || !AiGenerationControls.IsOperationEnabled(task)) return;
         if (task == AiTaskKind.GenerativeFill && session.Selection == null) { ShowNote("Make a selection first."); return; }
         if (session.Tool == Tool.PromptRegion && !RegionPrompt.Supports(task)) FinishAiRegions();
-        if (task == AiTaskKind.Upscale) { _ = RunAi(task); return; }
+        if (task == AiTaskKind.Upscale) { _ = ChooseDocumentUpscale(); return; }
         if (task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or
             AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg)
         {

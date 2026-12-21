@@ -1,8 +1,12 @@
+using Avalonia;
 using Avalonia.Controls;
+using Layka.AI;
+using Layka.App.AI;
 using Layka.App.Dialogs;
 using Layka.Editing;
 using Layka.Model;
 using Layka.Rendering;
+using Layka.Selections;
 using Layka.Vision;
 using SkiaSharp;
 
@@ -12,6 +16,31 @@ public sealed partial class MainWindow
 {
     private bool localUpscaleBusy;
     private TaskCompletionSource<int>? upscaleChoice;
+
+    private async Task ChooseDocumentUpscale()
+    {
+        if (session is not { } editor || localUpscaleBusy || ToolbarBusy || IsDragging || editor.IsInteracting) return;
+        const AiTaskKind task = AiTaskKind.Upscale;
+        var current = CaptureLocalModelTarget(editor);
+        var document = editor.Document;
+        var area = editor.Selection == null ? document.Bounds : SelectionMask.Bounds(editor.Selection);
+        var builtIn = new ImageModelChoice(Locale.T("Built-in Siax"), "siax", new EngineProfile { Id = "built-in-siax" },
+            Connection: "Built-in", BuiltIn: true);
+        ImageModelChoice[] models = [builtIn, ..PanelModels(task).Where(model => model.Available)];
+        var preferred = modelDrafts.GetValueOrDefault(task) ??
+            (settings.HasExplicitImageModel(task) ? ConfiguredPanelChoice(task) : null) ?? builtIn;
+        var documentSize = new PixelSize(document.Width, document.Height);
+        if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, editor.Selection != null,
+            preferred, models, documentSize) is not { } selected || !current() || ToolbarBusy) return;
+        if (selected.BuiltIn)
+        {
+            await UpscaleLocal(null, settings.OperationFor(selected.Engine.Id, task).UpscaleFactor);
+            return;
+        }
+        modelDrafts[task] = selected;
+        RefreshEditorModels();
+        await RunAi(task, upscaleConfigured: true);
+    }
 
     private void BuildUpscaleProperties(StackPanel body, TaskCompletionSource<int> choice)
     {
