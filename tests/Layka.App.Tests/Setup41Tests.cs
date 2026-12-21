@@ -309,7 +309,7 @@ public class Setup41Tests
         ImageModelChoice[] Choices(AiTaskKind task) => ImageOperationModels.DirectChoices(api with { Task = task },
             [("mask", "Cutout")], "Example", true, cutouts: roles).ToArray();
         Assert.DoesNotContain(Choices(AiTaskKind.GenerateImage), c => c.Identifier == "mask");
-        Assert.Contains(Choices(AiTaskKind.ObjectSelection), c => c.Identifier == "mask");
+        Assert.DoesNotContain(Choices(AiTaskKind.ObjectSelection), c => c.Identifier == "mask" && c.Available);
         using var image = new SKBitmap(2, 1);
         image.SetPixel(0, 0, SKColors.Black);
         image.SetPixel(1, 0, SKColors.Transparent);

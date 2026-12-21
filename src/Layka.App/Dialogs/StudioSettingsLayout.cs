@@ -113,6 +113,7 @@ internal static class StudioSettingsLayout
         input.MinHeight = 34;
         input.HorizontalAlignment = HorizontalAlignment.Stretch;
         input.Background = Palette.Field;
+        input.Foreground = Palette.Foreground;
         input.BorderBrush = Brushes.Transparent;
         input.PropertyChanged += (_, change) =>
         {
@@ -123,7 +124,15 @@ internal static class StudioSettingsLayout
         input.CornerRadius = Palette.FieldRadius;
         input.FontSize = 12;
         input.Padding = Palette.CapsuleTextPadding;
-        if (input is TextBox text) text.VerticalContentAlignment = VerticalAlignment.Center;
+        if (input is TextBox text)
+        {
+            text.VerticalContentAlignment = VerticalAlignment.Center;
+            text.PlaceholderForeground = Palette.Secondary;
+            text.TemplateApplied += (_, template) =>
+            {
+                if (template.NameScope.Find<TextBlock>("PART_Placeholder") is { } hint) hint.Opacity = 1;
+            };
+        }
         if (input is ComboBox combo)
         {
             combo.Classes.Add("model-field");

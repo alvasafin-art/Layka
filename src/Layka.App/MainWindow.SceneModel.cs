@@ -366,7 +366,12 @@ public sealed partial class MainWindow
         var status = Ui.Label("", Palette.Secondary, 11);
         status.TextWrapping = TextWrapping.Wrap;
         var place = Button("Place base on canvas", "SceneModelPlace", () => { state.Placing = true; state.Before = false; RefreshSceneModel(); });
-        body.Children.AddRange([Button("Analyze again", "SceneModelAnalyze", () => _ = AnalyzeSceneModel()), place, status]);
+        var install = SceneButton("Install depth model", async () =>
+        {
+            await OpenBuiltInModel(SelectedGeometryWeight);
+            if (VisibleSceneModel == state && DepthModelProblem == null) await AnalyzeSceneModel();
+        }, "SceneModelDepthSettings");
+        body.Children.AddRange([Button("Analyze again", "SceneModelAnalyze", () => _ = AnalyzeSceneModel()), place, status, install]);
         body.Children.Add(Ui.Label(Locale.T("Model position"), weight: FontWeight.SemiBold));
         Slider("Scale · %", "SceneModelScale", 2, 160, v => v.Size * 100, (v, n) => v with { Size = n / 100 });
         Slider("Yaw · °", "SceneModelYaw", -180, 180, v => v.Yaw, (v, n) => v with { Yaw = n });
@@ -384,6 +389,7 @@ public sealed partial class MainWindow
         Slider("Softness · px", "SceneModelSoftness", 0, 80, v => v.Softness, (v, n) => v with { Softness = n });
         syncModel = () =>
         {
+            install.IsVisible = state.Analysis == null && DepthModelProblem != null;
             sync = true;
             var recipe = state.Draft.Controls;
             foreach (var (field, read) in controls) { field.IsEnabled = state.Draft.Ready; field.Value = read(recipe); }

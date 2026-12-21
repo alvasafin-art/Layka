@@ -33,15 +33,14 @@ echo "Building Layka $VERSION for $RID"
 # Nothing manages a Windows install, so this build announces new releases itself.
 bash "$ROOT/scripts/models/fetch-mediapipe.sh" "$RID"
 dotnet publish "$ROOT/src/Layka.App" -c Release -r "$RID" --self-contained true \
-  -p:BundleImageMagick=false -p:UseDirectML=true -p:DirectMLRid="$RID" -p:MediaPipeRid="$RID" \
+  -p:BundleImageMagick=true -p:UseDirectML=true -p:DirectMLRid="$RID" -p:MediaPipeRid="$RID" \
   -p:DebugType=none -p:UpdateChannel=github -o "$TREE"
 verify_model_free_package "$TREE"
 test -s "$TREE/DirectML.dll"
 test -s "$TREE/onnxruntime.dll"
-if find "$TREE" -iname 'Magick.Native*' -o -iname 'Magick.NET*' | grep -q .; then
-  echo "Unexpected bundled ImageMagick in the release tree." >&2
-  exit 1
-fi
+for relative in "Magick.Native-Q16-${RID#win-}.dll" Magick.NET-Q16-AnyCPU.dll Magick.NET.Core.dll ImageMagick-NOTICE.txt ImageMagick-SOURCE.md model-licenses/Apache-2.0.txt; do
+  test -s "$TREE/$relative" || { echo "Missing bundled ImageMagick file: $relative" >&2; exit 1; }
+done
 cp "$ROOT/LICENSE" "$ROOT/README.md" "$ROOT/CHANGELOG.md" "$TREE/"
 cp "$ROOT/run-layka.bat" "$TREE/"
 mkdir -p "$TREE/docs"

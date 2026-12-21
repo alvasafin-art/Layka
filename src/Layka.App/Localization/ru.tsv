@@ -41,6 +41,38 @@ AI	ИИ
 AI Matting packing requires matching sRGB8 and Alpha8 inputs.	Для AI Matting нужны согласованные входные данные sRGB8 и Alpha8.
 AI Matting returned an invalid alpha value.	AI Matting вернул недопустимое значение альфа-канала.
 AI Matting returned an unexpected output grid.	AI Matting вернул неожиданную сетку пикселей.
+Choose a folder	Выбрать папку
+Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промптам AVS
+ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
+More AI operations	Другие операции ИИ
+Smart Mockup	Умный мокап
+Built-in Siax	Встроенный Siax
+The result opens in a new tab.	Результат откроется в новой вкладке.
+Install built-in model	Установка встроенной модели
+Model download failed	Модель не удалось скачать
+Download {0} ({1:0.0} MB) to run this operation on this device.	Скачайте {0} ({1:0.0} МБ), чтобы выполнить операцию на этом устройстве.
+Install depth model	Установить модель глубины
+Drag the circle on the canvas to change the light direction.	Перетащите кружок на холсте, чтобы изменить направление света.
+Scroll menu left	Прокрутить меню влево
+Scroll menu right	Прокрутить меню вправо
+Opening {0} requires ImageMagick 7 with support for this format. Install it in its default Program Files folder, restart Layka and reopen the file.	Для открытия {0} нужен ImageMagick 7 с поддержкой этого формата. Установите его в стандартную папку Program Files, перезапустите Layka и откройте файл снова.
+Get ImageMagick	Скачать ImageMagick
+The bundled image decoder could not load. Reinstall the complete Layka package or extract the entire Portable ZIP.	Не удалось загрузить встроенный декодер. Переустановите полную версию Layka или распакуйте весь архив Portable ZIP.
+Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile.	Редактирование идёт в RGB. Каналы CMYK доступны для предпросмотра. Для вывода CMYK без печатного ICC-профиля выберите TIFF и отключите преобразование в sRGB.
+CMYK TIFF with an opaque background and no press ICC profile.	TIFF в CMYK с непрозрачным фоном, без печатного ICC-профиля.
+This format and conversion setting export RGB.	Файл с текущими настройками будет сохранён в RGB.
+Install Photoshop scripts…	Установить скрипты Photoshop…
+Install Photoshop scripts	Установка скриптов Photoshop
+Choose the Photoshop version that should show the two Layka commands under File → Scripts.	Выберите версию Photoshop, в меню «Файл → Сценарии» которой нужны две команды Layka.
+Choose Photoshop’s Presets/Scripts folder	Выберите папку Presets/Scripts программы Photoshop
+Install Send-to-Layka and Send-layers-to-Layka in {0}?	Установить Send-to-Layka и Send-layers-to-Layka в {0}?
+Restart Photoshop, then open File → Scripts to send the active image or its layers to Layka.	Перезапустите Photoshop и откройте «Файл → Сценарии», чтобы отправить активное изображение или его слои в Layka.
+Photoshop’s Scripts folder is read-only for this account. In Photoshop, use File → Scripts → Browse and select the Layka script from the Layka installation.	У этой учётной записи нет доступа на запись в папку Scripts. В Photoshop откройте «Файл → Сценарии → Обзор» и выберите скрипт в папке Layka.
+Choose the Presets/Scripts folder inside a Photoshop installation.	Выберите папку Presets/Scripts установленной версии Photoshop.
+A Layka script already exists in this Photoshop version. Move it to a backup folder before installing.	В этой версии Photoshop уже есть скрипт Layka. Перед установкой переместите его в резервную папку.
+The Photoshop exchange cache must be a local folder without links.	Для обмена с Photoshop нужна локальная папка кэша без ссылок.
+GitHub has temporarily limited update checks. Try again after {0:g}, or open the Releases page.	GitHub временно ограничил проверку обновлений. Повторите после {0:g} или откройте страницу релизов.
+Open Releases	Открыть релизы
 AI Settings…	Настройки ИИ…
 AI Upscale	Апскейл с ИИ
 AI fine detail also examines uncertain areas at their original scale. Useful for fine mesh; slower. Compare the result at 100%.	Уточнение ИИ обрабатывает сложные границы в исходном разрешении. Для мелкой сетки потребуется больше времени. Сравните результат при масштабе 100%.
@@ -62,8 +94,8 @@ Add Shape	Добавление фигуры
 Add Smart Filter	Добавить смарт-фильтр
 Add Text	Добавление текста
 Add a Comfy.org API key in AI Settings.	Добавьте ключ API Comfy.org в настройках ИИ.
-Add a Comfy.org API key in AI → ComfyUI Settings. Browser login alone does not authorize external requests.	Добавьте ключ API Comfy.org в меню ИИ → Настройки ComfyUI. Для внешних запросов требуется ключ.
-Add a Comfy.org API key in AI → ComfyUI Settings. Browser login alone is not enough.	Добавьте ключ API Comfy.org в меню ИИ → Настройки ComfyUI. Входа в браузере недостаточно.
+Add a Comfy.org API key in AI → AI Settings. Browser login alone does not authorize external requests.	Добавьте ключ API Comfy.org в меню ИИ → Настройки ИИ. Для внешних запросов требуется ключ.
+Add a Comfy.org API key in AI → AI Settings. Browser login alone is not enough.	Добавьте ключ API Comfy.org в меню ИИ → Настройки ИИ. Входа в браузере недостаточно.
 Add color stop	Добавить точку цвета
 Add filter mask	Добавить маску фильтра
 Add folder…	Добавить папку…
@@ -222,7 +254,7 @@ Choose a JavaScript file smaller than 256 KB.	Выберите файл JavaScri
 Choose a custom grid color	Выбрать цвет сетки
 Choose a different path for the editable source copy.	Выберите другой путь для редактируемой копии исходника.
 Choose a live shape layer to change its fill color.	Выберите редактируемую фигуру, чтобы изменить её заливку.
-Choose a prompt provider in ComfyUI Settings.	Выберите провайдера промптов в настройках ComfyUI.
+Choose a prompt provider in AI Settings.	Выберите провайдера промптов в настройках ИИ.
 Choose a scene-editing workflow in AI Settings.	Выберите рабочий процесс редактирования сцены в настройках ИИ.
 Choose a supported Nano Banana resolution: 1K, 2K or 4K.	Выберите разрешение Nano Banana: 1K, 2K или 4K.
 Choose a supported RGB ICC profile.	Выберите поддерживаемый профиль RGB ICC.
@@ -301,7 +333,6 @@ Colorize	Тонирование
 Comfy credits	Кредиты Comfy
 Comfy credits key required	Требуется ключ для кредитов Comfy
 Comfy.org API key	Ключ API Comfy.org
-ComfyUI Settings…	Настройки ComfyUI…
 ComfyUI accepted the request without returning a prompt id.	ComfyUI принял запрос, но не вернул идентификатор промпта.
 ComfyUI closed the progress connection before completion.	ComfyUI закрыл соединение для передачи прогресса до завершения задачи.
 ComfyUI history polling ended unexpectedly.	Опрос истории ComfyUI неожиданно прервался.
@@ -1342,6 +1373,7 @@ Shift+Alt intersect	Shift+Alt оставляет пересечение
 Shift-click adds a color, Alt-click takes one away. {0} pixels selected.	Shift + щелчок добавляет цвет, Alt + щелчок убирает. Выбрано пикселей: {0}.
 Shift-click draws a line	Shift + щелчок рисует прямую
 Show	Показать
+AI context	Контекст ИИ
 Show AI context bounds after selection	Показывать область контекста ИИ после выделения
 Generations	Генерации
 Selection context padding (%)	Отступ контекста вокруг выделения (%)
@@ -1629,7 +1661,7 @@ The temporary subject could not be isolated reliably. No background was applied;
 The upscaled image exceeds the {0} px / {1} MP limit.	Увеличенное изображение превышает ограничение {0} пикс. / {1} Мп.
 The warp grid has invalid control points.	В сетке деформации недопустимые управляющие точки.
 The warp source region must be a positive normalized bitmap region.	Для деформации нужна нормализованная исходная область положительного размера.
-The workflow pack assigned to this task is unavailable. Choose one in ComfyUI Settings.	Назначенный пакет рабочих процессов недоступен. Выберите другой в настройках ComfyUI.
+The workflow pack assigned to this task is unavailable. Choose one in AI Settings.	Назначенный пакет рабочих процессов недоступен. Выберите другой в настройках ИИ.
 The {0} model answered with {1} values for {2}×{3} pixels.	Модель {0} вернула {1} значений для сетки {2} × {3} пикселей.
 The {0} model is not installed: {1} is missing.	Модель {0} не установлена: отсутствует {1}.
 There is not enough visible surrounding image to match this layer to the scene.	Вокруг слоя недостаточно видимого изображения, чтобы согласовать его со сценой.
@@ -2187,6 +2219,29 @@ Layka could not read the saved image API key.	Не удалось прочита
 The image API refused the credentials or model access.	API изображений отклонил ключ или доступ к выбранной модели.
 Could not reach the image API or read its response.	Не удалось подключиться к API изображений или прочитать его ответ.
 Enter a prompt to generate an image.	Введите промпт для создания изображения.
+Editing with a reference mask and local clipping…	Правка по маске-референсу с локальным ограничением…
+The API receives the mask as a reference. Layka clips the result to your selection.	API получает маску как референс. Layka ограничит результат выделением.
+Native image masks require 1K or 2K. Choose one of these resolutions in AI Settings.	Для маски выберите 1K или 2K в параметрах генерации.
+For masked edits, choose Auto, 1K or 2K in generation settings.	Для правки по маске выберите «Авто», 1K или 2K в параметрах генерации.
+Native image masks use a matching 1K or 2K source and mask.	Маска и изображение должны быть одного размера — 1K или 2K.
+Editing with a native {0} mask…	Правка с нативной маской {0}…
+This image API model cannot accept a mask for the selected operation.	Модель API не принимает маску для выбранной операции.
+Parameter {0}.	Параметр {0}.
+Allowed values are {0}.	Допустимые значения: {0}.
+The image API balance or spending limit is insufficient.	Недостаточно средств или исчерпан лимит. Проверьте баланс сервиса.
+The image provider blocked this request with its content filter.	Провайдер заблокировал запрос фильтром содержимого.
+The image provider rate limit was reached.	Превышен лимит частоты запросов к провайдеру изображений.
+The image API request exceeds the provider's size limit.	Размер запроса превышает лимит провайдера изображений.
+The image API rejected an unsupported or invalid parameter.	API изображений отклонил неподдерживаемый или неверный параметр.
+The image API rejected the request. Check the selected model and image settings.	API изображений отклонил запрос. Проверьте модель и настройки изображения.
+The image provider reported a server error.	Провайдер изображений сообщил об ошибке сервера.
+The image provider does not support this image operation.	Провайдер не поддерживает эту операцию с изображением.
+The image API rejected the request.	API изображений отклонил запрос.
+The document changed while the image request was in the queue.	Документ изменился, пока запрос ожидал в очереди.
+The document changed while the image request was in progress.	Документ изменился во время выполнения запроса.
+This image API model does not offer upscaling. Choose an upscaling model.	Модель не поддерживает увеличение разрешения. Выберите модель для апскейла.
+This image API model does not offer transparent image editing.	Модель не возвращает изображение с прозрачным фоном.
+The image API request timed out.	Истекло время ожидания ответа API изображений.
 The image generator timed out.	Время ожидания генерации истекло.
 Generating through Codex CLI…	Генерация через Codex CLI…
 Generating through the image API…	Генерация через API изображений…
@@ -2280,7 +2335,7 @@ Open instructions	Открыть инструкцию
 ComfyUI refused authorization.	ComfyUI отклонил авторизацию.
 The server refused authorization for the text request.	Сервер отклонил авторизацию текстового запроса.
 Comfy credits refused authorization. Check the Comfy.org key.	Не удалось авторизоваться для оплаты кредитами Comfy. Проверьте ключ Comfy.org.
-The API refused authorization. Check the key.	API отклонил авторизацию. Проверьте ключ.
+The API refused authorization. Check the key.	Сервис отклонил ключ. Проверьте его и повторите попытку.
 Get available models	Получить доступные модели
 Add model	Добавить модель
 Reset this connection’s catalog	Восстановить сохранённый каталог этого подключения
@@ -2512,6 +2567,7 @@ Number of variants	Количество вариантов
 2 variants	2 варианта
 3 variants	3 варианта
 Queued	Очередь
+Waiting in queue	В очереди
 Inserting	Вставка
 Stopping	Отмена…
 Failed	Ошибка
@@ -2712,6 +2768,7 @@ Place the light on the canvas.	Укажите положение источни�
 Set the beam direction on the canvas.	Укажите направление лучей на холсте.
 Drag the light or beam handle.	Перетащите источник или ромб направления лучей.
 Light intensity	Сила света
+Concentration	Концентрация
 Light depth	Глубина источника
 Light softness	Мягкость света
 Light area	Область света
@@ -3720,3 +3777,48 @@ Support is voluntary and does not affect access to features.	Поддержка 
 A layer-based image editor for compositing and retouching.	Редактор изображений со слоями для композитинга и ретуши.
 Replace existing project?	Заменить существующий проект?
 A project already exists at {0}.	Проект по пути {0} уже существует.
+Catalog verified. Image models found: {0}.	Каталог проверен. Графических моделей: {0}.
+No image models found. Add a model by ID.	Графические модели не найдены. Добавьте модель по ID.
+This API has no model catalog. Add a model by ID.	Сервис не предоставляет каталог. Добавьте модель по ID.
+The API rate-limited the catalog. Try again later.	Сервис ограничил запросы к каталогу. Повторите позже.
+The API key contains invalid characters. Paste the key again.	В ключе есть недопустимые символы. Вставьте ключ заново.
+The selected API connection is disabled or was removed. Choose a connection in AI Settings.	Выбранное подключение отключено или удалено. Выберите подключение в настройках ИИ.
+Choose a Gemini model that supports image output.	Выберите модель Gemini с выводом изображений.
+Save key in the system keyring	Сохранить ключ в системном хранилище
+New keys last for this session unless saved. On Linux, saving requires an unlocked Secret Service keyring.	Новый ключ действует до закрытия Layka. Для сохранения в Linux разблокируйте системное хранилище Secret Service.
+The system keyring is unavailable. Unlock it or use a session key.	Системное хранилище недоступно. Разблокируйте его или оставьте ключ на сеанс.
+Session key	Ключ на сеанс
+Enable connection	Включить подключение
+Add connection	Добавить подключение
+New connection	Новое подключение
+Delete connection	Удалить подключение
+Assign models on the Operations page.	Назначьте модели на странице «Операции».
+Output format	Формат изображения
+Aspect ratio	Пропорции
+Manage the shared key in the image API connection.	Управляйте общим ключом в подключении API изображений.
+Choose models	Выбрать модели
+Add recommendations	Добавить рекомендации
+Search models	Поиск моделей
+All operations	Все операции
+Image support unspecified	Поддержка изображений не указана
+No matching models. You can add a model by ID.	Совпадений нет. Можно добавить модель по ID.
+Add selected models	Добавить выбранные модели
+{0} selected	Выбрано {0}
+Operation unavailable for this model	Модель не поддерживает эту операцию
+Operation support unspecified	Поддержка операции не указана
+Model no longer listed. Choose another model.	Модели больше нет в каталоге. Выберите другую модель.
+Catalog loaded. Confirmed image models: {0}.	Каталог получен. Подтверждённых графических моделей — {0}.
+This operation is unavailable for the selected model. Choose another model in AI Settings.	Выбранная модель не поддерживает эту операцию. Выберите другую в настройках ИИ.
+The selected image transport does not accept a native mask.	Выбранный формат API не принимает маску.
+The selected upscale factor is unavailable for this model.	Выбранный масштаб недоступен для этой модели.
+The image API returned no separate mask.	API изображений не вернул отдельную маску.
+The segmentation mask dimensions do not match the input image.	Размеры маски не совпадают с размерами исходного изображения.
+Enter the AI Studio model as art://folder/model.	Укажите ID модели AI Studio в формате art://folder/model.
+Guidance scale	Соответствие промпту
+Creativity	Креативность
+Watermark	Водяной знак
+Upscale factor	Масштаб увеличения
+Change API URL	Изменить адрес API
+Custom API	Свой API
+Gemini-compatible	Совместимый с Gemini
+Service	Сервис

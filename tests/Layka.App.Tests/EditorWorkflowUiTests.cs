@@ -393,8 +393,8 @@ public sealed class EditorWorkflowUiTests
             AssertCaption(currentLanguage == "ru" ? "Старт" : "Run");
             void SetState(AiOperationState? state)
             {
-                typeof(AiTaskService).GetProperty(nameof(AiTaskService.Operation))!.SetValue(w.AiTasks,state);
-                typeof(MainWindow).GetMethod("RefreshAiUi", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(w,null);
+                w.AiTasks.SetOperationForTests(s, state);
+                Dispatcher.UIThread.RunJobs();
             }
             if (currentLanguage == "ru" && Environment.GetEnvironmentVariable("LAYKA_RECORD_RUN_ANIMATION") == "1")
             {

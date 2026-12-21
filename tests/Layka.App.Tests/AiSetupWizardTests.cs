@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.AI;
@@ -82,6 +83,73 @@ public class AiSetupWizardTests
     }
 
     [AvaloniaTheory]
+    [InlineData("neutral", "ru")]
+    [InlineData("blue", "ru")]
+    [InlineData("mint", "en")]
+    [InlineData("terracotta", "en")]
+    [InlineData("lilac", "en")]
+    public void Light_setup_fields_and_accent_text_have_contrast(string accent, string language)
+    {
+        static double Contrast(Color first, Color second)
+        {
+            static double Linear(byte value)
+            {
+                var channel = value / 255d;
+                return channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4);
+            }
+            static double Luminance(Color color) => .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
+            var a = Luminance(first);
+            var b = Luminance(second);
+            return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
+        }
+
+        var app = Assert.IsType<App>(Application.Current);
+        var previous = (app.CurrentTheme, app.CurrentAccent, Locale.Language);
+        Locale.Language = language;
+        app.ApplyTheme(EditorTheme.LightNeutral, accent);
+        var window = Wizard(new Settings()).CreateWindow();
+        try
+        {
+            window.Show();
+            Press(window, "Start_api");
+            var url = Find<TextBox>(window, "ImageServiceUrl");
+            var key = Find<TextBox>(window, "ImageServiceKey");
+            url.Text = "https://example.invalid/v1";
+            Assert.Same(Palette.Field, url.Background);
+            Assert.Same(Palette.Foreground, url.Foreground);
+            Assert.Same(Palette.Secondary, url.PlaceholderForeground);
+            var placeholder = key.GetVisualDescendants().OfType<TextBlock>()
+                .Single(label => label.Name == "PART_Placeholder");
+            Assert.Equal(1, placeholder.Opacity);
+            Assert.Same(Brushes.Transparent, url.BorderBrush);
+            Assert.Equal(Palette.Field.Color.R, Palette.Field.Color.G);
+            Assert.Equal(Palette.Field.Color.G, Palette.Field.Color.B);
+            Assert.True(Contrast(Palette.Field.Color, Palette.Window.Color) >= 1.13);
+            Assert.True(Contrast(Palette.Foreground.Color, Palette.Field.Color) >= 4.5);
+            Assert.True(Contrast(Palette.Secondary.Color, Palette.Field.Color) >= 4.5);
+            // Small labels such as X, Y, W, H and inline units sit directly on the field.
+            Assert.True(Contrast(Palette.Weak.Color, Palette.Field.Color) >= 4.5);
+            Assert.True(Contrast(Palette.Weak.Color, Palette.Selected.Color) >= 4.5);
+            Assert.True(Contrast(Palette.Secondary.Color, Palette.Window.Color) >= 4.5);
+            Assert.True(Contrast(Palette.OnPrimary.Color, Palette.Accent.Color) >= 4.5);
+            key.Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(Palette.ActiveIndicator, key.BorderBrush);
+            Assert.True(Contrast(Palette.ActiveIndicator.Color, Palette.FieldEditing.Color) >= 3);
+            Find<Button>(window, "Back").Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(Brushes.Transparent, key.BorderBrush);
+            Assert.True(Screenshots.Save(window, $"editor-ux-light-accent-{accent}"));
+        }
+        finally
+        {
+            window.Close();
+            Locale.Language = previous.Language;
+            app.ApplyTheme(previous.CurrentTheme, previous.CurrentAccent);
+        }
+    }
+
+    [AvaloniaTheory]
     [InlineData("ru", EditorTheme.LightNeutral)]
     [InlineData("ru", EditorTheme.DarkNeutral)]
     [InlineData("en", EditorTheme.Classic)]
@@ -151,7 +219,7 @@ public class AiSetupWizardTests
     [AvaloniaFact]
     public async Task Reopening_api_retains_catalog_roles_and_keeps_credentials_out_of_fields()
     {
-        var settings = new Settings { ImageGenerationApiUrl = "https://example.org/v1", ImageApiDisplayName = "Studio" };
+        var settings = new Settings { ImageGenerationApiUrl = "http://127.0.0.1:1/v1", ImageApiDisplayName = "Studio" };
         var scope = DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri;
         settings.ImageApiCatalogs[scope] = new() { ["art"] = "Art", ["detail"] = "Detail" };
         settings.ImageApiUpscalers[scope] = ["detail"];
@@ -192,10 +260,12 @@ public class AiSetupWizardTests
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Start_api");
             Assert.True(string.IsNullOrEmpty(Find<TextBox>(dialog, "ImageServiceKey").Text));
+            Find<ToggleButton>(dialog, "ImageServiceAdvanced").IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
             Assert.False(Find<ToggleSwitch>(dialog, "EnablePromptApi").IsChecked);
             Press(dialog, "Next");
             Find<TextBox>(dialog, "ImageServiceName").Text = "Studio";
-            Find<TextBox>(dialog, "ImageServiceUrl").Text = "https://example.org/v1";
+            Find<TextBox>(dialog, "ImageServiceUrl").Text = "http://127.0.0.1:1/v1";
             Find<TextBox>(dialog, "ImageServiceKey").Text = "test-secret";
             Find<ToggleSwitch>(dialog, "EnablePromptApi").IsChecked = true;
             Find<TextBox>(dialog, "PromptModelId").Text = "text-id";

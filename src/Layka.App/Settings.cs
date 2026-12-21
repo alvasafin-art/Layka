@@ -194,6 +194,9 @@ public sealed class Settings
     public string ImageCodexLanguageModel { get; set; } = "";
     public string ImageCodexReasoningEffort { get; set; } = "default";
     public Dictionary<Layka.AI.AiTaskKind, string> ImageOperationApiModels { get; set; } = [];
+    public Dictionary<Layka.AI.AiTaskKind, string> ImageOperationApiConnections { get; set; } = [];
+    public List<AI.ImageApiConnection> ImageApiConnections { get; set; } = [];
+    public bool ImageApiConnectionsConfigured { get; set; }
     public Dictionary<string, Dictionary<string, string>> ImageApiCatalogs { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiGenerationOnly { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiCutouts { get; set; } = [];
@@ -213,6 +216,9 @@ public sealed class Settings
     public string EffectiveEnhancerProvider() => EnhancerProvider ?? (EnhancerUseCompatibleApi ? "direct" : "comfy");
     public bool EnhancerUseCompatibleApi { get; set; }
     public string EnhancerApiUrl { get; set; } = "http://127.0.0.1:1234/v1";
+    public string? EnhancerImageConnectionId { get; set; }
+    public string? EnhancerImageCredentialScope { get; set; }
+    public string? EnhancerSharedEndpoint { get; set; }
     public string EnhancerApiModel { get; set; } = "";
     public string EnhancerApiDisplayName { get; set; } = "";
     public Dictionary<string, Dictionary<string, string>> EnhancerApiCatalogs { get; set; } = [];
@@ -320,6 +326,8 @@ public sealed class Settings
     public bool AssistantApplyEdits { get; set; } = true;
     [System.Text.Json.Serialization.JsonIgnore]
     public string AssistantApiKey { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Uri? AssistantApiKeyEndpoint { get; set; }
 
     /// <summary>Whether the MCP server runs, so an AI agent can drive the editor. Off until someone switches it on.</summary>
     public bool AllowAiControl { get; set; }
@@ -328,6 +336,7 @@ public sealed class Settings
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>When the release lookup last failed, so rapid relaunches don't repeat a failing request.</summary>
     public DateTime? LastFailedUpdateCheck { get; set; }
+    public DateTimeOffset? UpdateRateLimitedUntil { get; set; }
     /// <summary>A version the user dismissed. Only that one stays quiet; the next is announced.</summary>
     public string? SkippedVersion { get; set; }
 
@@ -378,6 +387,8 @@ public sealed class Settings
         else if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
         if (!Enum.IsDefined(value.SceneLightModel)) value.SceneLightModel = SceneLightNormalModel.Metric3D;
         value.ImageOperationApiModels ??= [];
+        value.ImageOperationApiConnections ??= [];
+        value.ImageApiConnections ??= [];
         value.ImageApiCatalogs ??= [];
         value.ImageApiParameters ??= [];
         value.ImageApiGenerationOnly ??= [];
@@ -603,6 +614,9 @@ public sealed record AiOperationSettings
     public string ApiResolution { get; init; } = "auto";
     public string ApiImageQuality { get; init; } = "auto";
     public string ApiReasoning { get; init; } = "auto";
+    public string ApiAspect { get; init; } = "auto";
+    public string ApiOutputFormat { get; init; } = "auto";
+    public Dictionary<string, string> ApiProviderFields { get; init; } = [];
     public bool GeminiWebSearch { get; init; }
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";

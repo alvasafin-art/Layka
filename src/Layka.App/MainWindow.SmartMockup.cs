@@ -671,8 +671,13 @@ public sealed partial class MainWindow
             more.Items.Add(item);
         }
         var preview = new MockupArtworkPreview { Name = "MockupArtworkPreview" };
+        var install = SceneButton("Install depth model", async () =>
+        {
+            await OpenBuiltInModel(SelectedGeometryWeight);
+            if (VisibleMockup == state) syncMockupProperties?.Invoke();
+        }, "MockupDepthModelSettings");
         SetPropertiesHeading("Smart Mockup", Ui.Row(4, before, reset));
-        body.Children.AddRange([preview, outline, choose, message, progress,
+        body.Children.AddRange([preview, outline, choose, message, progress, install,
             size, angle, opacity, light, texture,
             ChoiceRow("Shape", modes),
             ChoiceRow("Sizing", Ui.Segments(fixedScreen, distanceScaled)),
@@ -680,6 +685,7 @@ public sealed partial class MainWindow
 
         syncMockupProperties = () =>
         {
+            install.IsVisible = state.Analysis == null && DepthModelProblem != null && state.Status == DepthModelProblem;
             syncing = true;
             var shape = draft.Current.Shape;
             var manual = state.Tool != MockupTool.PhotoSurface && draft.SurfaceKind != MockupSurfaceKind.PhotoSurface;

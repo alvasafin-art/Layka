@@ -477,15 +477,23 @@ public class QwenImageTests
     public void User_credentials_roundtrip_replace_and_forget()
     {
         var target = UserApiKeys.Target("UnitTest", new Uri("https://unused.invalid/" + Guid.NewGuid().ToString("N")));
+        bool wrote = false;
         try
         {
             Assert.Null(UserApiKeys.Read(target));
             UserApiKeys.Write(target, "test sample");
+            wrote = true;
             Assert.Equal("test sample", UserApiKeys.Read(target));
             UserApiKeys.Write(target, "test replacement");
             Assert.Equal("test replacement", UserApiKeys.Read(target));
         }
-        finally { UserApiKeys.Write(target, null); }
+        catch (ApiKeyringUnavailableException) when (OperatingSystem.IsLinux() && !wrote
+            && Environment.GetEnvironmentVariable("LAYKA_TEST_REQUIRE_SECRET_SERVICE") != "1")
+        {
+            Assert.Null(UserApiKeys.Read(target));
+            Assert.Null(UserApiKeys.ReadSession(target));
+        }
+        finally { if (wrote) UserApiKeys.Write(target, null); }
         Assert.Null(UserApiKeys.Read(target));
     }
 
@@ -593,14 +601,24 @@ public class QwenImageTests
             Shot("cloud");
             Click("Tab_5");
             Shot("api");
+            var textDetails = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => b.Name == "PromptApiDetails");
+            Assert.False(textDetails.IsChecked);
+            textDetails.IsChecked = true;
+            Pump();
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.IsEffectivelyVisible && field.Text == "OpenAI Chat Completions");
             var addModel = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AddImageApiModel");
-            Assert.Equal("+ Добавить модель по ID", addModel.Content);
-            Assert.DoesNotContain("flat", addModel.Classes);
-            Assert.True(addModel.IsEffectivelyVisible && addModel.Bounds.Height >= 34);
+            Assert.False(addModel.IsEffectivelyVisible);
             Assert.False(addModel.IsEnabled);
-            Assert.Contains(addModel.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>(),
-                presenter => presenter.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color.A > 0);
+            var imageAddress = dialog.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "ImageGenerationApiUrl");
+            var oldAddress = imageAddress.Text;
+            imageAddress.Text = "http://127.0.0.1:1/v1";
+            Pump();
+            Assert.Equal("Ввести ID", addModel.Content);
+            Assert.Contains("flat", addModel.Classes);
+            Assert.True(addModel.IsEffectivelyVisible && addModel.IsEnabled && addModel.Bounds.Height >= 34);
+            imageAddress.Text = oldAddress;
+            Pump();
+            Assert.False(addModel.IsEffectivelyVisible);
             Click("Tab_11");
             Shot("codex");
             Shot("generation", AiDialogs.GenerationsPageIndex);

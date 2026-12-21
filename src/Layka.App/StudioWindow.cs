@@ -21,7 +21,9 @@ public class StudioWindow : Window
     protected IBrush FrameBackground { get; set; } = Palette.Panel;
     protected IBrush CaptionBackground { get; set; } = Palette.Panel;
     private Border? frame;
+    private VisualLayerManager? frameHost;
     private Grid? caption;
+    private ContextMenu? captionMenu;
     private Button? minimize, maximize;
 
     public StudioWindow()
@@ -87,14 +89,7 @@ public class StudioWindow : Window
             VerticalContentAlignment = VerticalAlignment.Stretch
         };
         scope.Register(presenter.Name, presenter);
-        var drag = new Border { Background = Brushes.Transparent, Child = CreateCaptionContent() };
-        drag.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(drag).Properties.IsLeftButtonPressed) return;
-            if (e.ClickCount == 2 && CanMaximize) ToggleMaximize();
-            else BeginMoveDrag(e);
-            e.Handled = true;
-        };
+        var content = CreateCaptionContent();
 
         Button ActionButton(string name, Icons.Icon glyph, string tip, Action action)
         {
@@ -117,7 +112,7 @@ public class StudioWindow : Window
         caption = new Grid
         {
             Name = "WindowCaption", Height = CaptionHeight, Background = CaptionBackground,
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { drag, actions }
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { content, actions }
         };
         Grid.SetRow(presenter, 1);
         frame = new Border
@@ -127,18 +122,72 @@ public class StudioWindow : Window
         };
         UpdateCaption();
         // TopLevel looks up this part for popups, tooltips, drag adorners and text handles.
-        var layers = new VisualLayerManager { Name = "PART_VisualLayerManager", Child = frame };
-        scope.Register(layers.Name, layers);
-        return layers;
+        if (frameHost != null) LogicalChildren.Remove(frameHost);
+        frameHost = new VisualLayerManager { Name = "PART_VisualLayerManager", Child = frame };
+        // Caption controls participate in the window's logical tree just like its content.
+        LogicalChildren.Add(frameHost);
+        scope.Register(frameHost.Name, frameHost);
+        return frameHost;
     }
 
-    protected virtual Control CreateCaptionContent() => new TextBlock
+    protected virtual Control CreateCaptionContent() => CaptionDragArea(new TextBlock
     {
         Name = "WindowCaptionText", [!TextBlock.TextProperty] = new TemplateBinding(TitleProperty),
         FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Palette.Foreground,
         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
         Margin = new Thickness(18, 0, 8, 0)
-    };
+    });
+
+    protected Control CaptionDragArea(Control? child = null)
+    {
+        var area = new Border { Background = Brushes.Transparent, Child = child };
+        area.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(area).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2 && CanMaximize) ToggleMaximize();
+            else BeginMoveDrag(e);
+            e.Handled = true;
+        };
+        area.ContextRequested += (_, e) =>
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            OpenCaptionMenu(area);
+            e.Handled = true;
+        };
+        return area;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || e.Key != Key.Space || e.KeyModifiers != KeyModifiers.Alt ||
+            !OperatingSystem.IsWindows() || caption == null) return;
+        OpenCaptionMenu(caption);
+        e.Handled = true;
+    }
+
+    private void OpenCaptionMenu(Control anchor)
+    {
+        captionMenu?.Close();
+        MenuItem Command(string label, bool enabled, Action action)
+        {
+            var item = new MenuItem { Header = Locale.T(label), IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            return item;
+        }
+        captionMenu = new ContextMenu
+        {
+            Items =
+            {
+                Command("Restore window", WindowState == WindowState.Maximized, ToggleMaximize),
+                Command("Minimize window", CanMinimize, () => WindowState = WindowState.Minimized),
+                Command("Maximize window", CanMaximize && WindowState == WindowState.Normal, ToggleMaximize),
+                new Separator(),
+                Command("Close", true, Close)
+            }
+        };
+        captionMenu.Open(anchor);
+    }
 
     private void ToggleMaximize() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

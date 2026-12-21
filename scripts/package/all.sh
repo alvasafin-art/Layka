@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds every Linux package for one architecture.
 #
-#   usage: all.sh [rid] [output-dir]      default: linux-x64, dist/
+#   usage: all.sh [rid] [output-dir] [--release]      default: linux-x64, dist/
 #
+# --release builds only the two public downloads, DEB and AppImage.
 # The tarball is published on its own because it is the one single-file build. Everything else is
 # packed from one staged tree, so a layout mistake shows up in all three at once rather than in
 # whichever format happened to be tested.
@@ -21,8 +22,10 @@ LAYKA_VERSION="$(app_version)"
 export LAYKA_VERSION
 echo "Building Layka $LAYKA_VERSION for $RID"
 
-echo "==> tarball"
-"$HERE/tarball.sh" "$RID" "$OUT"
+if [[ "${3:-}" != --release ]]; then
+  echo "==> tarball"
+  "$HERE/tarball.sh" "$RID" "$OUT"
+fi
 
 echo "==> staging for the package formats"
 # A package installed by apt or dnf must never nag about an update its package manager owns.
@@ -31,8 +34,10 @@ UPDATE_CHANNEL=managed "$HERE/stage.sh" "$RID" "$STAGE"
 echo "==> deb"
 "$HERE/deb.sh" "$RID" "$STAGE" "$OUT"
 
-echo "==> rpm"
-"$HERE/rpm.sh" "$RID" "$STAGE" "$OUT"
+if [[ "${3:-}" != --release ]]; then
+  echo "==> rpm"
+  "$HERE/rpm.sh" "$RID" "$STAGE" "$OUT"
+fi
 
 # The AppImage is the download for anyone whose distribution is neither Debian nor Fedora shaped,
 # so it is built from the same tree but keeps the github update channel: nothing manages it.

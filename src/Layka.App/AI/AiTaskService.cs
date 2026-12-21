@@ -61,7 +61,6 @@ public sealed partial class AiTaskService : IAiTaskRunner
             engine = Engines.Profiles.FirstOrDefault(pack => !pack.PaidApi && pack.Binding(operation) != null);
         return engine;
     }
-    public AiOperationState? Operation { get; private set; }
     public ComfyConnectionState ConnectionState { get; private set; }
     public ComfyServerInfo? ServerInfo { get; private set; }
     public ComfyServerCapabilities? ServerCapabilities { get; private set; }
@@ -211,7 +210,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (engine.RequiredAssets.Any(asset => asset.Optional && asset.Kind == slot.Kind && asset.Name == slot.Default)) continue;
                 var name = graph[slot.NodeId]!["inputs"]![slot.Input]!.GetValue<string>();
                 if (capabilities.ModelChoices.TryGetValue(slot.LoaderKey, out var available) && !available.Contains(name))
-                    missing.Add($"model {name} ({slot.LoaderKey}); choose a file in ComfyUI Settings");
+                    missing.Add($"model {name} ({slot.LoaderKey}); choose a file in AI Settings");
             }
         }
         return new(missing.Count == 0, missing.Order().ToArray());
@@ -220,9 +219,13 @@ public sealed partial class AiTaskService : IAiTaskRunner
     public Task RunAsync(IEditorCommandService editor, AiTaskRequest request, CancellationToken cancellationToken = default) =>
         RunAsync(editor, request, null, cancellationToken);
 
-    internal async Task<bool> RunAsync(IEditorCommandService editor, AiTaskRequest request,
+    internal Task<bool> RunAsync(IEditorCommandService editor, AiTaskRequest request,
         Func<bool>? targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null,
-        bool allowTransaction = false)
+        bool allowTransaction = false) => RunQueuedAsync(editor.Session, request, targetAvailable,
+            (captured, token) => RunWorkflowAsync(editor, captured, targetAvailable, token, expansionFrameUnchanged, allowTransaction), cancellationToken);
+
+    private async Task<bool> RunWorkflowAsync(IEditorCommandService editor, AiTaskRequest request,
+        Func<bool>? targetAvailable, CancellationToken cancellationToken, Func<bool>? expansionFrameUnchanged, bool allowTransaction)
     {
         if (editor.Session.IsInteracting && !((allowTransaction || targetAvailable == null) && editor.Session.IsInTransaction))
             throw new InvalidOperationException("Finish the current interaction before running AI.");
@@ -264,7 +267,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             request = request with { Settings = request.Settings with { VariantMode = AiVariantMode.List } };
         }
         engine ??= saved != null ? new EngineProfile { Id = "custom-workflow", DisplayName = saved.Name }
-            : throw new InvalidOperationException("The workflow pack assigned to this task is unavailable. Choose one in ComfyUI Settings.");
+            : throw new InvalidOperationException("The workflow pack assigned to this task is unavailable. Choose one in AI Settings.");
         // Native workflows serialize regions once their input image frame is known.
         var nativeRegions = saved == null && (engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId ||
             engine.PaidApi && engine.ApiModel == PartnerNodes.Seedream && request.Task == AiTaskKind.ImageEdit);
@@ -352,7 +355,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     if (string.IsNullOrWhiteSpace(key)) throw new OperationCanceledException("API key entry cancelled.");
                     SessionApiKey = key.Trim();
                 }
-                if (string.IsNullOrWhiteSpace(Credential)) throw new InvalidOperationException("Add a Comfy.org API key in AI → ComfyUI Settings. Browser login alone is not enough.");
+                if (string.IsNullOrWhiteSpace(Credential)) throw new InvalidOperationException("Add a Comfy.org API key in AI → AI Settings. Browser login alone is not enough.");
                 if (paid && !svg && (engine.ApiModel == null || !PartnerPricing.SupportsModel(capabilities, engine.ApiModel)))
                     throw new InvalidOperationException($"The connected ComfyUI does not offer {engine.ApiModel}. Update ComfyUI and refresh its models.");
                 if (paid && !NanoBanana.IsModel(engine.ApiModel) && !PartnerPricing.Choices(capabilities, engine.ApiModel!, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
@@ -400,7 +403,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     throw AiOperationUnavailableException.Comfy(request.Task, compatibility.Missing);
                 if (!compatibility.IsCompatible) throw new InvalidOperationException(saved != null
                     ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or choose a different model in Settings → Operations."
-                    : CompatibilityMessage(engine, compatibility) + "\nChoose the missing models or refresh the server list in AI → ComfyUI Settings.");
+                    : CompatibilityMessage(engine, compatibility) + "\nChoose the missing models or refresh the server list in AI → AI Settings.");
                 return boundGraph;
             }
             // Validate before sending source/reference pictures or submitting a generation.
@@ -604,7 +607,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { if (ReferenceEquals(running, linked)) running = null; }
     }
 
-    public void Cancel() => running?.Cancel();
+    public void Cancel() => activeDocumentOperation?.Cancellation?.Cancel();
 
     private static void EnsureTargetAvailable(Func<bool>? targetAvailable, CancellationToken token)
     {
@@ -639,31 +642,16 @@ public sealed partial class AiTaskService : IAiTaskRunner
         return changed;
     }
 
-    private static async Task<AiTaskInputs> PrepareInputsAsync(EditorSession session, AiTaskRequest request, int maxReferences, CancellationToken token)
+    private static Task<AiTaskInputs> PrepareInputsAsync(EditorSession session, AiTaskRequest request, int maxReferences, CancellationToken token)
     {
-        // Document.Clone shares immutable committed pixels. Hold independent Skia handles to UI
-        // references so removing a thumbnail during preparation cannot dispose a worker's source.
+        // Document.Clone shares immutable committed pixels. The queued operation owns reference handles.
         var snapshot = new EditorSession(session.Document.Clone());
         if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { } group && group.Tags.Contains("ai-variants"))
         {
             group.Visible = false;
             snapshot.Document.SetActive(request.VariantSourceLayer);
         }
-        var handles = new List<SKBitmap>();
-        SKBitmap Retain(SKBitmap source)
-        {
-            var view = new SKBitmap();
-            handles.Add(view);
-            if (!source.ExtractSubset(view, source.Info.Rect)) throw new InvalidOperationException("Unable to retain the reference image.");
-            return view;
-        }
-        try
-        {
-            var captured = request with { ReferenceImage = request.ReferenceImage == null ? null : Retain(request.ReferenceImage),
-                ReferenceImages = request.ReferenceImages.Select(Retain).ToArray() };
-            return await Task.Run(() => AiTaskInputPreparer.Prepare(snapshot, captured, maxReferences), token);
-        }
-        finally { foreach (var handle in handles) handle.Dispose(); }
+        return Task.Run(() => AiTaskInputPreparer.Prepare(snapshot, request, maxReferences), token);
     }
 
     private AiTaskRequest PrepareRequest(EditorSession session, AiTaskRequest request)

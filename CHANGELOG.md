@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-21
+
+- Simplify AI setup with provider presets, recommended models and manual connections. Assign multiple operations to a model and use image editing with masks where supported.
+- Restore built-in upscaling, improve canvas positioning with the AI toolbar and make the editor header more compact.
+- Adjust directional lighting on the canvas. Scene Light layers calculate independent contributions. Existing depth masks still render, and removing prompt boxes no longer interrupts fog editing.
+- Fit Smart Mockup artwork by visible pixels and preview the destination of an Alt-dragged copy with a solid outline.
+- Bundle ImageMagick codecs with both Windows downloads.
+
 ## [1.0.2] - 2026-12-19
 
 - Show initial setup once for older Layka profiles and add a Help command to open it again.

@@ -12,7 +12,9 @@ namespace Layka.Editing;
 public sealed class SceneDepthDraft
 {
     private readonly Guid? original;
-    private readonly int revision;
+    private readonly int sourceRevision;
+    private readonly Guid? artboard;
+    private object sourceRequest = new();
     private readonly SceneDepthControls initialControls;
     private readonly SceneDepthEffect? initialEffect;
     private readonly bool initialBackgroundOnly;
@@ -26,7 +28,7 @@ public sealed class SceneDepthDraft
     public bool BackgroundOnly { get; private set; }
     public SceneDepthEffect? Effect { get; private set; }
     public SceneDepthControls Controls { get; private set; }
-    public bool IsCurrent => Parent.Revision == revision;
+    public bool IsCurrent => Parent.DepthSourceRevision == sourceRevision && Parent.ActiveArtboard?.Id == artboard;
     public bool MatchesSource => sourceFresh && Effect is { } effect && effect.Registration.SourceLayer == Source &&
         effect.MatchesGeometry(Parent.Document);
     public void ConfirmSourceFingerprint(bool matches) => sourceFresh = matches;
@@ -43,7 +45,8 @@ public sealed class SceneDepthDraft
         Parent = parent;
         Kind = kind;
         original = originalLayer?.Id;
-        revision = parent.Revision;
+        sourceRevision = parent.DepthSourceRevision;
+        artboard = parent.ActiveArtboard?.Id;
         Effect = originalLayer?.SceneDepth;
         Detail = RelativeSceneDepth.DetailOf(Effect?.Map) ?? SceneDepthDetail.Standard;
         Controls = Effect?.Controls ?? new SceneDepthControls
@@ -69,12 +72,14 @@ public sealed class SceneDepthDraft
     {
         if (layer.HasValue && (Parent.Document.Find(layer.Value) is not { } source || !IsPhoto(source)))
             throw new InvalidOperationException("Choose a photographic layer as the depth source.");
+        if (Source != layer) sourceRequest = new();
         Source = layer;
         BackgroundOnly = backgroundOnly && Kind == SceneDepthKind.FocusBlur && layer.HasValue;
     }
 
     public void Reset()
     {
+        if (Source != initialEffect?.Registration.SourceLayer) sourceRequest = new();
         Source = initialEffect?.Registration.SourceLayer;
         BackgroundOnly = initialBackgroundOnly;
         Controls = initialControls;
@@ -121,24 +126,25 @@ public sealed class SceneDepthDraft
     {
         if (!IsCurrent) throw new InvalidOperationException("The document changed. Close this depth edit and reopen it.");
         var doc = Parent.Document;
+        var revision = Parent.Revision;
         var selection = WideBandDepthCoverage.Enabled ? doc.Selection : null;
         if (Source is { } id && doc.Find(id) is { Pixels: { } image } photo)
-            return new(image, null, photo.Matrix, image.Width, image.Height, doc.Width, doc.Height, id, revision, selection);
+            return new(image, null, photo.Matrix, image.Width, image.Height, doc.Width, doc.Height, id, revision, selection, sourceRequest);
         if (Source.HasValue) throw new InvalidOperationException("The analyzed layer was removed. Choose a new source.");
         var snapshot = doc.Clone();
         snapshot.SceneCamera = null;
         foreach (var layer in snapshot.AllLayers())
             if (layer.SceneDepth != null || layer.SceneModel != null || layer.Id == original) layer.Visible = false;
-        return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision, selection);
+        return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision, selection, sourceRequest);
     }
 
     public bool Adopt(SceneDepthInput input, MoGeMap map, SceneDepthCoverage? coverage = null)
     {
-        if (!IsCurrent || input.Revision != revision || input.Source != Source) return false;
+        if (!IsCurrent || !ReferenceEquals(input.SourceRequest, sourceRequest) || input.Source != Source) return false;
         if (Kind == SceneDepthKind.Fog && UsesRelativeDepth)
             Controls = Controls with { SampledAirColor = input.SampleAir(map) };
         var next = SceneDepthEffect.Capture(Kind, Controls, map, Source, input.SourceWidth, input.SourceHeight,
-            input.CanvasWidth, input.CanvasHeight, revision, input.ToDocument) with { Coverage = coverage };
+            input.CanvasWidth, input.CanvasHeight, input.Revision, input.ToDocument) with { Coverage = coverage };
         // Manual strokes are already in document coordinates. Keep them when refreshing the same canvas.
         if (Effect is { } previous && previous.Registration.CanvasWidth == input.CanvasWidth &&
             previous.Registration.CanvasHeight == input.CanvasHeight)
@@ -176,7 +182,8 @@ public sealed class SceneDepthDraft
         try
         {
             var view = new RenderView(scale, SKPoint.Empty);
-            if (preview.Layers.LastOrDefault() is not { Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal, Clipped: false,
+            if (DocumentRenderer.HasMultipleSceneLightLayers(preview.Layers) ||
+                preview.Layers.LastOrDefault() is not { Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal, Clipped: false,
                     Mask: null, VectorMask: null, Visible: true, SceneDepth: { } depth } layer || depth.Kind != Kind ||
                 !layer.BlendIf.IsIdentity || layer.Adjustment is { SamplingMargin: > 0 } || depth.SamplingMargin > 0)
             {
@@ -292,13 +299,15 @@ public sealed class SceneDepthInput
     public int CanvasWidth { get; }
     public int CanvasHeight { get; }
     public int Revision { get; }
+    internal object? SourceRequest { get; }
     public bool UsesNeuralCoverage => WideBandDepthCoverage.Enabled;
 
     internal SceneDepthInput(SKBitmap? pixels, Document? snapshot, SKMatrix matrix, int width, int height,
-        int canvasWidth, int canvasHeight, Guid? source, int revision, SKBitmap? foregroundSelection = null)
+        int canvasWidth, int canvasHeight, Guid? source, int revision, SKBitmap? foregroundSelection = null, object? sourceRequest = null)
     {
         this.pixels = pixels; this.snapshot = snapshot;
         this.foregroundSelection = foregroundSelection;
+        SourceRequest = sourceRequest;
         ToDocument = matrix; Source = source; SourceWidth = width; SourceHeight = height;
         CanvasWidth = canvasWidth; CanvasHeight = canvasHeight; Revision = revision;
     }

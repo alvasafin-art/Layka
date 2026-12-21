@@ -346,7 +346,9 @@ public sealed class AiSetupPreviewTests
             Click("EditApi_1");
             Find<TextBox>("ApiAlias").Text = "Studio 4×";
             Find<TextBox>("ApiId").Text = "studio/detail-4x";
-            Find<ComboBox>("ApiRole").SelectedIndex = 2;
+            Find<CheckBox>("ApiRoleGenerate").IsChecked = false;
+            Find<CheckBox>("ApiRoleEdit").IsChecked = false;
+            Find<CheckBox>("ApiRoleUpscale").IsChecked = true;
             Shot("31-edit-api");
             Click("AddModel");
             Click("Apply_API");
@@ -384,7 +386,15 @@ public sealed class AiSetupPreviewTests
             Shot("19-api");
             Find<TextBox>("ApiId").Text = "studio/image-v2";
             Click("AddModel");
-            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("studio/image-v2") == true);
+            var saved = Assert.Single(view.GetVisualDescendants().OfType<TextBlock>(),
+                t => t.IsEffectivelyVisible && t.Text?.Contains("studio/image-v2") == true);
+            Shot("api-manual-saved");
+            var editSaved = Assert.Single(saved.FindAncestorOfType<Grid>()!.GetVisualDescendants().OfType<Button>(),
+                button => button.Name?.StartsWith("EditApi_", StringComparison.Ordinal) == true && button.IsEffectivelyVisible);
+            editSaved.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Equal("studio/image-v2", Find<TextBox>("ApiId").Text);
+            Click("AddModel");
             Click("Back");
             Click("Start_cli");
             Shot("20-codex");

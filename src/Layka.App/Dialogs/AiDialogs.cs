@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -306,13 +307,17 @@ public static partial class AiDialogs
         var directKey = new TextBox { Name = "TextApiKey", PasswordChar = '●', PlaceholderText = Locale.T("Enter a key to save or replace it") };
         var forgetDirect = false;
         var clearDirect = Ui.TextButton("Forget saved key", () => { directKey.Text = ""; forgetDirect = true; });
+        var sharedImageKey = settings.EnhancerImageConnectionId != null;
+        clearDirect.IsVisible = !sharedImageKey;
+        var sharedKeyNote = ConnectionNote(Locale.T("Manage the shared key in the image API connection."));
+        sharedKeyNote.IsVisible = sharedImageKey;
         var textCatalog = new ConnectionModelCatalog(settings.EnhancerApiCatalogs, apiUrl, directKey, apiModel, () =>
         {
             var endpoint = Assistant.ChatCompletionAssistantProvider.Endpoint(apiUrl.Text ?? "");
             return (endpoint, new Uri(endpoint.AbsoluteUri[..^"/chat/completions".Length] + "/models"));
         }, endpoint => !string.IsNullOrWhiteSpace(directKey.Text) ? directKey.Text.Trim()
-            : ((!forgetDirect && Settings.Persist ? UserApiKeys.Read(UserApiKeys.Target("Direct", endpoint)) : null)
-                ?? Environment.GetEnvironmentVariable("AVS_COMPATIBLE_API_KEY")), checkToken);
+            : (!forgetDirect && string.Equals(apiUrl.Text?.Trim(), settings.EnhancerApiUrl.Trim(), StringComparison.Ordinal)
+                ? ImageApiConnection.EnhancerKey(settings, endpoint) : null), checkToken);
         clearDirect.Click += (_, _) => textCatalog.InvalidateCheck();
         void UpdateDirectEfforts()
         {
@@ -322,9 +327,9 @@ public static partial class AiDialogs
         apiModel.TextChanged += (_, _) => UpdateDirectEfforts();
         textCatalog.CheckChanged += UpdateDirectEfforts;
         var apiFields = firstRun ? Ui.Column(12, SetupColumns(
-            SetupField("API base URL", SetupInput(apiUrl)), SetupField("API key", SetupInput(directKey))), clearDirect)
+            SetupField("API base URL", SetupInput(apiUrl)), SetupField("API key", SetupInput(directKey))), sharedKeyNote, clearDirect)
             : ApiConnectionForm(apiName, new TextBox { Text = "OpenAI Chat Completions", IsReadOnly = true },
-                apiUrl, directKey, clearDirect, textCatalog.View);
+                apiUrl, directKey, clearDirect, Ui.Column(6, sharedKeyNote, textCatalog.View));
         Locale.Tip(apiUrl, "Optional bearer key: AVS_COMPATIBLE_API_KEY");
         var serverApiFields = EnhancerFields(("Server API base URL", serverUrl), ("API mode", apiMode));
         var serverFields = Ui.Column(6, serverApiFields, serverHelp);
@@ -831,6 +836,10 @@ public static partial class AiDialogs
             target.EnhancerCodexModel = localCodex.Model.Text?.Trim() ?? "";
             target.EnhancerUseCompatibleApi = selectedProvider == "direct";
             target.EnhancerApiUrl = apiUrl.Text?.Trim() ?? "";
+            var keepsSharedKey = string.IsNullOrWhiteSpace(directKey.Text);
+            target.EnhancerImageConnectionId = keepsSharedKey ? settings.EnhancerImageConnectionId : null;
+            target.EnhancerImageCredentialScope = keepsSharedKey ? settings.EnhancerImageCredentialScope : null;
+            target.EnhancerSharedEndpoint = keepsSharedKey ? settings.EnhancerSharedEndpoint : null;
             target.EnhancerApiModel = apiModel.Text?.Trim() ?? "";
             target.EnhancerApiDisplayName = apiName.Text?.Trim() ?? "";
             target.EnhancerModel = model.SelectedItem as string ?? settings.EnhancerModel;
@@ -1044,6 +1053,12 @@ public static partial class AiDialogs
                     var current = index == 0 && viewingCloud ? 10 : index;
                     var tabs = AiSetupWizard.Tabs(current.ToString(), id => Open(int.Parse(id)),
                         routes.Select(r => (r.Id.ToString(), r.Label, true)).ToArray());
+                    if (tabs is Grid services)
+                    {
+                        // Keep Comfy Cloud legible alongside the overview action at minimum width.
+                        services.ColumnDefinitions[1].Width = new GridLength(1.35, GridUnitType.Star);
+                        services.ColumnDefinitions[2].Width = new GridLength(.65, GridUnitType.Star);
+                    }
                     var all = SettingsAction(Translated("Все подключения", "All connections"), () => Display(false));
                     all.Name = "ConnectionOverview";
                     var line = Columns("*,19,Auto", tabs, activeLight, all);
@@ -1148,14 +1163,16 @@ public static partial class AiDialogs
         enableExternal.IsVisible = !settings.ExternalModelsEnabled;
         operationTable.IsEnabled = settings.ExternalModelsEnabled;
         var operationsPage = Page("Operations", enableExternal, operationTable);
-        var apiTextLight = new Border();
-        var apiImageLight = new Border();
+        var apiTextLight = new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 0, 0) };
+
         Control ConnectionCard(string title, Control content, Border light) =>
             SettingsGroup(Ui.Column(15, Columns("*,19", Heading(title, 16), light), content));
+        var textDetails = Disclosure(Translated("Улучшение промптов", "Prompt enhancement"),
+            Ui.Column(16, SettingsGroup(textConnectionHost, 18), SetupLink(Locale.T("Prompt enhancer"), () => openPrompt?.Invoke(null, null), 13)),
+            out var textToggle);
+        textToggle.Name = "PromptApiDetails";
         var imagePage = firstRun ? new ContentControl() : ConnectionPage(5, Ui.Column(28,
-            Ui.Column(18, Columns("*,19", Heading("Image operations", 17), apiImageLight), imageConnection.View),
-            Ui.Column(18, Columns("*,19", Heading(Translated("Улучшение промптов", "Prompt enhancement"), 17), apiTextLight),
-                textConnectionHost, SetupLink(Locale.T("Prompt enhancer"), () => openPrompt?.Invoke(null, null), 13))));
+            imageConnection.View, new Grid { Children = { textDetails, apiTextLight } }));
         var cliLocation = SetupInput(Ui.Combo(new[] { "local", "remote" }, remoteHelp.IsVisible ||
             initialOperation is { } op && settings.ImageRouteFor(op) == ImageGenerationRoute.RemoteCodex ||
             initialOperation == null && settings.ImageRouteFor(AiTaskKind.GenerateImage) == ImageGenerationRoute.RemoteCodex ? "remote" : "local",
@@ -1330,7 +1347,9 @@ public static partial class AiDialogs
         void RefreshApiLights()
         {
             apiTextLight.Child = ConnectionLight(textCatalog.CheckMessage, textCatalog.Connected);
-            apiImageLight.Child = ConnectionLight(imageConnection.ApiCheckMessage, imageConnection.ApiConnected);
+            apiTextLight.IsVisible = textCatalog.Connected != null;
+            imageConnection.ApiLight.Child = ConnectionLight(imageConnection.ApiCheckMessage, imageConnection.ApiConnected);
+            imageConnection.ApiLight.IsVisible = imageConnection.ApiConnected != null;
             bool? combined = textCatalog.Connected == false || imageConnection.ApiConnected == false ? false :
                 textCatalog.Connected == true || imageConnection.ApiConnected == true ? true : null;
             RefreshConnectionLights(5, () => ConnectionLight("API", combined));
@@ -1400,7 +1419,7 @@ public static partial class AiDialogs
             ("Reasoning effort", "reasoning рассуждение", 2, effort, null, null),
             ("Response options", "token limit токены", 2, tokens, null, null),
             ("System instructions", "системный промт", 2, instructions, null, () => { ToggleInstructions(true); ShowInstructions(false); }),
-            ("Image generation", "api cli подключение генерация изображений", 5, imageConnection.ApiUrl, null, null),
+            ("Image generation", "api cli подключение генерация изображений", 5, imageConnection.ApiInput, null, null),
             ("Language", "language russian english русский английский язык", 3, languagePicker, null, null),
             ("Interface theme", "appearance light dark neutral classic graphite оформление тема светлая тёмная графит", 3, themePicker, null, null),
             ("Accent color", "color accent blue mint lilac terracotta цвет акцент синий мятный сиреневый терракотовый", 3, accentOptions, null, null),
@@ -1422,6 +1441,7 @@ public static partial class AiDialogs
             anchors.Add((pack.Name, pack.Engine.Id + " model модель", 1, models, null, () => SelectFileProfile(pack)));
         }
         var history = new Stack<int>();
+        imageConnection.OpenOperations = () => Navigate(6, false);
         void OpenMatch()
         {
             if (matches.SelectedItem is not ListBoxItem { Tag: int index }) return;
@@ -1581,7 +1601,8 @@ public static partial class AiDialogs
                 {
                     if (picker.SelectedItem is not ImageModelChoice chosen) return;
                     Assign(task, chosen);
-                    if (task != AiTaskKind.ImageEdit) return;
+                    if (task != AiTaskKind.ImageEdit || chosen.Route == ImageGenerationRoute.DirectApi ||
+                        saved?.Route == ImageGenerationRoute.DirectApi) return;
                     foreach (var edit in AiSetupWizard.EditTasks)
                     {
                         var prior = OperationDefault(edit);
@@ -2208,11 +2229,21 @@ public static partial class AiDialogs
         {
             if (focusField?.StartsWith("model:", StringComparison.Ordinal) == true && fileProfiles.FirstOrDefault(pack => pack.Engine.Id == focusField[6..]) is { } target)
             { SelectFileProfile(target); models.Focus(); }
+            else if (focusField?.StartsWith("builtin:", StringComparison.Ordinal) == true)
+            {
+                var name = "DownloadModel-" + focusField[8..];
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var button = settingsDialog.GetVisualDescendants().OfType<Button>().FirstOrDefault(item => item.Name == name);
+                    button?.BringIntoView();
+                    button?.Focus();
+                }, Avalonia.Threading.DispatcherPriority.Loaded);
+            }
             else if (focusField == "key") sessionKey.Focus();
             else if (focusField == "server") url.Focus();
             else if (page == 1) models.Focus();
             else if (page == 2) provider.Focus();
-            else if (page == 5) imageConnection.ApiUrl.Focus();
+            else if (page == 5) imageConnection.ApiInput.Focus();
         };
         settingsDialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
@@ -2220,7 +2251,7 @@ public static partial class AiDialogs
             { search.Focus(); search.SelectAll(); e.Handled = true; }
         }, RoutingStrategies.Tunnel);
         settingsDialog.Closed += (_, _) => lifetime.Cancel();
-        settingsDialog.ValidateAccept = () =>
+        settingsDialog.ValidateAcceptAsync = async () =>
         {
             if (preview) return false;
             Control field = url;
@@ -2252,11 +2283,7 @@ public static partial class AiDialogs
                 tab = 5; field = imageConnection.ApiUrl;
                 imageConnection.Validate(out field, changes);
                 launchSetup = restartSetup;
-                if (Settings.Persist)
-                {
-                    UserApiKeys.Apply(changes);
-                }
-                return true;
+                return await ApiCredentialSave.ConfirmAsync(settingsDialog, changes);
             }
             catch (Exception error)
             {
@@ -2265,6 +2292,7 @@ public static partial class AiDialogs
                     if (!firstRun) body.SelectedIndex = tab;
                     if (revealConnection.TryGetValue(tab, out var reveal)) reveal(true);
                     if (tab == 2 && field != textModelField.Child) promptConnectionDetails.IsChecked = true;
+                    if (tab == 5 && field == apiUrl) textToggle.IsChecked = true;
                     field.Focus();
                     if (field is TextBox input) input.SelectAll();
                 }
@@ -2373,7 +2401,7 @@ public static partial class AiDialogs
     }
 
     internal static async Task<ImageModelChoice?> Upscale(Window owner, Settings settings, int width, int height, bool selection,
-        ImageModelChoice? current = null, ImageModelChoice[]? models = null)
+        ImageModelChoice? current = null, ImageModelChoice[]? models = null, PixelSize? builtInCanvas = null)
     {
         models ??= [];
         var model = models.FirstOrDefault(candidate => candidate.SelectionKey == current?.SelectionKey)
@@ -2386,28 +2414,41 @@ public static partial class AiDialogs
         var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
-        void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px");
+        void Refresh()
+        {
+            var size = model?.BuiltIn == true && builtInCanvas is { } documentSize ? documentSize : new PixelSize(width, height);
+            dimensions.Text = Locale.Message($"{size.Width * (long)factor} × {size.Height * (long)factor} px");
+        }
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
-        var resolutionForm = CanvasDialogs.Form(("Resolution", resolution));
-        var scaleForm = CanvasDialogs.Form(("Scale", Ui.Row(14, scale, dimensions)));
+        scale.Name = "UpscaleScale";
+        resolution.HorizontalAlignment = HorizontalAlignment.Left;
+        var scaleRow = Ui.Row(14, scale, dimensions);
+        scaleRow.HorizontalAlignment = HorizontalAlignment.Left;
         var canvas = new RadioButton { Content = Locale.T("Canvas Size"), IsChecked = !profile.UpscaleLayerOnly, GroupName = "UpscaleTarget" };
         var layer = new RadioButton { Name = "UpscaleLayerOnly", Content = Locale.T("Layer size"), IsChecked = profile.UpscaleLayerOnly, GroupName = "UpscaleTarget" };
         var destination = Ui.Segments(canvas, layer);
         Locale.Tip(layer, "Keep the canvas size and add the enlarged result as a new layer.");
+        var target = new Border();
+        var selectionTarget = Ui.Label(Locale.T("fitted back into your selection"), Palette.Secondary);
+        var builtInTarget = Ui.Label(Locale.T("The result opens in a new tab."), Palette.Secondary);
         var output = new Border();
+        TextBlock? outputLabel = null;
         void RefreshOutput()
         {
             var gemini = UsesResolution();
-            dimensions.IsVisible = !gemini;
-            output.Child = gemini ? resolutionForm : scaleForm;
+            output.Child = gemini ? resolution : scaleRow;
+            if (outputLabel != null) outputLabel.Text = Locale.T(gemini ? "Resolution" : "Scale");
+            target.Child = model?.BuiltIn == true ? builtInTarget : selection ? selectionTarget : destination;
             Refresh();
         }
-        RefreshOutput();
         Control modelField = Ui.Label(model?.Name ?? Locale.T("Choose an upscaler in Operations."));
         if (models.Length > 0)
         {
-            var picker = new ComboBox { Name = "UpscaleModelPicker", Width = 270 };
-            AiGenerationControls.PresentImageModels(picker, models);
+            var picker = new ComboBox { Name = "UpscaleModelPicker" };
+            AiGenerationControls.PresentImageModels(picker, models, compactSelection: true, inline: false);
+            StudioSettingsLayout.SetupInput(picker);
+            picker.Width = 270;
+            picker.HorizontalAlignment = HorizontalAlignment.Left;
             picker.SelectedItem = model;
             picker.SelectionChanged += (_, _) =>
             {
@@ -2424,15 +2465,17 @@ public static partial class AiDialogs
             };
             modelField = picker;
         }
-        var dialog = new DialogWindow("AI Upscale", Ui.Column(12,
-            CanvasDialogs.Form(("Model", modelField)), output, selection ? Ui.Label(Locale.T("fitted back into your selection"), Palette.Secondary) : destination), "Upscale")
+        var form = CanvasDialogs.Form(("Model", modelField), ("Scale", output));
+        outputLabel = form.Children.OfType<TextBlock>().Single(label => Grid.GetRow(label) == 1);
+        RefreshOutput();
+        var dialog = new DialogWindow("AI Upscale", Ui.Column(12, form, target), "Upscale")
         { CanAccept = model?.Available == true };
         if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
         settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with
         {
             ApiQuality = UsesResolution() ? quality : Profile().ApiQuality,
             UpscaleFactor = UsesResolution() ? Profile().UpscaleFactor : factor,
-            UpscaleLayerOnly = selection ? Profile().UpscaleLayerOnly : layer.IsChecked == true
+            UpscaleLayerOnly = selection || model.BuiltIn ? Profile().UpscaleLayerOnly : layer.IsChecked == true
         });
         settings.Save();
         return model;

@@ -15,7 +15,8 @@ public static class LocalSelectionRuntime
     internal static bool PreferNativeGpu => OperatingSystem.IsWindows() && ModelRunner.PreferGpu;
 
     public static string? MattingDevice => CanMatte ? ModelRunner.DeviceFor(LocalSelectionModels.Matting, PreferNativeGpu) : null;
-    public static bool CanSelect => MediaPipeSelection.IsAvailable && LocalSelectionModels.MagicTouch.IsInstalled;
+    public static bool SelectionRuntimeAvailable => MediaPipeSelection.IsAvailable;
+    public static bool CanSelect => SelectionRuntimeAvailable && LocalSelectionModels.MagicTouch.IsInstalled;
     public static bool CanMatte => ModelRunner.CanRun(LocalSelectionModels.Matting);
 
     internal static FileInfo RequireMagicTouch()

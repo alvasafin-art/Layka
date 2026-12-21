@@ -1,5 +1,9 @@
 # Agent notes for Layka
 
+Use `alvasafin-art/Layka` (base branch `main`) for development, testing, PRs and releases. Check the remote before publishing. Composa is a read-only historical test project unless explicitly requested. Adapt any ports to the current Layka UI, retain its features and settings, and verify the combined behavior in Layka.
+
+Ship four x64 app downloads per release: Windows installer and portable ZIP, Linux DEB and portable AppImage. Keep the updater metadata and packages, checksums and required corresponding sources alongside them.
+
 ## What this is
 
 Layka is a from-scratch implementation of the macOS image editor [Compositor](https://github.com/robbietilton/Compositor). The upstream app is Swift on AppKit, SwiftUI, CoreImage, Metal and Vision, none of which are portable, so nothing is shared at the source level: this repository reimplements the same feature set in C# on .NET 10, Avalonia 12 and SkiaSharp 3. It is developed on Linux and released for Linux and Windows; macOS is planned, so keep new code free of platform assumptions. CI runs the whole suite on Windows as well.
@@ -68,8 +72,8 @@ Layka is a from-scratch implementation of the macOS image editor [Compositor](ht
 - CI builds all four package formats on x86-64 for every push and pull request. That job exists because these scripts were once exercised only by a release, which meant a release rehearsal was the first thing to discover they could not run from a clean checkout.
 - `RELEASING.md` is the procedure: fill a **draft** release through a workflow dispatch, check it, then publish. A published release with no artifacts attached is worse than no release, because the update check points people at whatever is latest. GitHub creates the tag when the release is published, so no tag is ever pushed from a terminal.
 
-- **Magick.NET is bundled for every RID except Linux ones**, through the `BundleImageMagick` property in `Layka.App.csproj`. Linux packages leave out its 36 MB native library because the distributions ship ImageMagick; a developer build has no RID and bundles it, which is why the bundled path is tested on Linux too (`BundledImageMagickTests`). Code that uses it sits behind `#if BUNDLED_IMAGEMAGICK` or in `BundledImageMagick.cs`, which is left out of compilation otherwise.
-- **The licence notices travel with the library, never separately.** Bundling redistributes LGPL libraries (libraw, libheif, libde265 among them), so `THIRD-PARTY-NOTICES.txt` and Magick.NET's own notice (`ImageMagick-NOTICE.txt`) are items in the same conditional block as the package reference, and `windows.sh` refuses to package a build without them.
+- **Magick.NET is bundled in Windows packages and regular developer builds**, through `BundleImageMagick` in `Layka.App.csproj`. Linux packages use the distribution’s ImageMagick CLI. `BundledImageMagickTests` exercise the library in developer builds. Code that uses it sits behind `#if BUNDLED_IMAGEMAGICK` or in `BundledImageMagick.cs`, which is left out of compilation otherwise.
+- **The licence notices travel with the library.** The Windows release must also attach the corresponding source archive with the matching Magick.Native build inputs and LGPL delegates. Follow [the decoder distribution notes](docs/imagemagick-distribution.md) when changing versions.
 - A publish drops every `.pdb`: SkiaSharp and HarfBuzzSharp ship 105 MB of native symbols for Windows that `DebugType=none` does not cover.
 - Layka's own folders come from `AppPaths` (XDG on Linux, `%APPDATA%` and `%LOCALAPPDATA%` on Windows, Application Support and Caches on macOS). Nothing else builds a config or cache path.
 - `scripts/package/windows.sh [rid] [out] [--no-installer]` publishes one tree and packs the zip and the Inno Setup installer (`packaging/windows/layka.iss`) from it. It runs in Git Bash on Windows and, without the installer, on Linux. Neither Windows build is single-file: that would unpack 40 MB of native libraries into `%TEMP%` on first launch. **The installer's `AppId` must never change**, or a new version installs beside the old one instead of upgrading it.

@@ -225,7 +225,7 @@ internal sealed class NewCanvasView : Grid
         colorMode = Ui.Combo(Enum.GetValues<CanvasColorMode>(), Options.ColorMode, v => v.ToString(),
             mode => Edit(Options with { ColorMode = mode }), double.NaN);
         colorMode.Name = "NewCanvasColorMode";
-        cmykNote = Ui.Label(Locale.T("CMYK TIFF output · RGB editing preview · no print ICC profile"), Palette.Secondary, 11);
+        cmykNote = Ui.Label(Locale.T("Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile."), Palette.Secondary, 11);
         cmykNote.TextWrapping = TextWrapping.Wrap;
         precision = Ui.Combo(Enum.GetValues<ColorDepth>(), Options.Depth, d => d == ColorDepth.Eight ? "8" : "16",
             depth => Edit(Options with { Depth = depth }), double.NaN);

@@ -72,11 +72,21 @@ public class UnifiedInspectorTests
             Dispatcher.UIThread.RunJobs();
             var width = Named<NumericUpDown>(window, "TransformW");
             Assert.True(width.IsEffectivelyVisible);
-            typeof(MainWindow).GetMethod("FocusProperty", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(window, ["TransformW", true]);
-            Dispatcher.UIThread.RunJobs();
+            // The highlight expires on a dispatcher timer. Observe it when applied,
+            // even if pumping the dispatcher also runs its removal on a busy CI host.
+            var highlighted = false;
+            void CaptureHighlight(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args) =>
+                highlighted |= width.Classes.Contains("property-result");
+            width.Classes.CollectionChanged += CaptureHighlight;
+            try
+            {
+                typeof(MainWindow).GetMethod("FocusProperty", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(window, ["TransformW", true]);
+                Dispatcher.UIThread.RunJobs();
+            }
+            finally { width.Classes.CollectionChanged -= CaptureHighlight; }
             Assert.True(width.IsEffectivelyVisible);
-            Assert.Contains("property-result", width.Classes);
+            Assert.True(highlighted);
             Assert.True(width.IsKeyboardFocusWithin);
             Assert.Equal(layer, s.ActiveLayer);
         }

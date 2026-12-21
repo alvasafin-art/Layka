@@ -247,6 +247,35 @@ public class AssistantTests
         Assert.Contains("[redacted]", error.Message);
     }
 
+    [AvaloniaFact]
+    public async Task A_session_key_is_sent_only_to_the_endpoint_where_it_was_entered()
+    {
+        var settings = new Settings
+        {
+            AssistantApiUrl = "https://first.example/v1",
+            AssistantApiModel = "assistant-fixture",
+            AssistantApiKey = "assistant-session-fixture",
+            AssistantApiKeyEndpoint = ChatCompletionAssistantProvider.Endpoint("https://first.example/v1"),
+            AssistantApiKeyEnvironment = ""
+        };
+        var requests = new List<(string Host, string? Key)>();
+        using var client = new HttpClient(new ApiHandler(request =>
+        {
+            requests.Add((request.RequestUri!.Host, request.Headers.Authorization?.Parameter));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"choices":[{"message":{"content":"Ready"}}]}""")
+            });
+        }));
+        var provider = new ChatCompletionAssistantProvider(settings, transport: client);
+        var ask = new AssistantRequest("Hi", "{}", "");
+        await provider.PlanAsync(ask, TestContext.Current.CancellationToken);
+        settings.AssistantApiUrl = "https://second.example/team/v1";
+        await provider.PlanAsync(ask, TestContext.Current.CancellationToken);
+        Assert.Equal([("first.example", "assistant-session-fixture"), ("second.example", null)], requests);
+        Assert.DoesNotContain("assistant-session-fixture", JsonSerializer.Serialize(settings));
+    }
+
     [Fact]
     public void Assistant_can_answer_a_conversation_without_a_script()
     {
@@ -519,7 +548,7 @@ public class AssistantTests
     }
 
     [AvaloniaFact]
-    public void Disabled_assistant_is_listed_in_menu_only()
+    public void Disabled_assistant_has_no_public_entry()
     {
         var window = new MainWindow();
         window.AddSession(EditorSession.NewCanvas(80, 60, SKColors.White));
@@ -527,9 +556,7 @@ public class AssistantTests
         try
         {
             var ai = Assert.Single(window.GetVisualDescendants().OfType<MenuItem>(), menu => menu.Header?.ToString()?.Replace("_", "") == "AI");
-            var item = Assert.Single(ai.Items.OfType<MenuItem>(), menu => menu.Header?.ToString() == "Assistant…");
-            Assert.True(item.IsVisible);
-            Assert.False(item.IsEnabled);
+            Assert.DoesNotContain(ai.Items.OfType<MenuItem>(), menu => menu.Header?.ToString() == "Assistant…");
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
                 button => Avalonia.Automation.AutomationProperties.GetName(button) == "Assistant");
         }

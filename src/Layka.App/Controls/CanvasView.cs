@@ -24,8 +24,19 @@ public sealed partial class CanvasView : Decorator
     private Point origin; // Where the document's top-left sits, in control coordinates.
     private bool fitPending = true;
     private (double Zoom, Vector Offset)? fittedView;
+    private sealed record ManualViewport(double Zoom, Vector Offset);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<EditorSession, ManualViewport> tabViews = new();
     private Vector ViewOffset => new(origin.X - Bounds.Width / 2, origin.Y - Bounds.Height / 2);
-    internal double FitBottomInset { get; set; }
+    internal double FitBottomInset { get; private set; }
+    private bool IsFitted => fittedView is { } fit && fit.Zoom == zoom && (ViewOffset - fit.Offset).Length <= .01;
+
+    internal void SetFitBottomInset(double inset)
+    {
+        if (Math.Abs(inset - FitBottomInset) < .5) return;
+        var refit = IsFitted;
+        FitBottomInset = inset;
+        if (refit) Fit();
+    }
     private double FitViewportHeight => Math.Max(1, Bounds.Height - FitBottomInset);
     private SKPath? selectionOutline;
     private SKBitmap? outlinedSelection;
@@ -171,6 +182,8 @@ public sealed partial class CanvasView : Decorator
             {
                 session.DiscardPreparedBrushDab();
                 CancelInteraction();
+                tabViews.Remove(session);
+                if (!fitPending && !IsFitted) tabViews.Add(session, new ManualViewport(zoom, ViewOffset));
                 FinishPen(); ClearPenSelection(); PenMode = PenEditMode.Draw; EditVectorMask = false;
                 session.ViewportInvalidated -= OnCanvasChanged;
                 session.SelectionChanged -= OnSelectionChanged;
@@ -212,6 +225,13 @@ public sealed partial class CanvasView : Decorator
             outlineStale = true;
             fitPending = true;
             fittedView = null;
+            if (session != null && tabViews.TryGetValue(session, out var previousView))
+            {
+                zoom = previousView.Zoom;
+                origin = new Point(Bounds.Width / 2, Bounds.Height / 2) + previousView.Offset;
+                ClampOrigin();
+                fitPending = false;
+            }
             viewStale = true;
             reducedCacheOffset = null;
             paintedReducedSource = false;
@@ -390,7 +410,7 @@ public sealed partial class CanvasView : Decorator
     // Compare relative to the viewport centre, as ordinary dock resizing already preserves it.
     internal void PreserveFitForWorkspaceChange()
     {
-        if (fittedView is not { } fit || fit.Zoom != zoom || (ViewOffset - fit.Offset).Length > .01) return;
+        if (!IsFitted) return;
         fitPending = true;
         InvalidateCanvas();
     }
@@ -423,6 +443,7 @@ public sealed partial class CanvasView : Decorator
     {
         if (session == null) return;
         fittedView = null;
+        fitPending = false;
         var around = anchor ?? new Point(Bounds.Width / 2, Bounds.Height / 2);
         var fixedPoint = ToDocument(around);
         zoom = Math.Clamp(value, 0.01, 64);
@@ -462,6 +483,7 @@ public sealed partial class CanvasView : Decorator
 
     private void PanBy(Vector delta)
     {
+        fitPending = false;
         var previous = DisplayOrigin;
         origin += delta;
         ClampOrigin();
@@ -487,6 +509,7 @@ public sealed partial class CanvasView : Decorator
         else if (session != null)
         {
             origin += new Vector((e.NewSize.Width - e.PreviousSize.Width) / 2, (e.NewSize.Height - e.PreviousSize.Height) / 2);
+            if (IsFitted) { Fit(); return; }
             ClampOrigin();
             ViewChanged?.Invoke();
         }
@@ -617,7 +640,8 @@ public sealed partial class CanvasView : Decorator
             }));
             return;
         }
-        if (outlineStale || !ReferenceEquals(outlinedSelection, session.Selection))
+        var copyingPixels = drag == Drag.MovePixels && duplicatePixelsOutline != null;
+        if (!copyingPixels && (outlineStale || !ReferenceEquals(outlinedSelection, session.Selection)))
         {
             outlinedSelection = session.Selection;
             selectionOutline = outlinedSelection != null ? SelectionMask.Outline(outlinedSelection) : null;
@@ -666,7 +690,7 @@ public sealed partial class CanvasView : Decorator
         var nearest = gestureImage == null && zoom >= 1;
         var rescaled = rescaledViewportVisible;
         // While the selection is being dragged, the overlay draws it at its new place; the outline it left behind stays hidden.
-        var outline = drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
+        var outline = copyingPixels || drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
         // Reduced views expose more contours at once. Live brush previews also change before batches can be reused.
         var batches = zoom >= 1 && !session.IsPaintingSelection ? OutlineBatches(outline) : null;
         var phase = antsPhase;

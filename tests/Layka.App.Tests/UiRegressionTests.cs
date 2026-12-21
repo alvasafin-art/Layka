@@ -88,7 +88,8 @@ public class UiRegressionTests
         var point = other.TranslatePoint(new Point(150, other.Bounds.Height / 2), window)!.Value;
         window.MouseDown(point, MouseButton.Left);
         window.MouseUp(point, MouseButton.Left);
-        Dispatcher.UIThread.RunJobs();
+        // Inspect the realized rows after the panel has arranged and rendered the new selection.
+        Screenshots.WaitForCanvas(window);
         Assert.Equal(3, Rows().Count);
         Assert.Equal("Clouds", session.Document.Find(renamed.Id)!.Name);
         Assert.Equal(session.Document.Layers[0].Id, session.Document.ActiveLayerId);

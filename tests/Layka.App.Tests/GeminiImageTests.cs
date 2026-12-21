@@ -184,6 +184,7 @@ public class GeminiImageTests
     [InlineData("en", EditorTheme.Classic, 900, ImageApiProvider.Gemini, "Google Gemini", Address)]
     [InlineData("en", EditorTheme.LightNeutral, 1024, ImageApiProvider.Gemini, "Google Gemini", Address)]
     [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1")]
+    [InlineData("en", EditorTheme.Classic, 900, ImageApiProvider.Polza, "Polza AI", "https://polza.ai/api/v1")]
     public async Task Provider_and_family_are_selected_in_the_real_connection_settings(string language, EditorTheme theme, int width,
         ImageApiProvider providerSetting, string providerLabel, string address)
     {
@@ -203,14 +204,13 @@ public class GeminiImageTests
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(owner.OwnedWindows);
             var disclosure = Assert.Single(dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(), item =>
-                Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Provider and model profile") ||
-                Avalonia.Automation.AutomationProperties.GetName(item) == "Провайдер и профиль модели");
+                item.Name == "ImageApiAdvanced");
             disclosure.IsChecked = true;
             Dispatcher.UIThread.RunJobs();
             var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
             var provider = Assert.Single(combos, field => field.Name == "ImageApiProvider");
             var family = Assert.Single(combos, field => field.Name == "ImageApiModelFamily");
-            Assert.DoesNotContain("Polza AI", provider.Items.Cast<object>());
+            Assert.Contains("Polza AI", provider.Items.Cast<object>());
             Assert.Equal(Locale.T("Auto"), provider.SelectedItem);
             Assert.Equal(Locale.T("Auto"), family.SelectedItem);
             provider.SelectedItem = providerLabel;
@@ -219,6 +219,9 @@ public class GeminiImageTests
             var model = providerSetting == ImageApiProvider.Gemini ? NanoBanana.Model3 : GeminiImageProfile.GatewayModel;
             Assert.Equal(address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
                 field => field.Name == "ImageGenerationApiUrl").Text);
+            dialog.GetVisualDescendants().OfType<Button>().First(item => item.Name == "EditCatalogModel")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Text == model);
             if (providerSetting == ImageApiProvider.Gemini)
                 Assert.True(Screenshots.Save(dialog, $"gemini-{language}-{theme}-connection"));

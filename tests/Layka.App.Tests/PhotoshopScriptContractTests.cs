@@ -7,6 +7,62 @@ namespace Layka.App.Tests;
 public class PhotoshopScriptContractTests
 {
     [Fact]
+    public void Photoshop_install_leaves_existing_scripts_and_targets_the_bundled_helper()
+    {
+        var root = Directory.CreateTempSubdirectory("layka-photoshop-install-");
+        try
+        {
+            var destination = root.CreateSubdirectory("Presets/Scripts").FullName;
+            File.WriteAllText(Path.Combine(root.FullName, "Photoshop.exe"), "fixture");
+            var source = Path.Combine(AppContext.BaseDirectory, "scripts", "photoshop");
+            var flat = Path.Combine(destination, "Send-to-Layka.jsx");
+            var layers = Path.Combine(destination, "Send-layers-to-Layka.jsx");
+            File.WriteAllText(layers, "existing custom script");
+            Assert.Throws<IOException>(() => MainWindow.CopyPhotoshopScripts(source, destination));
+            Assert.False(File.Exists(flat));
+            Assert.Equal("existing custom script", File.ReadAllText(layers));
+            File.Delete(layers);
+            MainWindow.CopyPhotoshopScripts(source, destination);
+            var installed = File.ReadAllText(flat);
+            Assert.Contains(new Uri(Path.Combine(source, "Exchange.ps1")).AbsoluteUri, installed);
+            MainWindow.CopyPhotoshopScripts(source, destination);
+            Assert.Equal(installed, File.ReadAllText(flat));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Photoshop_cleanup_keeps_current_and_unconfirmed_transfers()
+    {
+        var root = Directory.CreateTempSubdirectory("layka-photoshop-prune-");
+        try
+        {
+            var now = DateTime.UtcNow;
+            string Create(bool acknowledged, bool old)
+            {
+                var path = Path.Combine(root.FullName, Guid.NewGuid().ToString("N") + ".psd");
+                File.WriteAllText(path, "fixture");
+                if (old) File.SetLastWriteTimeUtc(path, now.AddDays(-8));
+                if (acknowledged)
+                {
+                    File.WriteAllText(path + ".sent", "");
+                    if (old) File.SetLastWriteTimeUtc(path + ".sent", now.AddDays(-8));
+                }
+                return path;
+            }
+            var complete = Create(acknowledged: true, old: true);
+            var current = Create(acknowledged: true, old: false);
+            var pending = Create(acknowledged: false, old: true);
+            MainWindow.PrunePhotoshopExchange(root.FullName, now);
+            Assert.False(File.Exists(complete));
+            Assert.False(File.Exists(complete + ".sent"));
+            Assert.True(File.Exists(current));
+            Assert.True(File.Exists(pending));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Photoshop_flattened_script_sends_a_merged_png_from_a_duplicate()
     {
         var folder = Path.Combine(AppContext.BaseDirectory, "scripts", "photoshop");

@@ -58,6 +58,8 @@ public class DialogWindow : StudioWindow
         Buttons.Children.Insert(0, button);
     }
     public Func<bool>? ValidateAccept { get; set; }
+    internal Func<Task<bool>>? ValidateAcceptAsync { get; set; }
+    private bool accepting;
 
     public bool CanAccept
     {
@@ -89,9 +91,17 @@ public class DialogWindow : StudioWindow
     public async Task<bool> Ask(Window owner) => await ShowDialog<bool?>(owner) == true;
 
     /// <summary>OK and Enter. A panel shown without <see cref="Ask"/> overrides these to act instead of closing with a result.</summary>
-    protected virtual void Accept()
+    protected virtual async void Accept()
     {
-        if (ValidateAccept?.Invoke() == false) return;
+        if (accepting || ValidateAccept?.Invoke() == false) return;
+        if (ValidateAcceptAsync is { } validate)
+        {
+            accepting = true;
+            void BlockClose(object? sender, WindowClosingEventArgs args) => args.Cancel = true;
+            Closing += BlockClose;
+            try { if (!await validate()) return; }
+            finally { Closing -= BlockClose; accepting = false; }
+        }
         Close(true);
     }
     /// <summary>Cancel and Escape.</summary>

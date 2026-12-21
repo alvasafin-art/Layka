@@ -29,18 +29,7 @@ jobs:
     if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.assets.*.name, 'releases.win-x64.json'))
     # 22.04 rather than latest: a self-contained build links against the build machine's glibc, and
     # 24.04 would produce binaries that refuse to start on Debian 12 or Ubuntu 22.04.
-    #
-    # arm64 is built on an arm64 runner rather than cross-compiled, so appimagetool and the glibc
-    # floor behave the same way on both architectures.
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: linux-x64
-            runner: ubuntu-22.04
-          - rid: linux-arm64
-            runner: ubuntu-22.04-arm
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,10 +39,8 @@ jobs:
         with:
           global-json-file: global.json
 
-      # rpmbuild is not on an Ubuntu runner by default. The .deb is built with ar and tar, which
-      # are, so dpkg is not needed.
       - name: Install packaging tools
-        run: sudo apt-get update && sudo apt-get install -y rpm desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils
 
       # A draft release has no git tag yet, because GitHub only creates one when a release is
       # published. MinVer therefore has nothing to read and would version the artifacts
@@ -65,37 +52,25 @@ jobs:
           DRAFT_TAG: ${{ inputs.draft_tag }}
         run: echo "MinVerVersionOverride=${DRAFT_TAG#v}" >> "$GITHUB_ENV"
 
-      - name: Test Pixel Perfect on native Linux ARM64
-        if: matrix.rid == 'linux-arm64'
-        run: dotnet test tests/Layka.App.Tests --configuration Release --filter FullyQualifiedName~PixelPerfectTests
+      - name: Build Linux installer and portable app
+        run: scripts/package/all.sh linux-x64 dist --release
 
-      - name: Build every package
-        run: scripts/package/all.sh ${{ matrix.rid }} dist
-
-      - name: Check what was produced
+      - name: Verify Linux downloads
         run: |
           ls -lh dist/
-          test -n "$(find dist -name '*.tar.gz')"   || { echo "no tarball";  exit 1; }
-          test -n "$(find dist -name '*.deb')"      || { echo "no deb";      exit 1; }
-          test -n "$(find dist -name '*.rpm')"      || { echo "no rpm";      exit 1; }
-          test -n "$(find dist -name '*.AppImage')" || { echo "no AppImage"; exit 1; }
+          test -s dist/layka_*_amd64.deb
+          test -s dist/Layka-*-x86_64.AppImage
+          test "$(find dist -type f | wc -l)" -eq 2
 
       - uses: actions/upload-artifact@v4
         with:
-          name: layka-${{ matrix.rid }}
+          name: layka-linux-x64
           path: dist/*
           if-no-files-found: error
 
-  # Both architectures build on an x64 runner: .NET cross-publishes arm64 and every native library
-  # arrives prebuilt, so nothing here depends on the runner's own architecture the way the Linux
-  # glibc floor does.
   windows:
     if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.assets.*.name, 'releases.win-x64.json'))
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        rid: [win-x64, win-arm64]
     defaults:
       run:
         shell: bash
@@ -116,21 +91,21 @@ jobs:
         run: echo "MinVerVersionOverride=${DRAFT_TAG#v}" >> "$GITHUB_ENV"
 
       - name: Build the input archive for Windows Studio
-        run: scripts/package/windows.sh ${{ matrix.rid }} staging --no-installer
+        run: scripts/package/windows.sh win-x64 staging --no-installer
 
       - name: Package Windows Studio with incremental updates
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RID: ${{ matrix.rid }}
+          RID: win-x64
         run: |
           $ErrorActionPreference = 'Stop'
           $work = New-Item -Type Directory (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
           $archive = Get-Item "staging/*-$env:RID.zip"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$work/tree"
           $exe = Get-ChildItem "$work/tree" -Recurse -Filter layka.exe -File | Select-Object -First 1
-          $machine = if ($env:RID -eq 'win-arm64') { 0xaa64 } else { 0x8664 }
-          foreach ($library in 'OpenCvSharpExtern.dll', 'libmediapipe.dll', 'onnxruntime.dll', 'DirectML.dll') {
+          $machine = 0x8664
+          foreach ($library in 'OpenCvSharpExtern.dll', 'libmediapipe.dll', 'onnxruntime.dll', 'DirectML.dll', "Magick.Native-Q16-$($env:RID.Substring(4)).dll") {
             $path = Join-Path $exe.DirectoryName $library
             $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
             try {
@@ -170,16 +145,14 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path dist $name) -PathType Leaf)) { throw "Missing $name" }
           }
 
-      # Exercise the archive that will be attached, on a native x64 runner. Keeping this on CI
-      # avoids another large local download/extraction merely to check the release executable.
-      - name: Smoke test the Windows portable archive
-        if: matrix.rid == 'win-x64'
+      - name: Smoke test the Windows installer and portable archive
         shell: pwsh
         env:
           EXPECTED_TAG: ${{ github.event.release.tag_name || inputs.draft_tag }}
+          RID: win-x64
         run: |
-          $archives = @(Get-ChildItem dist -Filter 'Layka-win-x64-Portable.zip' -File)
-          if ($archives.Count -ne 1) { throw 'Expected exactly one Windows x64 archive.' }
+          $archives = @(Get-ChildItem dist -Filter "Layka-$env:RID-Portable.zip" -File)
+          if ($archives.Count -ne 1) { throw "Expected exactly one $env:RID portable archive." }
           $archive = $archives[0]
           $smokeRoot = Join-Path $env:RUNNER_TEMP ('layka-smoke-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeRoot
@@ -193,11 +166,26 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $folder $relative) -PathType Leaf)) { throw "Missing $relative" }
           }
           $installRoot = Join-Path $env:RUNNER_TEMP ("layka-install-" + [guid]::NewGuid().ToString("N"))
-          $setup = Get-Item dist/Layka-win-x64-Setup.exe
+          $setup = Get-Item "dist/Layka-$env:RID-Setup.exe"
           $installer = Start-Process -FilePath $setup.FullName -ArgumentList @("--silent", "--installto", "`"$installRoot`"") -WindowStyle Hidden -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Windows setup failed: $($installer.ExitCode)" }
           foreach ($relative in @("layka.exe", "LICENSE", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "libmediapipe.dll", "onnxruntime.dll")) {
             if (-not (Test-Path -LiteralPath (Join-Path $installRoot "current/$relative") -PathType Leaf)) { throw "Windows setup did not install $relative" }
+          }
+          $fixtures = Join-Path $smokeRoot 'fixtures'
+          ./scripts/package/codec-fixtures.ps1 -Directory $fixtures
+          $env:LAYKA_PROFILE_DIR = Join-Path $smokeRoot 'profile'
+          $env:LAYKA_DISABLE_UPDATE_CHECK = '1'
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          foreach ($directory in @($folder, (Join-Path $installRoot 'current'))) {
+            foreach ($file in @('Magick.NET-Q16-AnyCPU.dll', 'Magick.NET.Core.dll', "Magick.Native-Q16-$($env:RID.Substring(4)).dll", 'ImageMagick-NOTICE.txt', 'ImageMagick-SOURCE.md', 'model-licenses/Apache-2.0.txt')) {
+              if (!(Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)) { throw "Missing $file in $directory" }
+            }
+            $out = Join-Path $smokeRoot 'decoder-out.log'
+            $errors = Join-Path $smokeRoot 'decoder-errors.log'
+            $probe = Start-Process -FilePath (Join-Path $directory 'layka.exe') -WorkingDirectory $directory -ArgumentList @('--check-image-codecs', "`"$fixtures`"") -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $errors
+            Get-Content -LiteralPath $out, $errors
+            if ($probe.ExitCode -ne 0) { throw "Image codec smoke test failed for $directory" }
           }
           Add-Type @'
           using System;
@@ -250,15 +238,28 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: layka-${{ matrix.rid }}
+          name: layka-win-x64
           path: dist/*
+          if-no-files-found: error
+
+  imagemagick-source:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.assets.*.name, 'releases.win-x64.json'))
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect the pinned Windows decoder sources
+        run: bash scripts/package/imagemagick-sources.sh source-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imagemagick-source
+          path: source-dist/Layka-ImageMagick-14.17.1-Sources.zip
           if-no-files-found: error
 
   # macOS artifacts arrive in Phase 4. They are deliberately absent rather than stubbed, so a green
   # run means every artifact this workflow claims to build was built.
 
   publish:
-    needs: [linux, windows]
+    needs: [linux, windows, imagemagick-source]
     runs-on: ubuntu-22.04
     # Either a real release, or a dispatch that named a draft to fill.
     if: github.event_name == 'release' || inputs.draft_tag != ''
@@ -272,6 +273,7 @@ jobs:
           mkdir -p upload
           find artifacts -type f -exec mv {} upload/ \;
           cd upload
+          test -s Layka-ImageMagick-14.17.1-Sources.zip
           # GitHub sanitizes '~' in uploaded asset names to '.'. Debian keeps '~' in its
           # internal version; only the download filename changes, before checksumming it.
           for release_asset in *; do
@@ -283,6 +285,15 @@ jobs:
                 ;;
             esac
           done
+          # Four downloads, the three Windows updater assets and corresponding sources.
+          test -s Layka-win-x64-Setup.exe
+          test -s Layka-win-x64-Portable.zip
+          test -s releases.win-x64.json
+          test -s Layka-*-win-x64-full.nupkg
+          test -s Layka-*-win-x64-delta.nupkg
+          test -s layka_*_amd64.deb
+          test -s Layka-*-x86_64.AppImage
+          test "$(find . -type f | wc -l)" -eq 8
           sha256sum * > sha256sums.txt
           cat sha256sums.txt
 

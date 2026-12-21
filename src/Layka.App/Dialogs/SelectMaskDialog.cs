@@ -65,6 +65,16 @@ internal sealed class SelectMaskDialog : DialogWindow, IAsyncDisposable
         }, 220);
         Locale.Tip(methodMenu, "AI fine detail also examines uncertain areas at their original scale. Useful for fine mesh; slower. Compare the result at 100%.");
         methodMenu.Name = "RefineMethod";
+        var installMatting = Ui.TextButton("Install AI matting", () => { });
+        installMatting.Name = "InstallAiMatting";
+        installMatting.IsVisible = !TrimapMatting.IsAvailable;
+        installMatting.Click += async (_, _) =>
+        {
+            if (!await MainWindow.EnsureBuiltInModels(this, [Layka.Vision.LocalSelectionModels.Matting]) || closed || !TrimapMatting.IsAvailable) return;
+            methodMenu.ItemsSource = methods.Concat(["AI matting", "AI fine detail"]).ToArray();
+            methodMenu.SelectedItem = "AI matting";
+            installMatting.IsVisible = false;
+        };
         outputMenu = Ui.Combo(new[] { "Selection", "Layer mask", "New layer with mask" }, Output, Locale.T, v => Output = v, 220);
         outputMenu.Name = "RefineOutput";
         var fullResolution = Ui.Switch("Full-resolution preview", false, v => { fullPreview = v; RequestPreview(); });
@@ -73,7 +83,7 @@ internal sealed class SelectMaskDialog : DialogWindow, IAsyncDisposable
             Ui.Label(Locale.T("Preview"), Palette.Secondary),
             Ui.Combo(new[] { "Gray", "Black", "White", "Mask", "Overlay", "Trimap", "Original" }, background, Locale.T, v => { background = v; RequestPreview(); }, 220),
             Ui.Row(8, Ui.TextButton("Fit", view.Fit), Ui.TextButton("100%", () => { view.ActualSize(); fullResolution.IsChecked = true; })), fullResolution,
-            Ui.Label(Locale.T("Refinement"), Palette.Secondary), methodMenu,
+            Ui.Label(Locale.T("Refinement"), Palette.Secondary), methodMenu, installMatting,
             Ui.SliderField("Edge radius", radius, 0, 100, v => { radius = (int)v; RequestPreview(); }, width: 220, reset: 0),
             Ui.SliderField("Smooth", 0, 0, 20, v => { settings = settings with { Smooth = v }; RequestPreview(); }, width: 220, reset: 0),
             Ui.SliderField("Feather", 0, 0, 100, v => { settings = settings with { Feather = v }; RequestPreview(); }, width: 220, reset: 0),

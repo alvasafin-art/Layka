@@ -44,7 +44,7 @@ public sealed partial class MainWindow
     }
 
     private bool ToolbarAiMode => settings.AiToolbar && generationSection?.State.Visible != true;
-    private bool ToolbarBusy => aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
+    private bool ToolbarBusy => aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
     private readonly Dictionary<Control, Border> toolbarSlots = [];
     private readonly StackPanel aiTools = Ui.Row(0);
     private readonly StackPanel aiQuick = Ui.Row(2);
@@ -216,6 +216,7 @@ public sealed partial class MainWindow
         if (session == null || ToolbarBusy || !AiGenerationControls.IsOperationEnabled(task)) return;
         if (task == AiTaskKind.GenerativeFill && session.Selection == null) { ShowNote("Make a selection first."); return; }
         if (session.Tool == Tool.PromptRegion && !RegionPrompt.Supports(task)) FinishAiRegions();
+        if (task == AiTaskKind.Upscale) { _ = ChooseDocumentUpscale(); return; }
         if (task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or
             AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg)
         {
@@ -275,7 +276,7 @@ public sealed partial class MainWindow
             Divide();
             Add("Remove background", Icons.RemoveBackground, () => _ = RunRemoveBackground(), CanRemoveBackground());
             Operation(AiTaskKind.ChangeBackground, Icons.Layers, "Change Background");
-            Operation(AiTaskKind.Upscale, Icons.Upscale, "Increase resolution");
+            if (all) Operation(AiTaskKind.Upscale, Icons.Upscale, "Upscale…");
             Divide();
             Operation(AiTaskKind.Harmonize, Icons.Harmonize, "Harmonize");
             Operation(AiTaskKind.DecomposeImage, Icons.Layers, "Decompose into layers");
@@ -478,6 +479,7 @@ public sealed partial class MainWindow
                 {
                     Add("AiRemove", Icons.Eraser, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
                     Add("AiExpand", Icons.ExpandImage, "AI expand", ExpansionMenu);
+                    Add("AiUpscale", Icons.Upscale, "Upscale", _ => ChooseToolbarOperation(AiTaskKind.Upscale));
                 }
                 Add("AiMoreTools", Icons.MoreActions, "More", b => ShowToolbarMenu(b, false));
             }
@@ -728,7 +730,7 @@ public sealed partial class MainWindow
         var mask = owner.Selection == null ? null : new WeakReference<SKBitmap>(owner.Selection);
         await RunAi(task, prompt, useInlinePrompt: true, runCount: count, collectVariants: RegionPrompt.Supports(task),
             appendTo: repeat?.Group, sourceLayer: source);
-        if (!sessions.Contains(owner) || owner.Revision == revision || aiTasks.Operation?.Status != AiOperationStatus.Completed) return;
+        if (!sessions.Contains(owner) || owner.Revision == revision || aiTasks.OperationFor(owner)?.Status != AiOperationStatus.Completed) return;
         if (owner.AiVariantGroup is { } group && (group.Id != oldGroup || repeat != null))
         {
             state.HideResults = false;

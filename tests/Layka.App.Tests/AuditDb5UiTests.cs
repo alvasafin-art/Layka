@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
@@ -130,7 +131,7 @@ public class AuditDb5UiTests
     [AvaloniaFact] public async Task ChangingApiDoesNotKeepOldEditModel()
     {
         Assert.False(Settings.Persist);
-        var settings = new Settings {ImageGenerationApiUrl="https://example.org/v1",ImageApiDisplayName="Studio",ImageGenerationApiModel="old"};
+        var settings = new Settings {ImageGenerationApiUrl="http://127.0.0.1:1/v1",ImageApiDisplayName="Studio",ImageGenerationApiModel="old"};
         var scope = DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri;
         settings.ImageApiCatalogs[scope]=new(){["old"]="Old"};
         settings.ImageOperationRoutes[AiTaskKind.ImageEdit]=ImageGenerationRoute.DirectApi;
@@ -144,10 +145,14 @@ public class AuditDb5UiTests
             Dispatcher.UIThread.RunJobs();
             Press(dialog,"Start_api");
             Find<TextBox>(dialog,"ImageServiceKey").Text="dummy";
-            Find<TextBox>(dialog,"ImageServiceUrl").Text="https://example.net/v1";
-            Press(dialog,"EditApi_0");
+            Find<TextBox>(dialog,"ImageServiceUrl").Text="http://127.0.0.1:2/v1";
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(string.IsNullOrEmpty(Find<TextBox>(dialog,"ImageServiceKey").Text));
+            Find<TextBox>(dialog,"ImageServiceKey").Text="other-dummy";
+            Find<ToggleButton>(dialog,"ImageServiceAdvanced").IsChecked = true;
+            Press(dialog,"AddById");
             Find<TextBox>(dialog,"ApiId").Text="new";
-            Find<ComboBox>(dialog,"ApiRole").SelectedIndex=1;
+            Find<CheckBox>(dialog,"ApiRoleEdit").IsChecked = false;
             Press(dialog,"AddModel");
             Press(dialog,"Next");
             Press(dialog,"Next");
@@ -155,7 +160,9 @@ public class AuditDb5UiTests
             Assert.True(await result.WaitAsync(TimeSpan.FromSeconds(3)));
             Assert.Equal("new",DirectImageGenerator.For(settings,AiTaskKind.GenerateImage).Model);
             var edit=DirectImageGenerator.For(settings,AiTaskKind.ImageEdit);
-            Assert.False(edit.Route==ImageGenerationRoute.DirectApi && edit.Model=="old");
+            Assert.Equal(ImageGenerationRoute.DirectApi, edit.Route);
+            Assert.Empty(edit.Model);
+            Assert.Contains("old", settings.ImageApiCatalogs[scope].Keys);
         } finally {owner.Close();}
     }
 

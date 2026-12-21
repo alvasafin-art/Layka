@@ -61,7 +61,7 @@ internal sealed class AiOperationUnavailableException(string message) : InvalidO
 public sealed partial class AiTaskService
 {
     internal NanoBananaCapabilityCache NanoBananaCache { get; init; } = NanoBananaCapabilityCache.ForApp();
-    internal HttpClient? NanoBananaTransport { get; init; }
+    internal HttpClient? NanoBananaTransport { get; set; }
 
 
     private sealed record ComfyCapabilityRoute(ComfyServerAddress Address, string? Credential)
@@ -83,9 +83,9 @@ public sealed partial class AiTaskService
 
     private DirectCapabilityRoute? DirectCapabilityConnection(DirectImageGenerator generator)
     {
-        if (!generator.IsNanoBanana3) return null;
+        if (!generator.IsNanoBanana3 || !generator.IsGeminiInteractions && generator.GatewayProfileId == null) return null;
         var api = generator.Api;
-        var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint);
+        var key = generator.ConnectionKey(api.CredentialEndpoint);
         return string.IsNullOrWhiteSpace(key) ? null : new(api, generator.Model, key.Trim(), NanoBananaTransport);
     }
 

@@ -95,6 +95,19 @@ public sealed class EditorWelcomeTests
                     Assert.Equal(key, app.CurrentAccent);
                     Assert.True(Screenshots.Save(dialog, $"welcome-{theme}-{key}"));
                 }
+                foreach (var scale in new[] { 1.0, 1.25, 1.5 })
+                {
+                    dialog.SetRenderScaling(scale);
+                    Pump();
+                    var selected = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(),
+                        button => button.Name?.StartsWith("Accent_") == true && button.BorderBrush == Palette.Weak);
+                    Assert.Equal("Accent_terracotta", selected.Name);
+                    var chip = Assert.IsType<Border>(selected.Content);
+                    var center = new Rect(chip.Bounds.Size).Center;
+                    var offset = chip.TranslatePoint(center, selected)!.Value - new Rect(selected.Bounds.Size).Center;
+                    Assert.Equal(0, offset.X, precision: 2);
+                    Assert.Equal(0, offset.Y, precision: 2);
+                }
                 dialog.Close();
             }
         }

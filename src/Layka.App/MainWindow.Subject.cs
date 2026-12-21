@@ -132,6 +132,9 @@ public sealed partial class MainWindow
             refreshOptions?.Invoke();
             try
             {
+                var current = CaptureLocalModelTarget(target);
+                if (LocalSelectionRuntime.SelectionRuntimeAvailable && !await EnsureBuiltInModels([LocalSelectionModels.MagicTouch])) return;
+                if (!current()) return;
                 var found = await ProgressWindow.Run(this, "Selecting with MagicTouch…", async (c, progress) =>
                 {
                     return await SelectLocalObject(target, region, point, mode, c, progress);
@@ -203,15 +206,12 @@ public sealed partial class MainWindow
     internal async Task RefineObjectOpenings()
     {
         if (!CanRefineObjectOpenings || session is not { } target || canvas.IsDragging) return;
-        if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
-        {
-            ShowProblem("Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.");
-            return;
-        }
+        var current = CaptureLocalModelTarget(target);
         localSelectionBusy = true;
         RefreshOpeningsButton();
         try
         {
+            if (!await EnsureBuiltInModels([LocalSelectionModels.Openings]) || !current()) return;
             var applied = await ProgressWindow.Run(this, "Refining openings…", cancellation =>
                 target.RefineSelectionOpeningsAsync(cancellation, () => session == target && sessions.Contains(target)));
             if (applied == false && session == target) ShowNote("No openings changed.");

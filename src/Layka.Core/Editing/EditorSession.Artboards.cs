@@ -175,6 +175,7 @@ public sealed partial class EditorSession
             SelectedEffect = null;
         }
         Revision++;
+        DepthSourceRevision++;
         var wasChangingFocus = IsChangingArtboardFocus;
         IsChangingArtboardFocus = true;
         try

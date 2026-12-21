@@ -24,8 +24,9 @@ public static partial class AiDialogs
         var profile = initialProfile ?? settings.OperationFor(engine?.Id, task, paid);
         profile = profile with { AlignPixels = initialProfile?.AlignPixels ?? settings.AiAlignMaskedEdits };
         var api = direct is { Route: ImageGenerationRoute.DirectApi, IsGemini: false } && !ImageOperationModels.IsUtility(task)
-            ? direct.Options : null;
-        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, api);
+            ? direct.OptionsForTask : null;
+        var options = direct?.NativeGeminiOptions(task, profile.ExpansionMode) ?? api;
+        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, options);
         var height = owner.Owner?.Bounds.Height ?? owner.Bounds.Height;
         var width = owner.Owner?.Bounds.Width ?? owner.Bounds.Width;
         var title = Locale.T(task.DisplayName());
@@ -33,6 +34,18 @@ public static partial class AiDialogs
         var heading = Ui.Label(title, weight: FontWeight.SemiBold);
         heading.FontSize = 22;
         var content = Ui.Column(16, model == null ? heading : Ui.Column(4, heading, GenerationHelp(model)), fields);
+        if (direct is { Route: ImageGenerationRoute.DirectApi })
+        {
+            var label = ImageOperationModels.ApiCatalog(settings, direct).GetValueOrDefault(direct.Model);
+            var name = string.IsNullOrWhiteSpace(label) ? direct.Model : label;
+            var source = direct.Connection?.Name;
+            heading.Text = name;
+            heading.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(heading, direct.Model);
+            heading.FontSize = 17;
+            if (content.Children[0] is StackPanel summary && summary.Children[1] is TextBlock detail)
+                detail.Text = string.IsNullOrWhiteSpace(source) ? "API" : source;
+        }
         var body = new ScrollViewer
         {
             Content = content, Width = Math.Clamp(width - 64, 370, 586), MaxHeight = Math.Clamp(height - 160, 300, 650),
@@ -72,6 +85,9 @@ public static partial class AiDialogs
         var apiResolution = profile.ApiResolution;
         var apiQuality = profile.ApiImageQuality;
         var apiReasoning = profile.ApiReasoning;
+        var apiAspect = profile.ApiAspect;
+        var apiFormat = profile.ApiOutputFormat;
+        var providerFields = new Dictionary<string, string>(profile.ApiProviderFields ?? [], StringComparer.Ordinal);
         var maskMode = profile.NanoBananaMaskMode;
         var magicPrompt = profile.IdeogramMagicPrompt;
         var webSearch = profile.GeminiWebSearch;
@@ -85,6 +101,7 @@ public static partial class AiDialogs
             gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var rows = new List<(string, Control)>();
         var sections = Ui.Column(0);
+        var extraRows = new List<(string, Control)>();
 
         if (showImageSize && !nano && (api == null || api.ResolutionField == "size" && api.ResolutionChoices.Length == 0)
             && (workflow == null || workflow.Bindings.ContainsKey("width") || workflow.Bindings.ContainsKey("height")))
@@ -106,7 +123,13 @@ public static partial class AiDialogs
                     AddApiOptions("Resolution", api.ResolutionChoices, apiResolution, value => apiResolution = value);
             }
             AddApiOptions("Quality", api.Choices("quality"), apiQuality, value => apiQuality = value);
+            if (api.ResolutionField != "size")
+                AddApiOptions("Aspect ratio", api.Choices("aspect_ratio"), apiAspect, value => apiAspect = value);
+            AddApiOptions("Output format", api.Choices("output_format"), apiFormat, value => apiFormat = value);
             AddApiOptions("Background", api.Choices("background"), background, value => background = value);
+            foreach (var field in api.ProviderFields.Where(item => !item.Name.Equals("seed", StringComparison.OrdinalIgnoreCase) &&
+                item.Applies(task != AiTaskKind.GenerateImage, task == AiTaskKind.Upscale)))
+                AddProviderField(field);
             if (api.ReasoningField is { } reason)
             {
                 if (gateway && reason == "thinking_level")
@@ -152,7 +175,14 @@ public static partial class AiDialogs
             Locale.Tip(toggle, "Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.");
             rows.Add(("Magic Prompt", toggle));
         }
+        if (extraRows.Count <= 2) rows.AddRange(extraRows);
         if (rows.Count > 0) sections.Children.Add(GenerationForm(rows));
+        if (extraRows.Count > 2)
+        {
+            var extra = Disclosure(Locale.Language == "ru" ? "Параметры сервиса" : "Service options", GenerationForm(extraRows), out _);
+            extra.Margin = new Thickness(0, 12, 0, 0);
+            sections.Children.Add(extra);
+        }
         if (workflow == null && (task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight || task == AiTaskKind.ChangeBackground && !paid))
         {
             var sceneFields = SceneAdvanced(task, scene, paid, value => scene = value, engine?.Id == QwenImageWorkflow.EngineId);
@@ -183,9 +213,55 @@ public static partial class AiDialogs
             IdeogramMagicPrompt = magicPrompt,
             NanoBananaBackground = background, GeminiWebSearch = webSearch, GeminiImageSearch = imageSearch,
             ApiResolution = apiResolution, ApiImageQuality = apiQuality, ApiReasoning = apiReasoning,
+            ApiAspect = apiAspect, ApiOutputFormat = apiFormat, ApiProviderFields = providerFields,
             Loras = supportsLoras ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
         return sections;
+
+        void AddProviderField(ImageApiField field)
+        {
+            var current = providerFields.GetValueOrDefault(field.Name) ?? "";
+            if (field.Value(current) == null) current = "";
+            void Update(string value)
+            {
+                if (field.Value(value) == null) providerFields.Remove(field.Name);
+                else providerFields[field.Name] = value;
+            }
+
+            Control input;
+            if (field.Values.Length > 0 || field.Type == "boolean")
+            {
+                var values = field.Values.Length > 0 ? field.Values : ["true", "false"];
+                input = Ui.Combo(values.Prepend(""), current, value => value switch
+                {
+                    "" => Locale.T("Auto"), "true" => Locale.T("On"), "false" => Locale.T("Off"), _ => value
+                }, Update, double.NaN);
+            }
+            else if (field.Type is "integer" or "number")
+            {
+                var number = new NumericUpDown
+                {
+                    Minimum = field.Minimum ?? decimal.MinValue, Maximum = field.Maximum ?? decimal.MaxValue,
+                    Increment = field.Step is > 0 ? field.Step.Value : field.Type == "integer" ? 1 : 0.05m,
+                    Value = decimal.TryParse(current, System.Globalization.NumberStyles.Number,
+                        System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
+                    PlaceholderText = field.Default ?? Locale.T("Auto"), FormatString = field.Type == "integer" ? "0" : "0.####"
+                };
+                number.ValueChanged += (_, _) => Update(number.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+                input = number;
+            }
+            else
+            {
+                var text = new TextBox { Text = current, MaxLength = 4096, PlaceholderText = field.Default ?? Locale.T("Auto") };
+                text.TextChanged += (_, _) => Update(text.Text ?? "");
+                input = text;
+            }
+            input.Name = "ImageApiParameter_" + field.Name;
+            Avalonia.Automation.AutomationProperties.SetName(input, Locale.T(field.Label));
+            if (input is NumericUpDown numberInput) SetupInput(numberInput);
+            if (input is TextBox textInput) SetupInput(textInput);
+            extraRows.Add((field.Label, input));
+        }
 
         void AddApiOptions(string label, IReadOnlyList<string> advertised, string current, Action<string> change)
         {

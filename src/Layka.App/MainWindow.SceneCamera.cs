@@ -629,6 +629,14 @@ public sealed partial class MainWindow
                 SyncCamera();
             }
         });
+        var install = SceneButton("Install depth model", async () =>
+        {
+            var current = camera.Draft.Settings;
+            await OpenBuiltInModel(SelectedGeometryWeight);
+            if (VisibleCamera == camera && camera.Draft.IsCurrent && camera.Draft.Settings == current && DepthModelProblem == null)
+                await QueueCameraAnalysis(camera);
+        }, "CameraDepthModelSettings");
+        body.Children.Add(install);
         var progress = SceneProgress("CameraProgress");
         var reset = SceneReset("CameraReset", () =>
         {
@@ -692,6 +700,7 @@ public sealed partial class MainWindow
             translations.IsVisible = !camera.OrbitMode;
             rotation.IsVisible = camera.OrbitMode;
             before.IsChecked = camera.Before;
+            install.IsVisible = camera.Analysis == null && !draft.Ready && DepthModelProblem != null;
             Locale.Tip(analysis, camera.Analysis == null ? "Analyze again" : "Cancel analysis");
             var rendering = !camera.Gesture && camera.LatestFrame is { IsCompleted: false };
             var transfer = camera.RepairTransfer;

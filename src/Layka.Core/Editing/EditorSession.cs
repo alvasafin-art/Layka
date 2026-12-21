@@ -83,6 +83,7 @@ public sealed partial class EditorSession
     private long? savedState;
     /// <summary>Counts every change to the document, so autosave can tell whether anything happened since its last copy.</summary>
     public int Revision { get; private set; }
+    internal int DepthSourceRevision { get; private set; }
     /// <summary>The name shown for a project that has not been saved yet.</summary>
     public string? SuggestedName { get; set; }
     public string Title => FilePath != null ? Path.GetFileNameWithoutExtension(FilePath) : SuggestedName ?? "Untitled";
@@ -303,17 +304,18 @@ public sealed partial class EditorSession
 
     public void Commit() => Commit(null);
 
-    private void Commit(Guid? variantVisibility)
+    private void Commit(Guid? variantVisibility, bool promptRegionsOnly = false)
     {
         if (transactionDepth > 0) return;
         if (pendingBefore == null) return;
         var source = ActiveArtboard;
-        if (source != null)
+        if (source != null && !promptRegionsOnly)
         {
             try { RouteCanvasObjects(); }
             catch (InvalidOperationException error) { Cancel(); Problem?.Invoke(error.Message); return; }
         }
-        History.Push(pendingName, pendingBefore, variantVisibility);
+        History.Push(pendingName, pendingBefore, variantVisibility, promptRegionsOnly);
+        if (!promptRegionsOnly) DepthSourceRevision++;
         pendingBefore = null;
         canvasPropertyEdit = false;
         Revision++;
@@ -333,13 +335,13 @@ public sealed partial class EditorSession
     /// <summary>Runs a complete, undoable edit.</summary>
     public void Apply(string name, Action edit) => Apply(name, edit, null);
 
-    private void Apply(string name, Action edit, Guid? variantVisibility)
+    private void Apply(string name, Action edit, Guid? variantVisibility, bool promptRegionsOnly = false)
     {
         if (transactionDepth > 0) { edit(); return; }
         Begin(name);
         try { edit(); }
         catch { Cancel(); throw; }
-        Commit(variantVisibility);
+        Commit(variantVisibility, promptRegionsOnly);
     }
 
     /// <summary>Runs multiple ordinary editor commands as one history entry for automation, scripts and assistants.</summary>
@@ -391,7 +393,8 @@ public sealed partial class EditorSession
     public void Undo()
     {
         if (!CanUndo) return;
-        if (History.Undo(CaptureProject()) is { } state) Restore(state);
+        var depthSource = History.DepthSourceId;
+        if (History.Undo(CaptureProject()) is { } state) RestoreHistoryState(state, depthSource);
         Revision++;
         HistoryChanged?.Invoke();
     }
@@ -399,7 +402,8 @@ public sealed partial class EditorSession
     public void Redo()
     {
         if (!CanRedo) return;
-        if (History.Redo(CaptureProject()) is { } state) Restore(state);
+        var depthSource = History.DepthSourceId;
+        if (History.Redo(CaptureProject()) is { } state) RestoreHistoryState(state, depthSource);
         Revision++;
         HistoryChanged?.Invoke();
     }
@@ -421,10 +425,17 @@ public sealed partial class EditorSession
     public void GoToHistory(int index)
     {
         FinishInteraction();
+        var depthSource = History.DepthSourceId;
         if (History.GoTo(index, CaptureProject()) is not { } state) return;
-        Restore(state);
+        RestoreHistoryState(state, depthSource);
         Revision++;
         HistoryChanged?.Invoke();
+    }
+
+    private void RestoreHistoryState(Document state, long previousDepthSource)
+    {
+        if (History.DepthSourceId != previousDepthSource) DepthSourceRevision++;
+        Restore(state);
     }
 
     private void Restore(Document state)
@@ -456,6 +467,7 @@ public sealed partial class EditorSession
     {
         savedState = null;
         Revision++;
+        DepthSourceRevision++;
         HistoryChanged?.Invoke();
     }
 

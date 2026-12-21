@@ -25,7 +25,8 @@ internal static class NanoBanana
     public static IReadOnlyList<string> Resolutions(string? model) => model == Model3 ? Resolutions3 : Resolutions2;
     internal const string AutoResolution = "Auto";
 
-    public static bool IsAutoResolution(string? value) => value is null or "low" or AutoResolution;
+    public static bool IsAutoResolution(string? value) => value is null or "" or "low" ||
+        value.Equals(AutoResolution, StringComparison.OrdinalIgnoreCase);
 
     internal static string[] OrderResolutionTiers(IEnumerable<string> values) => values
         .Distinct(StringComparer.Ordinal)
@@ -104,6 +105,7 @@ internal static class NanoBanana
     private static readonly (int W,int H)[] Ratios=[(1,1),(2,3),(3,2),(3,4),(4,3),(4,5),(5,4),(9,16),(16,9),(21,9),(1,4),(4,1),(8,1),(1,8)];
     public static (int W,int H) Ratio(int width,int height) => Ratios.MinBy(r=>Math.Abs(Math.Log((double)r.W/r.H/((double)width/height))));
     public static string Aspect(int width,int height) { var r=Ratio(width,height); return $"{r.W}:{r.H}"; }
+    internal static bool SupportsAspect(string value) => Ratios.Any(ratio => value == $"{ratio.W}:{ratio.H}");
 
     internal static SKSizeI PaddedSize(int width, int height)
     {

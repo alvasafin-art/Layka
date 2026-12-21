@@ -14,7 +14,7 @@ namespace Layka.Model;
 public sealed class History
 {
     /// <summary>An undo entry holds the state before its step; a redo entry holds the state after it. Either way <c>Id</c> names the state after the step.</summary>
-    private sealed record Entry(string Name, Document State, long Id, Guid? VariantVisibility);
+    private sealed record Entry(string Name, Document State, long Id, Guid? VariantVisibility, long DepthSourceId);
 
     /// <summary>One row of the History panel: a state, named after the step that led to it.</summary>
     public readonly record struct Step(string Name, long Id);
@@ -24,6 +24,8 @@ public sealed class History
     private long nextId = 1;
     /// <summary>The state before the oldest step kept.</summary>
     private long baseId;
+    private long baseDepthSourceId;
+    internal long DepthSourceId => undo.Count > 0 ? undo[^1].DepthSourceId : baseDepthSourceId;
 
     private int sinceCollect;
     // Count each shared bitmap once across the undo side. A multi-step scrub drops this index
@@ -80,7 +82,10 @@ public sealed class History
     }
 
     /// <summary>Records the state as it was before an edit named <paramref name="name"/>.</summary>
-    public void Push(string name, Document before, Guid? variantVisibility = null)
+    public void Push(string name, Document before, Guid? variantVisibility = null) =>
+        Push(name, before, variantVisibility, promptRegionsOnly: false);
+
+    internal void Push(string name, Document before, Guid? variantVisibility, bool promptRegionsOnly)
     {
         if (bitmapUses == null)
         {
@@ -90,7 +95,8 @@ public sealed class History
             foreach (var entry in undo) CountBitmaps(entry.State, adding: true);
         }
         CountBitmaps(before, adding: true);
-        undo.Add(new Entry(name, before, nextId++, variantVisibility));
+        var id = nextId++;
+        undo.Add(new Entry(name, before, id, variantVisibility, promptRegionsOnly ? DepthSourceId : id));
         redo.Clear();
         Trim();
     }
@@ -143,7 +149,7 @@ public sealed class History
         var visibility = undo[^2].VariantVisibility == after.VariantVisibility ? after.VariantVisibility : null;
         CountBitmaps(undo[^1].State, adding: false);
         undo.RemoveRange(undo.Count - 2, 2);
-        undo.Add(new Entry(name, before, after.Id, visibility));
+        undo.Add(after with { Name = name, State = before, VariantVisibility = visibility });
     }
 
     /// <summary>Drops the newest undo entry without applying it, for edits that turned out to change nothing.</summary>
@@ -157,6 +163,7 @@ public sealed class History
     public void Clear()
     {
         baseId = CurrentId;
+        baseDepthSourceId = DepthSourceId;
         bitmapUses = null;
         artboardUses = null;
         undo.Clear();
@@ -183,6 +190,7 @@ public sealed class History
     private void DropOldest()
     {
         baseId = undo[0].Id;
+        baseDepthSourceId = undo[0].DepthSourceId;
         BaseName = undo[0].Name;
         EarlierStepsDropped = true;
         CountBitmaps(undo[0].State, adding: false);

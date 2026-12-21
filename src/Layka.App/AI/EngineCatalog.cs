@@ -107,7 +107,8 @@ internal sealed record ImageModelChoice(string Name, string Identifier, EnginePr
     public string ModelKey => (Engine.PaidApi ? "api:" : "server:") + Identifier.Replace('\\', '/');
     internal ImageGenerationRoute Route => Direct?.Route ?? (BuiltIn ? ImageGenerationRoute.BuiltIn : ImageGenerationRoute.ComfyWorkflow);
     internal string ConnectionLabel => Connection ?? (Engine.PaidApi ? "Comfy credits" : "ComfyUI server");
-    internal string SelectionKey => Direct != null ? $"{Route}:{Identifier}" : FileSlot != null
+    internal string SelectionKey => Direct?.Connection is { Legacy: false } connection ? $"{Route}:{connection.Id}:{Identifier}" :
+        Direct != null ? $"{Route}:{Identifier}" : FileSlot != null
         ? $"{FileSlot.Key}:{Identifier.Replace('\\', '/')}" : $"{Engine.Id}:{AssignedWorkflow}";
 }
 

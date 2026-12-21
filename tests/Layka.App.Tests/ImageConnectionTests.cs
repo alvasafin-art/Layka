@@ -15,7 +15,7 @@ using SkiaSharp;
 
 namespace Layka.App.Tests;
 
-public sealed class ImageConnectionTests
+public sealed partial class ImageConnectionTests
 {
     [AvaloniaFact]
     public async Task Configured_API_upscaler_sends_the_model_and_source_and_inserts_the_returned_image()
@@ -38,6 +38,7 @@ public sealed class ImageConnectionTests
             settings.ImageOperationApiModels[AiTaskKind.Upscale] = model;
             settings.ImageApiCatalogs[scope] = new() { [model] = "My upscaler", ["example/image-edit"] = "Image editor" };
             settings.ImageApiUpscalers[scope] = [model];
+            settings.ImageApiParameters[scope] = new() { [model] = new() { ["upscale_factor"] = ["2", "4"], ["size"] = [] } };
             settings = Settings.FromJson(JsonSerializer.Serialize(settings));
             var generator = DirectImageGenerator.For(settings, AiTaskKind.Upscale);
             var choices = ImageOperationModels.DirectChoices(generator, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
@@ -78,7 +79,9 @@ public sealed class ImageConnectionTests
             var multipart = new string(body);
             Assert.Contains(model, multipart);
             Assert.Contains("96x64", multipart);
-            Assert.Contains("image[]", multipart);
+            Assert.Contains("name=image", multipart.Replace("\"", ""));
+            Assert.DoesNotContain("image[]", multipart);
+            Assert.Contains("upscale_factor", multipart);
             Assert.Contains("\u0089PNG", multipart);
             using var pixels = new SKBitmap(96, 64);
             pixels.Erase(SKColors.CornflowerBlue);
@@ -307,6 +310,13 @@ public sealed class ImageConnectionTests
             var dialog = Assert.Single(owner.OwnedWindows);
             await Task.Delay(850, timeout.Token);
             Assert.False(server.Pending());
+            void Expand(string name)
+            {
+                dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                    .Single(button => button.Name == name).IsChecked = true;
+                Dispatcher.UIThread.RunJobs();
+            }
+            Expand("PromptApiDetails");
             var fetchButtons = FetchButtons();
             Assert.Equal(2, fetchButtons.Length);
             foreach (var button in fetchButtons) button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -327,17 +337,19 @@ public sealed class ImageConnectionTests
                 (Equals(button.Content, Locale.T("Check connection")) || Equals(button.Content, Locale.T("Add"))));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label =>
                 label.IsEffectivelyVisible && label.Text == Locale.T("Selected model"));
+            Expand("ImageApiAdvanced");
             var protocols = Fields(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format")
                 .Concat(Fields(Locale.Language == "ru" ? "Формат API для текста" : "Text API format")).ToArray();
             var modelIds = Fields("Model ID");
             var modelNames = Fields("Display name").Where(box => string.IsNullOrEmpty(box.PlaceholderText)).ToArray();
             var keys = Fields("API key");
             Assert.Equal(2, protocols.Length);
-            Assert.Equal(2, modelNames.Length);
-            for (var i = 0; i < protocols.Length; i++)
+            Assert.Single(modelNames); // Fetched image models require an explicit selection.
+            for (var i = 0; i < modelNames.Length; i++)
             {
-                Assert.Equal(Position(protocols[i]).X, Position(keys[i]).X, precision: 2);
-                Assert.True(Position(keys[i]).X > Position(modelIds[i]).X);
+                Assert.Equal(Position(protocols[1]).X, Position(keys[1]).X, precision: 2);
+                Assert.Equal(Position(keys[0]).X, Position(modelIds[i]).X, precision: 2);
+                Assert.True(Position(keys[1]).X > Position(modelIds[i]).X);
                 Assert.True(Position(modelIds[i]).Y > Position(keys[i]).Y);
                 Assert.Equal(Position(modelIds[i]).Y, Position(modelNames[i]).Y, precision: 2);
                 Assert.Equal(34, modelIds[i].Bounds.Height, precision: 2);
@@ -356,7 +368,7 @@ public sealed class ImageConnectionTests
             Assert.False(await pending);
 
             Button[] FetchButtons() => dialog.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible &&
-                Equals(button.Content, Locale.T("Get available models"))).ToArray();
+                (button.Name == "FetchImageApiModels" || Equals(button.Content, Locale.T("Get available models")))).ToArray();
             IEnumerable<Border> Lights() => dialog.GetVisualDescendants().OfType<Border>().Where(border => border.IsEffectivelyVisible);
             TextBox[] Fields(string label) => dialog.GetVisualDescendants().OfType<TextBox>().Where(box => box.IsEffectivelyVisible &&
                 Avalonia.Automation.AutomationProperties.GetName(box) == Locale.T(label)).OrderBy(box => Position(box).Y).ToArray();
@@ -381,7 +393,7 @@ public sealed class ImageConnectionTests
             while (await request.ReadLineAsync(timeout.Token) is { Length: > 0 }) { }
             var data = method?.Contains("/text/", StringComparison.Ordinal) == true
                 ? """{"data":[{"id":"text-example","supported_reasoning_efforts":["medium","high"]}]}"""
-                : """{"data":[{"id":"image-example","name":"Example image model"}]}""";
+                : """{"data":[{"id":"image-example","name":"Example image model","output_modalities":["image"]}]}""";
             var response = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n{data}");
             await stream.WriteAsync(response, timeout.Token);
             return method;

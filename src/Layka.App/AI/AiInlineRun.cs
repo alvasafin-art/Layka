@@ -106,7 +106,7 @@ internal sealed class AiInlineRun
         }, 11);
         more.Name = "AiRunVariants";
         more.Classes.Remove("flat");
-        more.Classes.Add("ai-panel-control");
+
         more.Width = VariantWidth;
         more.MinWidth = 0;
         more.Height = more.MinHeight = Height;
@@ -199,6 +199,8 @@ internal sealed class AiInlineRun
     private void ConfigureButtons()
     {
         run.IsEnabled = phase != Phase.Ready || canStart;
+        // The generic disabled toolbar style fades only the variant half of this split button.
+        more.Classes.Set("ai-panel-control", !Toolbar);
         disabledFace.IsVisible = Toolbar && !run.IsEnabled;
         if (Toolbar && phase == Phase.Ready)
         {

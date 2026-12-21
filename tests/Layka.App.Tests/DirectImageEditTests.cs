@@ -14,7 +14,7 @@ using SkiaSharp;
 
 namespace Layka.App.Tests;
 
-public sealed class DirectImageEditTests
+public sealed partial class DirectImageEditTests
 {
     public static bool LiveCodexEdit => Environment.GetEnvironmentVariable("LAYKA_LIVE_CODEX_EDIT") == "1";
 
@@ -62,8 +62,7 @@ public sealed class DirectImageEditTests
         using var body = api.CreateBody("vendor/image", "A leaf", 1024, 1024, null,
             new Dictionary<string, object?>
             {
-                [ImageApiOptions.QualitySetting] = "high", [ImageApiOptions.ReasoningSetting] = "low",
-                [GeminiImageProfile.BackgroundSetting] = "transparent"
+                [ImageApiOptions.QualitySetting] = "high", [ImageApiOptions.ReasoningSetting] = "low"
             }, options, target: (1300, 1300));
         using var payload = JsonDocument.Parse(await body.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.Equal("2K", payload.RootElement.GetProperty("resolution").GetString());
@@ -210,6 +209,12 @@ public sealed class DirectImageEditTests
                 }
                 finally { document.Commit(); }
                 state = document.History.CurrentId;
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => run);
+                Assert.Contains("document changed", error.Message);
+                Assert.Equal(state, document.History.CurrentId);
+                Assert.Equal("Edited during generation", document.ActiveLayer!.Name);
+                Assert.DoesNotContain(document.Document.AllLayers(), layer => layer.Tags.Contains("ai-generated"));
+                return;
             }
             var expanded = await run;
             Assert.Equal(AiOperationStatus.Completed, service.Operation?.Status);

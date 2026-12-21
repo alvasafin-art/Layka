@@ -252,10 +252,10 @@ internal sealed partial class AiSetupWizard
         left.Child = null;
         var height = step switch
         {
-            "start" => demo || live.ConnectionState == ComfyConnectionState.Connected ? 470 : 412,
+            "start" => demo || live.ConnectionState == ComfyConnectionState.Connected ? 470 : 444,
             "comfy" => comfy == "install" ? 560 : 492,
             "models" => !manualModels && chosen.Count == 1 && !paid && comfy != "cloud" ? 552 : 788,
-            "api" => !demo && entries.Count == 0 && !enhancePrompts ? 580 : 810,
+            "api" => !demo && !enhancePrompts ? 580 : 810,
             "local" => 566,
             "tools" => 522,
             "review" => source == "none" ? 420 : 630,
@@ -283,7 +283,7 @@ internal sealed partial class AiSetupWizard
             "comfy" => T("Где запустить ComfyUI?", "Where should ComfyUI run?"),
             "models" => T("Создание и редактирование", "Create and edit"),
             "tools" => T("Дополнительные инструменты ComfyUI", "Additional ComfyUI tools"),
-            "api" => T("Подключите сервис по API", "Connect an API service"),
+            "api" => T("Подключить сервис", "Connect a service"),
             "cli" => T("Подключение Codex", "Connect Codex"),
             "local" => T("Инструменты на этом компьютере", "On-device tools"),
             "review" => T("Проверьте настройки", "Review settings"),
@@ -322,9 +322,9 @@ internal sealed partial class AiSetupWizard
             }
             content.Children.Add(SetupColumns(
                 Route("comfy", "ComfyUI", !demo ? T("Подключите сервер или установите ComfyUI на этот компьютер.", "Connect to ComfyUI by URL or install it locally on Windows.") : T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
-                Route("api", T("Через API", "API"), T("Подключите по ключу модели для работы с изображениями и улучшения промптов.", "Use an API key for image models and prompt enhancement."))));
+                Route("api", T("Через API", "API"), T("Создавайте и меняйте изображения с ключом своего сервиса.", "Create and edit images with your service’s API key."))));
             content.Children.Add(SetupColumns(
-                Route("cli", T("Через Codex", "Codex"), T("По подписке с доступом к Codex. Меньше операций, возможны задержки.", "Use your Codex subscription. Fewer operations and longer waits.")),
+                Route("cli", T("Через Codex", "Codex"), T("Нужна подписка Codex. Доступны не все операции.", "Requires a Codex subscription. Some operations are unavailable.")),
                 Route("none", T("Встроенные инструменты", "Built-in tools only"), T("Выделение, апскейл, свет и мокапы. Без генерации изображений.", "Selection, upscaling, lighting and mockups. No image generation."))));
             if (!demo && live.ConnectionState == ComfyConnectionState.Connected && live.ConnectedServerUrl == address && comfy != "cloud")
                 content.Children.Add(Columns("*,Auto", Note(T("Найден ComfyUI · ", "ComfyUI found · ") + address, Palette.SettingsSuccessText),
@@ -339,6 +339,9 @@ internal sealed partial class AiSetupWizard
                 var previous = ActionButton("Back", T("Назад", "Back"), () => { back?.Invoke(); wizard.Close(false); });
                 previous.Classes.Add("flat");
                 left.Child = previous;
+                var skip = ActionButton("SkipSetup", T("Пропустить", "Skip"), () => wizard.Close(false));
+                skip.HorizontalAlignment = HorizontalAlignment.Right;
+                footer.Add(skip);
             }
 #if DEBUG
             if (demo)
@@ -406,7 +409,17 @@ internal sealed partial class AiSetupWizard
         else
         {
             actions.Width = 248;
-            footer.Add(ActionButton("Next", nextLabel, Continue, true));
+            var next = ActionButton("Next", nextLabel, Continue, true);
+            if (step == "api" && !demo)
+            {
+                updateApiAction = () =>
+                {
+                    next.IsEnabled = entries.Count > 0 && !editingEntry;
+                    next.Opacity = next.IsEnabled ? 1 : .48;
+                };
+                updateApiAction();
+            }
+            footer.Add(next);
         }
         void Continue()
         {

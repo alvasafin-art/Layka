@@ -8,11 +8,18 @@ Layka is a layer-based image editor for compositing and retouching. It keeps pro
 
 Open legacy .cmps projects in Layka and use Save to create an editable .lk copy. AI weights are available on demand in Settings → Models, where source and license details are shown. Third-party API usage is billed by the connected provider.
 
-Install [ImageMagick](https://imagemagick.org/script/download.php) for HEIC/HEIF, AVIF, SVG, certain TIFF files and camera RAW, with LibRaw support for camera RAW. Install it on PATH before starting Layka.
+Windows Setup and Portable ZIP include ImageMagick for HEIC/HEIF, AVIF, SVG, TIFF and camera RAW through LibRaw. These formats open offline after installation or extraction. On Linux, install [ImageMagick](https://imagemagick.org/download/) with the delegates your formats require. [Windows decoder licenses and source](docs/imagemagick-distribution.md)
 
 ## Download
 
-Choose the package for your operating system and architecture from [GitHub Releases](https://github.com/alvasafin-art/Layka/releases).
+The [latest release](https://github.com/alvasafin-art/Layka/releases/latest) lists four x64 downloads.
+
+| System | Install | Portable |
+| --- | --- | --- |
+| Windows | [Setup](https://github.com/alvasafin-art/Layka/releases/latest/download/Layka-win-x64-Setup.exe) | [ZIP](https://github.com/alvasafin-art/Layka/releases/latest/download/Layka-win-x64-Portable.zip) |
+| Linux | DEB for Debian and Ubuntu | AppImage |
+
+The installer and portable archive work on their own. The update service uses the separate `.nupkg` and `.json` files.
 
 ## Working with layers
 
@@ -45,11 +52,10 @@ In **Settings → Prompt enhancer**, choose the text connection separately. A lo
 
 To replace part of a photograph, select the area, open **AI** in the toolbar, choose **Fill**, describe the change and start the operation. For Generative Expand, extend the crop beyond the canvas. Masked expansion keeps the original outside the blend margin. When assigning an imported expansion workflow, bind the prepared canvas and grayscale expansion mask, and return a frame that matches the prepared canvas. You can compare variants and undo the expansion in one step. ComfyUI workflows require their server nodes and model files. Cloud routes may incur charges. [Image models and connections](https://github.com/alvasafin-art/Layka/blob/main/docs/ai-models.md)
 
-The **Assistant** panel connects separately to a local model through llama.cpp or to an OpenAI-compatible API. The assistant can inspect the current document and run editor commands. Its settings control which folders it can access and whether it receives a canvas preview. [Assistant setup](https://github.com/alvasafin-art/Layka/blob/main/docs/assistant-setup.md)
 
 ## Batch cards
 
-Use `--batch-cards` to produce editable CMPS projects and PNGs from one template and a list of variants. The same command resumes an interrupted run. [Setup, recipe and examples](docs/headless-card-batch.md)
+Use `--batch-cards` to produce editable `.lk` projects and PNGs from one template and a list of variants. The same command resumes an interrupted run. [Setup, recipe and examples](docs/headless-card-batch.md)
 
 ## Interface design
 

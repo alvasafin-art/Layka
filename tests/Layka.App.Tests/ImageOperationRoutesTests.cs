@@ -44,6 +44,10 @@ public sealed class ImageOperationRoutesTests
             if (pending.IsFaulted) await pending;
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
+            Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.IsEffectivelyVisible && label.Text == "provider/image-model");
+            var edit = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible && button.Name == "EditCatalogModel");
+            edit.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
             Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), box => box.IsEffectivelyVisible && box.Text == "provider/image-model");
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == Locale.T("Default model ID"));
             Assert.True(Screenshots.Save(dialog, "studio-settings-06-image-api-catalog-en"));

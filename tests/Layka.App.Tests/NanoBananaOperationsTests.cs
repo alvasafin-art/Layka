@@ -220,14 +220,17 @@ public class NanoBananaOperationsTests
             Assert.Equal(1, handler.Checks);
             var rejection = await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
                 service.RunDirectImageAsync(editor, generator, request, () => true, token));
-            Assert.Contains(message, rejection.Message);
+            Assert.Contains($"HTTP {(int)status}", rejection.Message);
+            Assert.DoesNotContain(message, rejection.Message);
+            if (unavailable)
+                Assert.Contains(Locale.T("The image provider does not support this image operation."), rejection.Message);
             Assert.Equal(1, handler.Submissions);
 
             // This is a new user launch. A transient refusal keeps the positive cache.
             var next = await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
                 service.RunDirectImageAsync(editor, generator, request, () => true, token));
             if (unavailable) await handler.Rechecked.Task.WaitAsync(token);
-            else Assert.Contains(message, next.Message);
+            else Assert.Equal(rejection.Message, next.Message);
             Assert.Equal(unavailable ? 2 : 1, handler.Checks);
             Assert.Equal(unavailable ? 1 : 2, handler.Submissions);
             Assert.Equal(0, session.History.Count);

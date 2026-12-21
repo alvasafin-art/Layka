@@ -9,6 +9,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+#if BUNDLED_IMAGEMAGICK
+        if (args is ["--check-image-codecs", var fixtures]) return ImageCodecSmoke.Run(fixtures);
+#endif
         AiStorage.Initialize(Settings.Load());
         if (args is ["--siax-worker", "gpu" or "cpu"]) return SiaxWorker.Serve(args[1] == "gpu");
         if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
