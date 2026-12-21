@@ -15,6 +15,7 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
     internal float[] Depth { get; } = depth;
     internal float[] Normal { get; } = normal;
     internal float[]? Validity { get; init; }
+    internal byte[]? LightValidity { get; init; }
 
     internal static MoGeMap Calibrate(int width, int height, float[] affine, float[] normal, float[] confidence, float scale,
         CancellationToken cancellation)

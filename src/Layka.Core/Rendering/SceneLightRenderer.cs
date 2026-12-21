@@ -114,7 +114,9 @@ internal static class SceneLightRenderer
                 var docX = (float)(originX + (x + .5) * step);
                 var mapPoint = sampler.MapPoint(new SKPoint(docX, docY));
                 if (!(mapPoint.X >= 0 && mapPoint.X < map.Width && mapPoint.Y >= 0 && mapPoint.Y < map.Height)) continue;
-                var normal = NormalAt(mapPoint);
+                var surface = SurfaceAt(mapPoint);
+                if (surface.W <= 0) continue;
+                var normal = new Vector3(surface.X, surface.Y, surface.Z);
                 var length = normal.Length();
                 if (length < .35f) continue;
                 normal /= length;
@@ -129,12 +131,12 @@ internal static class SceneLightRenderer
                 var value = original.Straight;
                 var rgb = new Vector3(value.R, value.G, value.B);
                 var curve = new Vector3(SoftLight(rgb.X), SoftLight(rgb.Y), SoftLight(rgb.Z));
-                var lit = Vector3.Clamp(rgb + (curve - rgb) * incident, Vector3.Zero, Vector3.One);
+                var lit = Vector3.Clamp(rgb + (curve - rgb) * (incident * surface.W), Vector3.Zero, Vector3.One);
                 output.Write(x, y, new PixelValue(lit.X, lit.Y, lit.Z, value.A).Premultiplied);
             }
         }
 
-        Vector3 NormalAt(SKPoint point)
+        Vector4 SurfaceAt(SKPoint point)
         {
             var x = Math.Clamp(point.X - .5f, 0, map.Width - 1);
             var y = Math.Clamp(point.Y - .5f, 0, map.Height - 1);
@@ -142,14 +144,16 @@ internal static class SceneLightRenderer
             var y0 = (int)y;
             var x1 = Math.Min(x0 + 1, map.Width - 1);
             var y1 = Math.Min(y0 + 1, map.Height - 1);
-            return Vector3.Lerp(Vector3.Lerp(Normal(x0, y0), Normal(x1, y0), x - x0),
-                Vector3.Lerp(Normal(x0, y1), Normal(x1, y1), x - x0), y - y0);
+            return Vector4.Lerp(Vector4.Lerp(Sample(x0, y0), Sample(x1, y0), x - x0),
+                Vector4.Lerp(Sample(x0, y1), Sample(x1, y1), x - x0), y - y0);
         }
 
-        Vector3 Normal(int x, int y)
+        Vector4 Sample(int x, int y)
         {
-            var i = (y * map.Width + x) * 3;
-            return new(map.Normal[i], map.Normal[i + 1], map.Normal[i + 2]);
+            var index = y * map.Width + x;
+            var i = index * 3;
+            return new(map.Normal[i], map.Normal[i + 1], map.Normal[i + 2],
+                map.LightValidity is { } mask ? mask[index] / 255f : 1);
         }
 
         static float SoftLight(float value) => value < .25f

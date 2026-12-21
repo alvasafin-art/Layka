@@ -9,13 +9,15 @@ internal static class RelativeLightDepth
 {
     public static OnnxModel Model => RelativeSceneDepth.Model;
     public static string Hash => Model.Sha256;
+    private const float DisparityRange = .67f;
+    internal static float Disparity(float depth) => 1 - (1 - 1 / depth) / DisparityRange;
     private static readonly Vector3 Mean = new(.485f, .456f, .406f);
     private static readonly Vector3 Deviation = new(.229f, .224f, .225f);
     private static readonly Vector3 Luma = new(.299f, .587f, .114f);
 
     private readonly record struct Field(int Width, int Height, float[] Values);
 
-    internal static float[] Analyze(SKBitmap photo, CancellationToken cancellation, bool? preferGpu = null)
+    internal static (float[] Depth, bool HasInfinity) Analyze(SKBitmap photo, CancellationToken cancellation, bool? preferGpu = null)
     {
         var width = photo.Width;
         var height = photo.Height;
@@ -38,9 +40,10 @@ internal static class RelativeLightDepth
         for (var i = 0; i < far.Length; i++)
         {
             var normalized = MathF.Round(Math.Clamp(far[i], 0, 1) * 65535) / 65535;
-            far[i] = 1 / (1 - .67f * normalized);
+            far[i] = 1 / (1 - DisparityRange * normalized);
         }
-        return far;
+        // Preserve evidence of zero disparity before percentile stretching turns any rear wall into "infinity".
+        return (far, lower <= 1e-5f && span > 1e-5f);
     }
 
     internal static (int Width, int Height) NetworkSize(int width, int height)
