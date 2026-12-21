@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Layka.App.Controls;
 using Layka.ColorManagement;
 using Layka.Editing;
 using Layka.Filters;
@@ -53,7 +54,7 @@ public sealed class SceneDepthUiTests
     }
 
     [AvaloniaFact]
-    public async Task Directional_light_handles_edit_the_selected_light_and_commit_one_document_step()
+    public async Task Direction_circle_and_panel_edit_the_same_light_and_apply_one_document_step()
     {
         var window = new MainWindow { Width = 1110, Height = 760 };
         var session = EditorSession.NewCanvas(340, 240, new SKColor(84, 89, 104));
@@ -66,23 +67,38 @@ public sealed class SceneDepthUiTests
             Assert.True(await window.WaitSceneLight());
             window.Canvas.ZoomTo(1.25);
             var original = lamp.Controls.Light!;
-            var oldPoint = new SKPoint(original.Position.X * 340, original.Position.Y * 240);
+            var radius = 240 * .42f;
+            SKPoint Marker(SKPoint direction) => new(170 + direction.X * radius, 120 + direction.Y * radius);
+            var oldPoint = Marker(original.Direction);
             var newPoint = oldPoint + new SKPoint(49, 35);
             var originalHistory = session.History.Count;
-            Assert.True(Screenshots.Save(window, "editor-ux-light-before"));
+            Assert.True(Screenshots.Save(window, "editor-ux-light-circle-initial"));
             window.MouseDown(Screen(window, oldPoint), MouseButton.Left);
             window.MouseMove(Screen(window, newPoint), RawInputModifiers.LeftMouseButton);
             window.MouseUp(Screen(window, newPoint), MouseButton.Left);
             Assert.True(await window.WaitSceneLight());
             var moved = lamp.Controls.Light!;
-            Assert.Equal(newPoint.X / 340, moved.Position.X, 2);
-            Assert.Equal(newPoint.Y / 240, moved.Position.Y, 2);
-            Assert.Equal(original.Direction, moved.Direction);
-            window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.Alt);
+            Assert.Equal((newPoint.X - 170) / radius, moved.Direction.X, 2);
+            Assert.Equal((newPoint.Y - 120) / radius, moved.Direction.Y, 2);
+            Assert.Equal(original.Position, moved.Position);
+            window.MouseDown(Screen(window, Marker(moved.Direction)), MouseButton.Left);
+            window.MouseMove(Screen(window, Marker(new(.6f, .2f))), RawInputModifiers.LeftMouseButton);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.MouseUp(Screen(window, Marker(new(.6f, .2f))), MouseButton.Left);
             Assert.True(await window.WaitSceneLight());
-            Assert.True(lamp.Controls.Light!.Direction.X > original.Direction.X);
+            Assert.Equal(moved.Direction, lamp.Controls.Light!.Direction);
+            window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Assert.True(await window.WaitSceneLight());
+            Assert.True(lamp.Controls.Light!.Direction.X > moved.Direction.X);
+            Assert.True(Screenshots.Save(window, "editor-ux-light-circle-moved"));
+            var pad = window.GetVisualDescendants().OfType<LightDirectionPad>().Single();
+            var padRight = pad.TranslatePoint(new Point(pad.Bounds.Width / 2 + 20, pad.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(padRight, MouseButton.Left);
+            window.MouseUp(padRight, MouseButton.Left);
+            Assert.True(await window.WaitSceneLight());
+            Assert.InRange(lamp.Controls.Light!.Direction.X, .5f, .6f);
+            Assert.InRange(lamp.Controls.Light.Direction.Y, -.02f, .02f);
             Assert.Equal(originalHistory, session.History.Count);
-            Assert.True(Screenshots.Save(window, "editor-ux-light-after"));
             Press(window, "DepthApply");
             Assert.Equal(originalHistory + 1, session.History.Count);
             Assert.Equal(lamp.Controls.Light, session.Document.AllLayers().Single(layer => layer.SceneDepth != null).SceneDepth!.Controls.Light);

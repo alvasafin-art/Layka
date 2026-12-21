@@ -2384,7 +2384,7 @@ public static partial class AiDialogs
     }
 
     internal static async Task<ImageModelChoice?> Upscale(Window owner, Settings settings, int width, int height, bool selection,
-        ImageModelChoice? current = null, ImageModelChoice[]? models = null)
+        ImageModelChoice? current = null, ImageModelChoice[]? models = null, PixelSize? builtInCanvas = null)
     {
         models ??= [];
         var model = models.FirstOrDefault(candidate => candidate.SelectionKey == current?.SelectionKey)
@@ -2397,28 +2397,40 @@ public static partial class AiDialogs
         var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
-        void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px");
+        void Refresh()
+        {
+            var size = model?.BuiltIn == true && builtInCanvas is { } documentSize ? documentSize : new PixelSize(width, height);
+            dimensions.Text = Locale.Message($"{size.Width * (long)factor} × {size.Height * (long)factor} px");
+        }
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
-        var resolutionForm = CanvasDialogs.Form(("Resolution", resolution));
-        var scaleForm = CanvasDialogs.Form(("Scale", Ui.Row(14, scale, dimensions)));
+        scale.Name = "UpscaleScale";
+        resolution.HorizontalAlignment = HorizontalAlignment.Left;
+        var scaleRow = Ui.Row(14, scale, dimensions);
+        scaleRow.HorizontalAlignment = HorizontalAlignment.Left;
         var canvas = new RadioButton { Content = Locale.T("Canvas Size"), IsChecked = !profile.UpscaleLayerOnly, GroupName = "UpscaleTarget" };
         var layer = new RadioButton { Name = "UpscaleLayerOnly", Content = Locale.T("Layer size"), IsChecked = profile.UpscaleLayerOnly, GroupName = "UpscaleTarget" };
         var destination = Ui.Segments(canvas, layer);
         Locale.Tip(layer, "Keep the canvas size and add the enlarged result as a new layer.");
+        var target = new Border();
+        var selectionTarget = Ui.Label(Locale.T("fitted back into your selection"), Palette.Secondary);
+        var builtInTarget = Ui.Label(Locale.T("The result opens in a new tab."), Palette.Secondary);
         var output = new Border();
+        TextBlock? outputLabel = null;
         void RefreshOutput()
         {
             var gemini = UsesResolution();
-            dimensions.IsVisible = !gemini;
-            output.Child = gemini ? resolutionForm : scaleForm;
+            output.Child = gemini ? resolution : scaleRow;
+            if (outputLabel != null) outputLabel.Text = Locale.T(gemini ? "Resolution" : "Scale");
+            target.Child = model?.BuiltIn == true ? builtInTarget : selection ? selectionTarget : destination;
             Refresh();
         }
-        RefreshOutput();
         Control modelField = Ui.Label(model?.Name ?? Locale.T("Choose an upscaler in Operations."));
         if (models.Length > 0)
         {
-            var picker = new ComboBox { Name = "UpscaleModelPicker", Width = 270 };
-            AiGenerationControls.PresentImageModels(picker, models);
+            var picker = StudioSettingsLayout.SetupInput(new ComboBox { Name = "UpscaleModelPicker" });
+            picker.Width = 270;
+            picker.HorizontalAlignment = HorizontalAlignment.Left;
+            AiGenerationControls.PresentImageModels(picker, models, inline: false);
             picker.SelectedItem = model;
             picker.SelectionChanged += (_, _) =>
             {
@@ -2435,15 +2447,17 @@ public static partial class AiDialogs
             };
             modelField = picker;
         }
-        var dialog = new DialogWindow("AI Upscale", Ui.Column(12,
-            CanvasDialogs.Form(("Model", modelField)), output, selection ? Ui.Label(Locale.T("fitted back into your selection"), Palette.Secondary) : destination), "Upscale")
+        var form = CanvasDialogs.Form(("Model", modelField), ("Scale", output));
+        outputLabel = form.Children.OfType<TextBlock>().Single(label => Grid.GetRow(label) == 1);
+        RefreshOutput();
+        var dialog = new DialogWindow("AI Upscale", Ui.Column(12, form, target), "Upscale")
         { CanAccept = model?.Available == true };
         if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
         settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with
         {
             ApiQuality = UsesResolution() ? quality : Profile().ApiQuality,
             UpscaleFactor = UsesResolution() ? Profile().UpscaleFactor : factor,
-            UpscaleLayerOnly = selection ? Profile().UpscaleLayerOnly : layer.IsChecked == true
+            UpscaleLayerOnly = selection || model.BuiltIn ? Profile().UpscaleLayerOnly : layer.IsChecked == true
         });
         settings.Save();
         return model;

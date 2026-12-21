@@ -1484,8 +1484,8 @@ public class GenerationDockTests
                 var items = menu.Items.OfType<MenuItem>().ToList();
                 Assert.All(items, item => Assert.Empty(item.Items));
                 Assert.Contains(items, item => Equals(item.Header, Locale.T("Remove background")));
-                Assert.Contains(items, item => Equals(item.Header, Locale.T("Built-in Siax ×2")));
-                Assert.Contains(items, item => Equals(item.Header, Locale.T("Built-in Siax ×4")));
+                Assert.DoesNotContain(items, item => item.Header?.ToString()?.Contains("Siax", StringComparison.Ordinal) == true);
+                if (name == "operations") Assert.Contains(items, item => Equals(item.Header, Locale.T("Upscale…")));
                 Assert.DoesNotContain(items, item => Equals(item.Header, Locale.T("AI Settings…")));
                 Assert.True(Screenshots.Save(window, $"ai-{name}-{width}"));
                 window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
@@ -1562,18 +1562,25 @@ public class GenerationDockTests
                 Pump();
             }
             Click("AiToolsToggle");
-            Click("AiMoreTools");
-            var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
-            Assert.True(Screenshots.Save(window, "editor-ux-siax-choice"));
-            var choice = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, Locale.T("Built-in Siax ×2")));
-            choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            for (var i = 0; i < 120 && !window.OwnedWindows.Any(); i++)
+            Assert.True(Screenshots.Save(window, "editor-ux-upscale-button"));
+            Click("AiUpscale");
+            var pickerDialog = Assert.IsType<DialogWindow>(Assert.Single(window.OwnedWindows));
+            var picker = pickerDialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleModelPicker");
+            Assert.True(Assert.IsType<ImageModelChoice>(picker.SelectedItem).BuiltIn);
+            var scale = pickerDialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleScale");
+            Assert.InRange(picker.TranslatePoint(default, pickerDialog)!.Value.X -
+                scale.TranslatePoint(default, pickerDialog)!.Value.X, -.5, .5);
+            scale.SelectedIndex = 1;
+            Assert.True(Screenshots.Save(pickerDialog, "editor-ux-upscale-model-picker"));
+            pickerDialog.FooterButtons.Children.OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (var i = 0; i < 120 && !window.OwnedWindows.Any(w => w.Title == Locale.T("Install built-in model")); i++)
             {
                 await Task.Delay(15, TestContext.Current.CancellationToken);
                 Pump();
             }
             var dialog = Assert.Single(window.OwnedWindows);
             Assert.Equal(Locale.T("Install built-in model"), dialog.Title);
+            Assert.Equal(4, window.Settings.OperationFor("built-in-siax", AiTaskKind.Upscale).UpscaleFactor);
             Assert.True(Screenshots.Save(dialog, "editor-ux-siax-install"));
             dialog.Close(false);
             Pump();

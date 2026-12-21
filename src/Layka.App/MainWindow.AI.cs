@@ -198,6 +198,7 @@ public sealed partial class MainWindow
 
     private void ChooseAiOperation(AiTaskKind task, bool fromModelPanel = false)
     {
+        if (task == AiTaskKind.Upscale && !fromModelPanel && session != null) { _ = RunAi(task); return; }
         if (ToolbarAiMode && session != null && task is not (AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject))
         {
             ChooseToolbarOperation(task);
@@ -1187,8 +1188,7 @@ public sealed partial class MainWindow
         var panelEngine = PanelEngine(task);
         var useAssigned = PanelUsesAssignedWorkflow(task);
         var direct = DirectImageFor(task);
-        var availability = AiAvailability(task, target);
-        if (!availability.Available)
+        if ((task != AiTaskKind.Upscale || session == null) && AiAvailability(task, target) is { Available: false } availability)
         {
             var reason = availability.Reason ?? "This AI task is unavailable.";
             if (assistantSelectionTarget != null) throw new InvalidOperationException(reason);
@@ -1206,11 +1206,24 @@ public sealed partial class MainWindow
         }
         if (task == AiTaskKind.Upscale && session is { } upscaleSession)
         {
+            if (localUpscaleBusy || IsDragging || upscaleSession.IsInteracting) return;
+            var current = CaptureLocalModelTarget(upscaleSession);
             var area = upscaleSession.Selection == null ? upscaleSession.Document.Bounds : SelectionMask.Bounds(upscaleSession.Selection);
-            var models = PanelModels(task).Where(model => model.Available).ToArray();
+            var builtIn = new ImageModelChoice(Locale.T("Built-in Siax"), "siax", new EngineProfile { Id = "built-in-siax" },
+                Connection: "Built-in", BuiltIn: true);
+            ImageModelChoice[] models = [builtIn, ..PanelModels(task).Where(model => model.Available)];
+            var documentSize = new PixelSize(upscaleSession.Document.Width, upscaleSession.Document.Height);
+            var preferred = modelDrafts.GetValueOrDefault(modelTask) ??
+                (settings.HasExplicitImageModel(task) ? ConfiguredPanelChoice(task) : null) ?? builtIn;
             if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
-                PanelChoice(task), models) is not { } selected || session != target ||
+                preferred, models, documentSize) is not { } selected || !current() || session != target ||
                 aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
+            if (selected.BuiltIn)
+            {
+                var factor = settings.OperationFor(selected.Engine.Id, task).UpscaleFactor;
+                await UpscaleLocal(null, factor);
+                return;
+            }
             chosenModel = modelDrafts[modelTask] = selected;
             panelEngine = selected.Engine;
             direct = selected.Direct;

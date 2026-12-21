@@ -87,13 +87,13 @@ internal static class AiGenerationControls
         Content = new TextBlock { Text = group, FontWeight = FontWeight.SemiBold, Foreground = Palette.Secondary, FontSize = 11 }
     };
 
-    internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false)
+    internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false, bool inline = true)
     {
         // Items carry the route and server identifier even when two files share a display name.
         Control Row(ImageModelChoice? model, bool details)
         {
             if (model == null) return new TextBlock();
-            var description = details || compactSelection ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
+            var description = details || compactSelection || model.BuiltIn ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -121,6 +121,7 @@ internal static class AiGenerationControls
             picker.MinWidth = 0;
             picker.VerticalAlignment = VerticalAlignment.Center;
         }
+        if (!inline) return;
         picker.Classes.Add("ai-model-inline");
         picker.Padding = Palette.CompactCapsulePadding;
         picker.Background = Brushes.Transparent;

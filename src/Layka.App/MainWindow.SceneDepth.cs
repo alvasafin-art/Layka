@@ -813,7 +813,7 @@ public sealed partial class MainWindow
                 draft.SetControls(draft.Controls.WithLight(workspace.LightIndex, light));
                 RepaintDepth(workspace, interactiveLight: dragging);
             };
-            body.Children.Add(new TextBlock { Text = Locale.T("Drag the light marker or direction handle on the canvas."),
+            body.Children.Add(new TextBlock { Text = Locale.T("Drag the circle on the canvas to change the light direction."),
                 Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
             body.Children.Add(ScenePair(directionPad, Ui.Column(7, SceneSection("Direction"),
                 ColorRow("Light color", "SceneLightColor", () => workspace.ActiveLight.Color, color =>

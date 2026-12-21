@@ -257,7 +257,7 @@ public sealed partial class MainWindow
             Item("Change Background…", () => ChooseAiOperation(AiTaskKind.ChangeBackground), enabled: () => CanRunAi(AiTaskKind.ChangeBackground), viewOnly: true),
             Item("Harmonize…", () => ChooseAiOperation(AiTaskKind.Harmonize), enabled: () => CanRunAi(AiTaskKind.Harmonize), viewOnly: true),
             aiRelightEntry,
-            Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
+            Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => session != null && !ToolbarBusy && !localUpscaleBusy),
             aiObjectSelectionEntry,
             Line(),
             Sub("Operation settings", Parameters(AiTaskKind.Harmonize), Parameters(AiTaskKind.RemoveObject),

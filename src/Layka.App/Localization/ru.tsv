@@ -47,14 +47,13 @@ Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промпта
 ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
 More AI operations	Другие операции ИИ
 Smart Mockup	Умный мокап
-Built-in Siax ×2	Встроенный Siax ×2
-Built-in Siax ×4	Встроенный Siax ×4
-Upscale via connection…	Апскейл через подключение…
+Built-in Siax	Встроенный Siax
+The result opens in a new tab.	Результат откроется в новой вкладке.
 Install built-in model	Установка встроенной модели
 Model download failed	Модель не удалось скачать
 Download {0} ({1:0.0} MB) to run this operation on this device.	Скачайте {0} ({1:0.0} МБ), чтобы выполнить операцию на этом устройстве.
 Install depth model	Установить модель глубины
-Drag the light marker or direction handle on the canvas.	Перетащите маркер света или ручку направления на холсте.
+Drag the circle on the canvas to change the light direction.	Перетащите кружок на холсте, чтобы изменить направление света.
 Scroll menu left	Прокрутить меню влево
 Scroll menu right	Прокрутить меню вправо
 Opening {0} requires ImageMagick 7 with support for this format. Install it in its default Program Files folder, restart Layka and reopen the file.	Для открытия {0} нужен ImageMagick 7 с поддержкой этого формата. Установите его в стандартную папку Program Files, перезапустите Layka и откройте файл снова.
