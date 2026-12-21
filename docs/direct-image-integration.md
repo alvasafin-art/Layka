@@ -15,7 +15,7 @@ Set-Location ../layka-direct-api-review
 git merge --no-commit --no-ff $runtime
 # Git обнаружит пересечения. Сверяем базовое дерево перед применением.
 $initial = (git merge-tree --write-tree $setup $runtime)[0]
-if ($initial -ne '250d099d2a13fdbfa138d85d7bc779466ba86e42') {
+if ($initial -ne 'ae008f51bfcf7b9f7da88c8e4ac1e6dfa211bc7e') {
     throw "Unexpected merge tree $initial"
 }
 git read-tree $initial
