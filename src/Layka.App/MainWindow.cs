@@ -206,24 +206,26 @@ public sealed partial class MainWindow : StudioWindow
         optionsEnd.VerticalAlignment = VerticalAlignment.Center;
         AddAt(combinedOptions, optionsEnd, 1);
         optionsHost.Child = combinedOptions;
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*"), Background = Palette.Window };
-        root.Children.Add(BuildCommandBar());
-        AddRow(root, Chrome(updateNotice), 1);
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Background = Palette.Window };
+        commandMenu = BuildMenu();
+        root.Children.Add(Chrome(updateNotice));
         documentBar = BuildTabBar();
-        AddRow(root, Chrome(documentBar), 2);
-        AddRow(root, Chrome(optionsHost), 3);
-        AddRow(root, center, 4);
-        Grid.SetRowSpan(inspectorOverlay, 5);
+        AddRow(root, Chrome(documentBar), 1);
+        AddRow(root, Chrome(optionsHost), 2);
+        AddRow(root, center, 3);
+        Grid.SetRowSpan(inspectorOverlay, 4);
         root.Children.Add(inspectorOverlay);
         Closed += (_, _) => CloseInspectorPopup();
-        Grid.SetRowSpan(optionOverlay, 5);
+        Grid.SetRowSpan(optionOverlay, 4);
         root.Children.Add(optionOverlay);
-        Grid.SetRowSpan(colorOverlay, 5);
+        Grid.SetRowSpan(colorOverlay, 4);
         root.Children.Add(colorOverlay);
         Content = root;
         aiFloatingLayer.IsVisible = !settings.CanvasOnly;
 
         ConfigureUpdates();
+        if (Settings.Persist && OperatingSystem.IsWindows())
+            Opened += (_, _) => _ = Task.Run(() => PrunePhotoshopExchange(PhotoshopExchangeCache, DateTime.UtcNow));
 
         canvas.ViewChanged += () => { UpdateZoomStatus(); RefreshAiFloatingPosition(); };
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);
@@ -1236,7 +1238,7 @@ public sealed partial class MainWindow : StudioWindow
         zoomText.Margin = new Thickness(6, 0);
         zoomText.Width = 48;
         zoomText.TextAlignment = Avalonia.Media.TextAlignment.Right;
-        var zoomControls = Ui.Row(2, LayoutViewButtons(), zoomText,
+        var zoomControls = Ui.Row(2, BuildCommandSearch(), LayoutViewButtons(), zoomText,
             Ui.TextButton("Fit", () => canvas.Fit()), Ui.TextButton("100%", () => canvas.ZoomTo(1)),
             Ui.IconButton(Icons.ZoomOut, "Zoom out (Ctrl+-)", canvas.ZoomOut), Ui.IconButton(Icons.ZoomIn, "Zoom in (Ctrl++)", canvas.ZoomIn));
         foreach (var button in zoomControls.Children.OfType<Button>()) { button.MinWidth = 0; button.Classes.Add("flat"); }

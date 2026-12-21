@@ -41,13 +41,15 @@ public sealed partial class MainWindow
 
     private bool HasDocument => session != null;
 
+    private readonly Menu commandMenu;
+
     private Menu BuildMenu()
     {
         var menu = new Menu
         {
-            Background = Palette.Window,
+            Name = "EditorMenu", Background = Palette.Window, IsVisible = !settings.CanvasOnly,
             Height = double.NaN, MinHeight = 30,
-            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center })
+            ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center })
         };
         const KeyModifiers ctrl = KeyModifiers.Control, shift = KeyModifiers.Shift, alt = KeyModifiers.Alt;
 
@@ -261,7 +263,7 @@ public sealed partial class MainWindow
             Sub("Operation settings", Parameters(AiTaskKind.Harmonize), Parameters(AiTaskKind.RemoveObject),
                 Parameters(AiTaskKind.GenerativeExpand), Parameters(AiTaskKind.DecomposeImage)),
             new MenuItem { Header = Locale.T("Presets"), IsEnabled = false },
-            Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false),
+            Item("AI Settings…", () => _ = ShowAiSettings(), needsDocument: false, id: "ComfyUI Settings"),
             assistantItem);
 
         var layerCommandStart = commands.Count;
@@ -905,7 +907,7 @@ public sealed partial class MainWindow
                 if (IsSceneModelPath(path)) await PlaceSceneModelPath(path);
                 else await OpenPath(path);
             }
-            catch (Exception error) { _ = Prompts.Alert(this, "Couldn't open " + Path.GetFileName(path), error.Message); }
+            catch (Exception error) { await ShowImageImportProblem(path, "Couldn't open " + Path.GetFileName(path), error); }
         }
     }
 
@@ -1160,7 +1162,7 @@ public sealed partial class MainWindow
                 }
                 placedRaster = true;
             }
-            catch (Exception error) { _ = Prompts.Alert(this, "Import couldn't finish", error.Message); }
+            catch (Exception error) { await ShowImageImportProblem(path, "Import couldn't finish", error); }
         }
         if (placedRaster && session == target && VisibleSceneModel == null) SelectTool(Tool.Move);
     }

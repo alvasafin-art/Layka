@@ -241,7 +241,7 @@ public sealed partial class AiTaskService
         if (provider != "comfy")
         {
             if (ServerCapabilities?.NodeTypes.Contains("AVSPromptHelper") != true) throw new PromptHelperMissingException();
-            if (!Providers.ContainsKey(provider)) throw new InvalidOperationException("Choose a prompt provider in ComfyUI Settings.");
+            if (!Providers.ContainsKey(provider)) throw new InvalidOperationException("Choose a prompt provider in AI Settings.");
             var model = settings.EnhancerServerModels.GetValueOrDefault(provider);
             if (string.IsNullOrWhiteSpace(model)) throw new InvalidOperationException("Choose the server model in AI Settings → Prompt enhancer.");
             var state = new { version = 1, prompt = message, system_prompt = instructions,

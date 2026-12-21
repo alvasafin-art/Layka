@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -2208,6 +2209,16 @@ public static partial class AiDialogs
         {
             if (focusField?.StartsWith("model:", StringComparison.Ordinal) == true && fileProfiles.FirstOrDefault(pack => pack.Engine.Id == focusField[6..]) is { } target)
             { SelectFileProfile(target); models.Focus(); }
+            else if (focusField?.StartsWith("builtin:", StringComparison.Ordinal) == true)
+            {
+                var name = "DownloadModel-" + focusField[8..];
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var button = settingsDialog.GetVisualDescendants().OfType<Button>().FirstOrDefault(item => item.Name == name);
+                    button?.BringIntoView();
+                    button?.Focus();
+                }, Avalonia.Threading.DispatcherPriority.Loaded);
+            }
             else if (focusField == "key") sessionKey.Focus();
             else if (focusField == "server") url.Focus();
             else if (page == 1) models.Focus();

@@ -87,14 +87,7 @@ public class StudioWindow : Window
             VerticalContentAlignment = VerticalAlignment.Stretch
         };
         scope.Register(presenter.Name, presenter);
-        var drag = new Border { Background = Brushes.Transparent, Child = CreateCaptionContent() };
-        drag.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(drag).Properties.IsLeftButtonPressed) return;
-            if (e.ClickCount == 2 && CanMaximize) ToggleMaximize();
-            else BeginMoveDrag(e);
-            e.Handled = true;
-        };
+        var content = CreateCaptionContent();
 
         Button ActionButton(string name, Icons.Icon glyph, string tip, Action action)
         {
@@ -117,7 +110,7 @@ public class StudioWindow : Window
         caption = new Grid
         {
             Name = "WindowCaption", Height = CaptionHeight, Background = CaptionBackground,
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { drag, actions }
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { content, actions }
         };
         Grid.SetRow(presenter, 1);
         frame = new Border
@@ -132,13 +125,26 @@ public class StudioWindow : Window
         return layers;
     }
 
-    protected virtual Control CreateCaptionContent() => new TextBlock
+    protected virtual Control CreateCaptionContent() => CaptionDragArea(new TextBlock
     {
         Name = "WindowCaptionText", [!TextBlock.TextProperty] = new TemplateBinding(TitleProperty),
         FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Palette.Foreground,
         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
         Margin = new Thickness(18, 0, 8, 0)
-    };
+    });
+
+    protected Control CaptionDragArea(Control? child = null)
+    {
+        var area = new Border { Background = Brushes.Transparent, Child = child };
+        area.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(area).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2 && CanMaximize) ToggleMaximize();
+            else BeginMoveDrag(e);
+            e.Handled = true;
+        };
+        return area;
+    }
 
     private void ToggleMaximize() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

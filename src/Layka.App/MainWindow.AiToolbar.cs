@@ -275,7 +275,9 @@ public sealed partial class MainWindow
             Divide();
             Add("Remove background", Icons.RemoveBackground, () => _ = RunRemoveBackground(), CanRemoveBackground());
             Operation(AiTaskKind.ChangeBackground, Icons.Layers, "Change Background");
-            Operation(AiTaskKind.Upscale, Icons.Upscale, "Increase resolution");
+            Add("Built-in Siax ×2", Icons.Upscale, () => _ = UpscaleLocal(null, 2));
+            Add("Built-in Siax ×4", Icons.Upscale, () => _ = UpscaleLocal(null, 4));
+            Operation(AiTaskKind.Upscale, Icons.Upscale, "Upscale via connection…");
             Divide();
             Operation(AiTaskKind.Harmonize, Icons.Harmonize, "Harmonize");
             Operation(AiTaskKind.DecomposeImage, Icons.Layers, "Decompose into layers");

@@ -86,11 +86,9 @@ public sealed partial class MainWindow
     private void UpdateFitInset()
     {
         double inset = ToolInset;
-        if (settings.AiShiftCanvas && aiToolbarOverlay.IsVisible)
-            inset += aiToolbarOverlay.Bounds.Height + 10;
-        if (Math.Abs(inset - canvas.FitBottomInset) < .5) return;
-        canvas.PreserveFitForWorkspaceChange();
-        canvas.FitBottomInset = inset;
+        if (!settings.CanvasOnly && settings.AiShiftCanvas && aiToolbarOverlay.IsVisible)
+            inset = aiToolbarOverlay.Bounds.Height + aiToolbarOverlay.Margin.Bottom;
+        canvas.SetFitBottomInset(inset);
     }
 
     private void FitBottomTools(StackPanel rail)

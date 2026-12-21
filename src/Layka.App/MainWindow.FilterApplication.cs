@@ -19,6 +19,8 @@ public sealed partial class MainWindow
         removingBackground = true;
         try
         {
+            var current = CaptureLocalModelTarget(target);
+            if (!await EnsureBuiltInModels([Layka.Vision.LocalSelectionModels.Openings]) || !current()) return;
             if (await ProgressWindow.Run(this, "Removing background…",
                     token => target.RemoveBackgroundAsync(token, () => session == target && sessions.Contains(target))))
             {

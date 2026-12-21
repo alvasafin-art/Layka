@@ -15,24 +15,20 @@ namespace Layka.App;
 
 public sealed partial class MainWindow
 {
-    private Grid BuildCommandBar()
+    private Button BuildCommandSearch()
     {
-        var menu = BuildMenu();
         var command = commands.First(c => c.Id == FindCommandId);
         var search = Ui.IconButton(Icons.Zoom, "Find Command", () => Execute(command), 15);
         search.Name = "FindCommandButton";
         search.Width = 32;
-        search.Height = 30;
+        search.Height = 28;
         search.Padding = default;
         search.Margin = new Thickness(0, 0, 6, 0);
-        search.VerticalAlignment = VerticalAlignment.Top;
+        search.VerticalAlignment = VerticalAlignment.Center;
         search.PointerEntered += (_, _) => ToolTip.SetTip(search, Locale.T("Find Command") +
             (command.Gesture is { } key ? "  " + Shortcut.Label(key) : ""));
         AutomationProperties.SetName(search, Locale.T("Find Command"));
-        var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Background = Palette.Window };
-        bar.Children.Add(menu);
-        AddAt(bar, search, 1);
-        return bar;
+        return search;
     }
 
     // Use the same choices as the rail. A shared gesture selects the current group member,

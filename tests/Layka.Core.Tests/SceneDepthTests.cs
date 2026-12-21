@@ -15,6 +15,37 @@ namespace Layka.Core.Tests;
 public sealed class SceneDepthTests
 {
     [Fact]
+    public async Task Fog_keeps_its_map_and_parameters_across_region_edits_and_history()
+    {
+        var editor = EditorSession.NewCanvas(40, 30, SKColors.Gray);
+        var region = editor.AddPromptRegion(new(1, 2, 20, 22))!;
+        var draft = new SceneDepthDraft(editor, SceneDepthKind.Fog);
+        var input = draft.CaptureInput();
+        var token = CancellationToken.None;
+        var stamp = await input.Fingerprint(token);
+        var map = new MoGeMap(2, 2, 4, [1, 1.5f, 1.6f, 2], new float[12])
+        { ModelSha256 = RelativeSceneDepth.Hash, SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness };
+        editor.DeletePromptRegion(region.Number);
+        Assert.True(draft.Adopt(input, map));
+        draft.SetControls(draft.Controls with { Density = .42 });
+        editor.Undo();
+        Assert.Single(editor.Document.PromptRegions);
+        editor.Redo();
+        Assert.Empty(editor.Document.PromptRegions);
+        Assert.True(draft.CanApply);
+        Assert.Same(map, draft.Effect!.Map);
+        Assert.True((await draft.CaptureInput().Fingerprint(token)).Matches(map));
+        editor.ApplySceneDepth(draft);
+        Assert.Empty(editor.Document.PromptRegions);
+        var reloaded = new SceneDepthDraft(editor, SceneDepthKind.Fog, editor.ActiveLayer);
+        Assert.Equal(.42, reloaded.Controls.Density);
+        Assert.True(reloaded.CanApply);
+        editor.Undo();
+        Assert.False(reloaded.CanApply);
+        Assert.False(reloaded.Adopt(input, map));
+    }
+
+    [Fact]
     public void Mask_painting_restores_both_palettes()
     {
         var editor = EditorSession.NewCanvas(8, 8, SKColors.Gray);

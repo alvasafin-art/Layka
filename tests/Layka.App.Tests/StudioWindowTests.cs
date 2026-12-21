@@ -16,9 +16,10 @@ public class StudioWindowTests
         window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
 
     [AvaloniaTheory]
-    [InlineData(EditorTheme.Classic, "ru", 1280)]
-    [InlineData(EditorTheme.LightNeutral, "en", 760)]
-    public void Editor_header_shows_the_wordmark_and_keeps_document_names_in_tabs(EditorTheme theme, string language, int width)
+    [InlineData(EditorTheme.Classic, "ru", 2553, 1.0)]
+    [InlineData(EditorTheme.LightNeutral, "en", 760, 1.25)]
+    [InlineData(EditorTheme.Classic, "ru", 560, 1.5)]
+    public void Editor_header_shows_the_wordmark_and_keeps_document_names_in_tabs(EditorTheme theme, string language, int width, double scaling)
     {
         var app = Assert.IsType<App>(Application.Current);
         var previous = (Locale.Language, app.CurrentTheme);
@@ -28,6 +29,7 @@ public class StudioWindowTests
         {
             app.ApplyTheme(theme);
             window.Show();
+            window.SetRenderScaling(scaling);
             var document = Layka.Editing.EditorSession.NewCanvas(800, 450);
             document.SuggestedName = language == "ru" ? "Эскиз обложки" : "Cover draft";
             window.AddSession(document);
@@ -40,7 +42,14 @@ public class StudioWindowTests
             Assert.Equal(Palette.Window, Part<Grid>(window, "DocumentTabBar").Background);
             Assert.InRange(wordmark.TranslatePoint(default, window)!.Value.X, 10, 14);
             Assert.InRange(wordmark.Bounds.Width, 43.9, 44.1);
-            Assert.True(Screenshots.Save(window, $"layka-editor-header-{language}"));
+            var menu = Part<Menu>(window, "EditorMenu");
+            var search = Part<Button>(window, "FindCommandButton");
+            var tabs = Part<Grid>(window, "DocumentTabBar");
+            var caption = Part<Grid>(window, "WindowCaption");
+            Assert.Contains(caption, menu.GetVisualAncestors());
+            Assert.Contains(tabs, search.GetVisualAncestors());
+            Assert.InRange(tabs.TranslatePoint(default, window)!.Value.Y - caption.Bounds.Bottom, 0, 3);
+            Assert.True(Screenshots.Save(window, $"layka-editor-header-{language}-{width}"));
         }
         finally
         {
