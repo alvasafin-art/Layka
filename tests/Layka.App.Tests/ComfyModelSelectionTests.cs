@@ -110,9 +110,12 @@ public class ComfyModelSelectionTests
             upscalePicker.IsDropDownOpen = true;
             Assert.True(Screenshots.Save(dialog, "studio-settings-upscale-models-ru"));
             upscalePicker.IsDropDownOpen = false;
-            var advanced = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "Advanced");
-            advanced.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs();
+            Screenshots.WaitForCanvas(dialog);
+            Button AdvancedToggle() =>
+                Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "Advanced");
+            AdvancedToggle().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Screenshots.WaitForCanvas(dialog);
+            var advanced = AdvancedToggle();
             var reset = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "ResetEditingModels");
             Assert.True(reset.IsEffectivelyEnabled);
             Assert.Equal(advanced.TranslatePoint(new Point(0, advanced.Bounds.Height / 2), dialog)!.Value.Y,
