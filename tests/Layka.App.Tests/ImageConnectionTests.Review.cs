@@ -61,7 +61,7 @@ public sealed partial class ImageConnectionTests
         catalog.Start();
         var address = $"http://127.0.0.1:{((IPEndPoint)catalog.LocalEndpoint).Port}/workspace/api/v5";
         var api = DirectImageApi.Parse(address);
-        var request = api.ReadModelParametersAsync(model, "fixture-key", token);
+        var request = ImageApiCatalog.ReadAsync(api, "fixture-key", token);
         const string catalogJson = """
             {"data":[{"id":"another-model","supported_endpoint_types":["images"]},
                      {"id":"studio/new-ink.7","supported_endpoint_types":["openai-images","gemini"],
@@ -70,7 +70,7 @@ public sealed partial class ImageConnectionTests
                       "supported_parameters":{"background":{"enum":["transparent"]},"upscale_factor":false}}]}
             """;
         await AnswerCatalogAsync(catalog, "/workspace/api/v5/models", catalogJson, token);
-        var generator = ReviewGenerator(await request, address, model);
+        var generator = ReviewGenerator((await request).Single(item => item.Id == model).Parameters, address, model);
         Assert.Equal(DirectImageProtocol.Images, generator.Contract(AiTaskKind.ImageEdit)?.Protocol);
         Assert.Equal(DirectImageProtocol.GeminiContent, generator.Contract(AiTaskKind.GenerativeFill)?.Protocol);
         Assert.Equal(DirectImageProtocol.GeminiContent, generator.Contract(AiTaskKind.ObjectSelection)?.Protocol);
@@ -171,7 +171,7 @@ public sealed partial class ImageConnectionTests
                     throw new InvalidOperationException("Unexpected repeat.");
             }
         }));
-        var fields = await api.ReadModelParametersAsync(model, "fixture-key", token, transport);
+        var fields = (await ImageApiCatalog.ReadAsync(api, "fixture-key", token, transport)).Single(item => item.Id == model).Parameters!;
         var generator = ReviewGenerator(fields, address, model);
         using var result = await generator.GenerateAsync("Fixture", 1024, 1024, token, "fixture-key", transport: transport);
         Assert.Equal(SKColors.Ivory, result.GetPixel(0, 0));

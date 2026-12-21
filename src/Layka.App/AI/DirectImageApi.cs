@@ -1,12 +1,3 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using Layka.IO;
-using Layka.AI;
-using SkiaSharp;
-
 namespace Layka.App.AI;
 
 public enum ImageApiProvider { Automatic, OpenAiImages, OpenRouter, Polza, Gemini }
@@ -31,28 +22,18 @@ internal sealed partial class DirectImageApi
         try { return Parse(address, provider).UsesNativeMask; }
         catch (FormatException) { return false; }
     }
-    internal const string BetterTokenGeminiAddress = "https://bettertoken.ai/v1";
-    internal const string BetterTokenGeminiLabel = "BetterToken · Gemini";
-    internal bool IsBetterTokenGemini => format == ImageApiProvider.Gemini && DirectImageProtocols.IsBetterToken(this);
-    internal DirectImageProtocol? RequiredProtocol => IsBetterTokenGemini ? DirectImageProtocol.GeminiContent : null;
-    internal Uri CredentialEndpoint => IsBetterTokenGemini && configuredPath == "/v1"
-        ? new(baseAddress.GetLeftPart(UriPartial.Authority) + "/v1" + GenerationPath)
-        : Endpoint(edit: false);
-    internal Uri CatalogEndpoint
-    {
-        get
-        {
-            var prefix = baseAddress.AbsoluteUri.TrimEnd('/');
-            if (DirectImageProtocols.IsBetterToken(this)) return new(baseAddress.GetLeftPart(UriPartial.Authority) + "/v1/models");
-            return format switch
-            {
-                ImageApiProvider.Gemini => new(prefix + "/models?pageSize=1000"),
-                ImageApiProvider.OpenRouter => new(prefix + "/images/models"),
-                _ => new(prefix + "/models")
-            };
-        }
-    }
-    internal string Protocol => IsBetterTokenGemini ? BetterTokenGeminiLabel : format switch
+    internal DirectImageProtocol? RequiredProtocol => SharedService?.AlternateFormat == format && format == ImageApiProvider.Gemini
+        ? DirectImageProtocol.GeminiContent : null;
+    // A service can expose multiple generation protocols behind one model catalog and key.
+    internal ImageApiProviders.Preset? SharedService { get; }
+    internal ImageApiProvider CatalogProvider => SharedService?.Provider ?? format;
+    internal Uri CredentialEndpoint => SharedService is { } service && baseAddress.AbsoluteUri == service.Address
+        ? new(service.Address + GenerationPath) : Endpoint(edit: false);
+    internal Uri CatalogEndpoint => SharedService is { } service ? new(service.Address + "/models") :
+        CatalogProvider == ImageApiProvider.Gemini ? new(baseAddress.AbsoluteUri + "/models?pageSize=1000") :
+        new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == ImageApiProvider.OpenRouter ? "/images/models" : "/models"));
+    internal string Protocol => SharedService?.GeminiRoot != null ?
+        RequiredProtocol != null ? "Gemini · generateContent" : "Images / Gemini" : format switch
     {
         ImageApiProvider.Polza => "Polza Images",
         ImageApiProvider.OpenRouter => "OpenRouter Images",
@@ -65,6 +46,8 @@ internal sealed partial class DirectImageApi
         baseAddress = address;
         this.format = format;
         this.configuredPath = configuredPath;
+        SharedService = ImageApiProviders.Services.FirstOrDefault(p => p.AlternateFormat.HasValue && p.Accepts(format) &&
+            (p.Address == address.AbsoluteUri || p.GeminiRoot == address.AbsoluteUri));
     }
 
     internal static DirectImageApi Parse(string value, ImageApiProvider provider = ImageApiProvider.Automatic)
@@ -97,7 +80,8 @@ internal sealed partial class DirectImageApi
             break;
         }
         if (format is ImageApiProvider.Polza or ImageApiProvider.OpenRouter && path is "" or "/api") path = "/api/v1";
-        if (uri.IdnHost == "bettertoken.ai" && path.EndsWith("/v1beta", StringComparison.Ordinal)) path = path[..^4];
+        if (ImageApiProviders.Services.FirstOrDefault(p => p.GeminiRoot == uri.GetLeftPart(UriPartial.Authority) + path &&
+            p.Provider == format) is { } service) path = service.BaseUri.AbsolutePath;
         if (format == ImageApiProvider.Polza && path.EndsWith("/v2", StringComparison.OrdinalIgnoreCase)) path = path[..^1] + "1";
         if (uri.IdnHost.Equals("api.selectel.ru", StringComparison.OrdinalIgnoreCase) && path is "" or "/aig") path = "/aig/v1";
         return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + (path.Length == 0 ? "/v1" : path)), format, configuredPath);
@@ -125,8 +109,10 @@ internal sealed partial class DirectImageApi
 
     internal Uri GeminiContentEndpoint(string model)
     {
+        if (SharedService?.GeminiRoot is { } root)
+            return new(root + "/models/" + Uri.EscapeDataString(model) + ":generateContent");
         var path = baseAddress.AbsolutePath.TrimEnd('/');
-        if (!HasApiVersion(path) || DirectImageProtocols.IsBetterToken(this) && !path.EndsWith("/v1beta", StringComparison.Ordinal) ||
+        if (!HasApiVersion(path) ||
             format != ImageApiProvider.Gemini &&
             !configuredPath.EndsWith(":generateContent", StringComparison.Ordinal))
         {
@@ -161,31 +147,5 @@ internal sealed partial class DirectImageApi
             ImageApiProvider.Polza => new((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),
             _ => new(prefix + (edit ? EditPath : GenerationPath))
         };
-    }
-
-    internal async Task<Dictionary<string, string[]>?> ReadModelParametersAsync(string model, string key, CancellationToken token,
-        HttpClient? transport = null)
-    {
-        using var client = new HttpClient(new HttpClientHandler
-        {
-            AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(CatalogEndpoint)
-        }) { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogEndpoint);
-        if (format == ImageApiProvider.Gemini && !DirectImageProtocols.IsBetterToken(this))
-            request.Headers.Add("x-goog-api-key", key);
-        else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var response = await (transport ?? client).SendAsync(request, token);
-        if (!response.IsSuccessStatusCode) return null;
-        using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
-        if (json?.RootElement.ValueKind != JsonValueKind.Object ||
-            !json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return null;
-        foreach (var entry in data.EnumerateArray())
-            if (TryProperty(entry, "id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() == model)
-            {
-                var parameters = ImageApiOptions.Read(entry) ?? new(StringComparer.Ordinal);
-                DirectImageCatalogMetadata.AddDeclarations(entry, parameters);
-                return parameters.Count == 0 ? null : parameters;
-            }
-        return null;
     }
 }

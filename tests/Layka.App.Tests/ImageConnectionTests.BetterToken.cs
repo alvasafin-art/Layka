@@ -18,7 +18,7 @@ public sealed partial class ImageConnectionTests
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.Classic, 1280, "https://bettertoken.ai/v1")]
     [InlineData("en", EditorTheme.LightNeutral, 910, "")]
-    public async Task BetterToken_Gemini_preset_survives_settings_roundtrip_and_only_posts_native_requests(
+    public async Task BetterToken_Gemini_format_survives_settings_roundtrip_and_only_posts_native_requests(
         string language, EditorTheme theme, int width, string initialAddress)
     {
         const string model = "nano-banana-3";
@@ -32,7 +32,7 @@ public sealed partial class ImageConnectionTests
         var settings = new Settings
         {
             ImageGenerationRoute = ImageGenerationRoute.DirectApi,
-            ImageGenerationApiUrl = initialAddress
+            ImageGenerationApiUrl = initialAddress, ImageGenerationApiModel = initialAddress.Length > 0 ? model : ""
         };
         settings.ImageOperationRoutes[AiTaskKind.GenerateImage] = ImageGenerationRoute.DirectApi;
         settings.ImageOperationRoutes[AiTaskKind.ImageEdit] = ImageGenerationRoute.DirectApi;
@@ -50,11 +50,19 @@ public sealed partial class ImageConnectionTests
             dialog.Width = width;
             dialog.Height = 830;
             var picker = ProviderPicker(dialog);
-            Assert.Contains("BetterToken · Gemini", picker.Items.Cast<object>());
+            Assert.Single(picker.Items.OfType<string>(), name => name.StartsWith("BetterToken", StringComparison.Ordinal));
             picker.IsDropDownOpen = true;
             Assert.True(Screenshots.Save(dialog, $"api-runtime-bettertoken-{language}-providers"));
             picker.IsDropDownOpen = false;
-            picker.SelectedItem = "BetterToken · Gemini";
+            picker.SelectedItem = "BetterToken";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal((int)ImageApiProvider.Automatic, FormatPicker(dialog).SelectedIndex);
+            Assert.Single(dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
+                control => control.Name == "ImageApiAdvanced").IsChecked = true;
+            FormatPicker(dialog).SelectedIndex = (int)ImageApiProvider.Gemini;
+            if (initialAddress.Length == 0)
+                Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
+                    field => field.Name == "ImageApiModelFamily").SelectedItem = "Nano Banana 3";
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
                 field => field.Name == "ImageGenerationApiUrl").Text);
@@ -66,14 +74,24 @@ public sealed partial class ImageConnectionTests
             var secondDialog = AiDialogs.SettingsDialog(owner, settings, service, page: 5);
             Dispatcher.UIThread.RunJobs();
             dialog = Assert.Single(owner.OwnedWindows);
-            Assert.Equal("BetterToken · Gemini", ProviderPicker(dialog).SelectedItem);
+            Assert.Equal("BetterToken", ProviderPicker(dialog).SelectedItem);
+            Assert.Equal((int)ImageApiProvider.Gemini, FormatPicker(dialog).SelectedIndex);
             dialog.Close(false);
             await secondDialog;
 
             var api = DirectImageApi.Parse(settings.ImageGenerationApiUrl, settings.ImageApiProvider);
             Assert.Equal(beforeApi.CredentialEndpoint, api.CredentialEndpoint);
             Assert.Equal(beforeApi.CatalogEndpoint, api.CatalogEndpoint);
-            var fields = new Dictionary<string, string[]> { ["supported_endpoint_types"] = ["openai-images", "gemini"] };
+            using var catalogClient = new HttpClient(new ImageRuntimeHandler((request, _) =>
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal("https://bettertoken.ai/v1/models", request.RequestUri!.AbsoluteUri);
+                Assert.Equal("Bearer " + key, request.Headers.Authorization?.ToString());
+                Assert.False(request.Headers.Contains("x-goog-api-key"));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    """{"data":[{"id":"nano-banana-3","supported_endpoint_types":["openai"]}]}""") });
+            }));
+            var fields = Assert.Single(await ImageApiCatalog.ReadAsync(api, key, token, catalogClient)).Parameters!;
             settings.ImageApiParameters[Assert.Single(settings.ImageApiConnections).CatalogScope(api.CredentialEndpoint)] = new() { [model] = fields };
 
             using var source = Pixels.NewColor(1024, 1024);
@@ -140,6 +158,9 @@ public sealed partial class ImageConnectionTests
             app.ApplyTheme(previousTheme);
             owner.Close();
         }
+
+        static ComboBox FormatPicker(Window dialog) =>
+            Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "ImageApiProvider");
 
         static ComboBox ProviderPicker(Window dialog) =>
             Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "ImageConnectionService");
