@@ -69,7 +69,7 @@ jobs:
 
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: dotnet test --configuration Release --no-build -m:1
+        run: dotnet test tests/Layka.App.Tests/Layka.App.Tests.csproj --configuration Release --no-build -m:1
 
       # Screenshots are how a UI regression is inspected without a display, so they are worth
       # keeping when something failed.
@@ -80,6 +80,33 @@ jobs:
           name: screenshots
           path: artifacts/screenshots/
           if-no-files-found: ignore
+
+  core-linux:
+    # Give the core suite its own runner so a shutdown in one suite leaves the other result available.
+    runs-on: ubuntu-22.04
+    env:
+      LAYKA_MODELS_DIR: ${{ github.workspace }}/src/Layka.Core/Models
+      LAYKA_TEST_NATIVE_SELECTION: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Fetch and verify subject models
+        run: bash scripts/models/fetch.sh --selection
+
+      - name: Install Linux libraries for MediaPipe
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2 libgl1
+
+      - name: Fetch native MediaPipe
+        run: bash scripts/models/fetch-mediapipe.sh linux-x64
+
+      - name: Test
+        run: dotnet test tests/Layka.Core.Tests/Layka.Core.Tests.csproj --configuration Release -m:1
 
   # The same suite on Windows, headless UI tests included. Layka is developed on Linux, so this is
   # the only place a path separator, a line ending or a platform folder is tested the other way round.
