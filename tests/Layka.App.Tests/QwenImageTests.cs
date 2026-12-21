@@ -487,7 +487,8 @@ public class QwenImageTests
             UserApiKeys.Write(target, "test replacement");
             Assert.Equal("test replacement", UserApiKeys.Read(target));
         }
-        catch (ApiKeyringUnavailableException) when (OperatingSystem.IsLinux() && !wrote)
+        catch (ApiKeyringUnavailableException) when (OperatingSystem.IsLinux() && !wrote
+            && Environment.GetEnvironmentVariable("LAYKA_TEST_REQUIRE_SECRET_SERVICE") != "1")
         {
             Assert.Null(UserApiKeys.Read(target));
             Assert.Null(UserApiKeys.ReadSession(target));

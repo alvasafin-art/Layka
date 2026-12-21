@@ -49,6 +49,24 @@ jobs:
           dotnet test tests/Layka.App.Tests/Layka.App.Tests.csproj --configuration Release --no-build -m:1
           --filter "FullyQualifiedName~DirectApi|FullyQualifiedName~User_credentials_roundtrip|FullyQualifiedName~Operations_and_model_files_show_every_compatible_weight"
 
+      - name: Verify persistence with Linux Secret Service
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libglib2.0-bin libsecret-tools
+          fixture="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          export XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config" XDG_RUNTIME_DIR="$fixture/runtime"
+          install -d -m 700 "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail <<'SESSION'
+          unset GNOME_KEYRING_CONTROL DISPLAY WAYLAND_DISPLAY
+          gnome-keyring-daemon --foreground --unlock --components=secrets < <(printf '%s' 'Layka CI test keyring') &
+          daemon=$!
+          trap 'kill "$daemon" 2>/dev/null || true; wait "$daemon" 2>/dev/null || true' EXIT
+          gdbus wait --session --timeout 15 org.freedesktop.secrets
+          LAYKA_TEST_REQUIRE_SECRET_SERVICE=1 dotnet test tests/Layka.App.Tests/Layka.App.Tests.csproj \
+            --configuration Release --no-build -m:1 --filter "FullyQualifiedName~User_credentials_roundtrip"
+          SESSION
+
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: dotnet test --configuration Release --no-build -m:1
