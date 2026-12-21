@@ -163,8 +163,14 @@ internal sealed class ConnectionModelCatalog
                     : Locale.Language == "ru" ? "Языковые модели" : "Language models", 15), toolbar), status, new ScrollViewer { MaxHeight = 240, Content = rows }, add)
             };
         }
-        endpoint.TextChanged += (_, _) => SelectEndpoint();
-        key.TextChanged += (_, _) => InvalidateCheck();
+        endpoint.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.TextProperty) SelectEndpoint();
+        };
+        key.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.TextProperty) InvalidateCheck();
+        };
         SelectEndpoint();
     }
 
@@ -318,13 +324,18 @@ internal sealed class ConnectionModelCatalog
 
     internal void SelectEndpoint()
     {
-        InvalidateCheck();
+        string? next = null;
         try
         {
             var endpoint = address().Credential;
-            current = catalogScope?.Invoke(endpoint) ?? endpoint.AbsoluteUri;
+            next = catalogScope?.Invoke(endpoint) ?? endpoint.AbsoluteUri;
         }
-        catch (FormatException) { current = null; }
+        catch (FormatException) { }
+        if (current != next)
+        {
+            current = next;
+            InvalidateCheck();
+        }
         fetch.IsEnabled = add.IsEnabled = reset.IsEnabled = current != null;
         Render();
     }

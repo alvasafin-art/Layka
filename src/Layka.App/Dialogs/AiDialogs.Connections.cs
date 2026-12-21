@@ -338,7 +338,18 @@ public static partial class AiDialogs
         {
             var edited = ConnectionDraft();
             var index = connections.FindIndex(item => item.Id == edited.Id);
-            if (index >= 0) connections[index] = edited;
+            if (index < 0) return;
+            var previous = connections[index];
+            if (previous.Address.Length > 0 && (previous.Address != edited.Address || previous.Provider != edited.Provider))
+            {
+                bool changed;
+                try { changed = previous.Api.Provider != edited.Api.Provider || previous.Api.CredentialEndpoint != edited.Api.CredentialEndpoint; }
+                catch (FormatException) { changed = true; }
+                if (changed)
+                    foreach (var task in operationConnections.Where(item => item.Value == edited.Id).Select(item => item.Key))
+                        modelOverrides[task] = "";
+            }
+            connections[index] = edited;
         }
 
         private string? DraftKey(ImageApiConnection connection, Uri endpoint)
@@ -1017,6 +1028,12 @@ public static partial class AiDialogs
             settings.ImageCodexReasoningEffort = draft.CodexReasoningEffort;
             settings.ImageRemoteCodexModel = draft.RemoteLanguageModel;
             settings.ImageRemoteCodexEffort = draft.RemoteReasoningEffort;
+            if (routes[AiTaskKind.GenerateImage] == ImageGenerationRoute.DirectApi &&
+                !operationConnections.ContainsKey(AiTaskKind.GenerateImage) && draft.ApiAddress.Length > 0 && draft.ApiModel.Length > 0)
+            {
+                operationConnections[AiTaskKind.GenerateImage] = activeConnection.Id;
+                modelOverrides[AiTaskKind.GenerateImage] = draft.ApiModel;
+            }
             settings.ImageOperationApiModels = new(modelOverrides);
             settings.ImageOperationApiConnections = new(operationConnections);
             settings.ImageApiConnections = connections.Where(item => item.Address.Length > 0).ToList();

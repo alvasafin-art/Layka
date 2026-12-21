@@ -39,8 +39,14 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal IReadOnlyDictionary<string, Dictionary<string, Dictionary<string, string[]>>> ModelParameters { get; init; } =
         new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>();
 
-    internal IReadOnlyDictionary<string, string[]>? AdvertisedParameters =>
-        ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model);
+    internal IReadOnlyDictionary<string, string[]>? AdvertisedParameters
+    {
+        get
+        {
+            try { return ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model); }
+            catch (FormatException) { return null; }
+        }
+    }
 
     internal ImageApiOptions Options => ImageApiOptions.For(Api.Provider, Model, AdvertisedParameters);
 
