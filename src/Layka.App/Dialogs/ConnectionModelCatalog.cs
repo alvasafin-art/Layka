@@ -465,11 +465,9 @@ internal sealed class ConnectionModelCatalog
         if (recommend != null) recommend.IsVisible = Recommendations().Length > 0;
         if (current == null) return;
         var entries = Entries();
-        var allowUpscalers = images && !compactSetup;
-        Grid CatalogRow(Control id, Control name, Control? remove = null, Control? upscale = null)
+        var showRoles = images && !compactSetup;
+        Grid CatalogRow(Control id, Control name, Control? remove = null)
         {
-            if (allowUpscalers)
-                return Columns("*,*", id, Columns("*,Auto,30", remove == null ? [name, upscale!] : [name, upscale!, remove]));
             if (!compactSetup)
                 return Columns("*,*", id, remove == null ? name : Columns("*,35", name, remove));
             var grid = Columns("*,*,26", remove == null ? [id, name] : [id, name, remove]);
@@ -477,7 +475,7 @@ internal sealed class ConnectionModelCatalog
             return grid;
         }
         rows.Children.Add(compactSetup ? CatalogRow(SetupLabel("Model ID", translate: false), SetupLabel("Display name"))
-            : CatalogRow(Caption("Model ID"), Caption("Display name"), upscale: allowUpscalers ? Caption(Locale.Language == "ru" ? "Назначение" : "Operation") : null));
+            : CatalogRow(Caption("Model ID"), Caption("Display name")));
         foreach (var row in entries)
         {
             var id = new TextBox { Text = row.Id };
@@ -499,17 +497,18 @@ internal sealed class ConnectionModelCatalog
                 remove.VerticalContentAlignment = VerticalAlignment.Center;
                 remove.VerticalAlignment = VerticalAlignment.Center;
             }
-            Control? upscale = null;
-            if (allowUpscalers)
+            Control? roleFields = null;
+            if (showRoles)
             {
                 var metadata = imageParameters.GetValueOrDefault(current)?.GetValueOrDefault(row.Id);
                 var roles = ImageApiModelPicker.RolePicker("CatalogRole", row.Roles,
                     role => imageApi != null ? ImageModelCapabilities.Supports(metadata, imageApi().Provider, role) : null,
                     selected => { row.Roles = selected; Changed?.Invoke(); });
-                upscale = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true
+                roleFields = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true
                     ? Ui.Column(3, roles, Caption(Locale.T("Model no longer listed. Choose another model."))) : roles;
             }
-            rows.Children.Add(CatalogRow(id, name, remove, upscale));
+            var fields = CatalogRow(id, name, remove);
+            rows.Children.Add(roleFields == null ? fields : Ui.Column(4, fields, roleFields));
         }
         Changed?.Invoke();
     }
