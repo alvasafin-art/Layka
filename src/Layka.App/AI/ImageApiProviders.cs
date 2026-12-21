@@ -4,9 +4,14 @@ internal static class ImageApiProviders
 {
     internal sealed record Preset(string Name, string Address, ImageApiProvider Provider, string Reference,
         string[] Generate, string[]? Edit = null, string[]? Parameters = null, bool CatalogMayBeAbsent = false,
-        string? ResultArray = null, string? ResultHost = null, bool InlineResult = false, bool FolderProject = false)
+        string? ResultArray = null, string? ResultHost = null, bool InlineResult = false, bool FolderProject = false,
+        ImageApiProvider? AlternateFormat = null, string? CatalogFamily = null, string? NanoBanana3Id = null,
+        string? GeminiRoot = null)
     {
         internal Uri BaseUri => new(Address);
+        internal ImageApiProvider InitialFormat => AlternateFormat.HasValue ? ImageApiProvider.Automatic : Provider;
+        internal bool Accepts(ImageApiProvider format) =>
+            format == Provider || format == AlternateFormat || format == ImageApiProvider.Automatic;
     }
 
     internal static readonly Preset[] Services =
@@ -25,7 +30,9 @@ internal static class ImageApiProviders
         new("BetterToken", "https://bettertoken.ai/v1", ImageApiProvider.OpenAiImages,
             "https://docs.bettertoken.ai/en/api-reference/nano-banana",
             ["nano-banana-3", "nano-banana-2.1", "nano-banana-2", "nano-banana-pro"],
-            ["nano-banana-3", "nano-banana-2.1", "nano-banana-2", "nano-banana-pro"], ["image_size", "aspect_ratio", "n"], InlineResult: true),
+            ["nano-banana-3", "nano-banana-2.1", "nano-banana-2", "nano-banana-pro"], ["image_size", "aspect_ratio", "n"], InlineResult: true,
+            AlternateFormat: ImageApiProvider.Gemini, CatalogFamily: "openai", NanoBanana3Id: "nano-banana-3",
+            GeminiRoot: "https://bettertoken.ai/v1beta"),
         new("Grok", "https://api.grok.com/v1", ImageApiProvider.OpenAiImages,
             "https://docs.grok.com/developers/rest-api-reference/inference/images",
             ["grok-imagine-image-2.0", "grok-imagine-image"], Parameters: ["aspect_ratio", "resolution", "n"], InlineResult: true),
@@ -61,6 +68,9 @@ internal static class ImageApiProviders
     internal static Preset? Match(Uri endpoint) => Services.FirstOrDefault(preset =>
         endpoint.AbsoluteUri.StartsWith(preset.Address + "/", StringComparison.Ordinal));
 
+    internal static Preset? ServiceAt(string? address, ImageApiProvider format) =>
+        Services.FirstOrDefault(p => p.Address == address?.Trim().TrimEnd('/') && p.Accepts(format));
+
     internal static string? Project(Preset? preset, string model)
     {
         if (preset?.FolderProject != true) return null;
@@ -75,7 +85,7 @@ internal static class ImageApiProviders
     internal static Dictionary<string, string[]>? Describe(DirectImageApi api, string model)
     {
         var preset = Match(api.CatalogEndpoint);
-        if (preset == null || preset.Provider != api.Provider) return null;
+        if (preset == null || !preset.Accepts(api.Provider)) return null;
         if (preset.Provider == ImageApiProvider.Polza && model == "topaz/image-upscale")
             return new()
             {
@@ -94,7 +104,7 @@ internal static class ImageApiProviders
         {
             fields[ImageApiCatalog.EndpointTypes] = ["openai-images", "gemini"];
             fields["image_size"] = ["1K", "2K", "4K"];
-            if (model == "nano-banana-3")
+            if (model == preset.NanoBanana3Id)
             {
                 fields[ImageApiCatalog.Operations] = ["generate", "edit", "remove_background"];
                 fields["background"] = ["auto", "opaque", "transparent"];

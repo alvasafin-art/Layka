@@ -73,8 +73,7 @@ internal sealed partial class AiSetupWizard
         new[] { (T("Совместимый с OpenAI", "OpenAI-compatible"), "", ImageApiProvider.OpenAiImages),
             (T("Совместимый с Gemini", "Gemini-compatible"), "", ImageApiProvider.Gemini),
             (T("Свой API", "Custom API"), "", ImageApiProvider.Automatic) }
-            .Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.Provider)))
-            .Append((DirectImageApi.BetterTokenGeminiLabel, DirectImageApi.BetterTokenGeminiAddress, ImageApiProvider.Gemini)).ToArray();
+            .Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.InitialFormat))).ToArray();
     private static readonly (string Provider, string Url, Entry Model)[] Samples =
     [
         ("OpenRouter", "https://openrouter.ai/api/v1", new("google/gemini-nano-banana-3", "Nano Banana 3", ImageModelRoles.Generate | ImageModelRoles.Edit)),
@@ -319,8 +318,8 @@ internal sealed partial class AiSetupWizard
         if (!demo)
         {
             var presets = ProviderChoices;
-            var selectedProvider = Array.FindIndex(presets, item => item.Url.Length > 0 && endpoint.TrimEnd('/') == item.Url &&
-                item.Provider == (providerOverride ?? imageConnection?.Provider ?? destination.ImageApiProvider));
+            var selectedService = ImageApiProviders.ServiceAt(endpoint, providerOverride ?? imageConnection?.Provider ?? destination.ImageApiProvider);
+            var selectedProvider = Array.FindIndex(presets, item => item.Url == selectedService?.Address);
             if (selectedProvider < 0) selectedProvider = (providerOverride ?? imageConnection?.Provider) switch
             {
                 ImageApiProvider.OpenAiImages => 0, ImageApiProvider.Gemini => 1, _ => 2
@@ -410,7 +409,7 @@ internal sealed partial class AiSetupWizard
             var loadedScope = ImageScope();
             string? ImageScope()
             {
-                try { return ImageApi().CredentialEndpoint.AbsoluteUri + "|" + ImageApi().Provider; }
+                try { return ImageApi().CredentialEndpoint.AbsoluteUri + "|" + ImageApi().CatalogProvider; }
                 catch (FormatException) { return null; }
             }
             async Task Discover(bool debounce)

@@ -1,33 +1,10 @@
 # Совместная проверка PR #3 и #4
 
-Исходники настройки — `aaf4300a4a59219a0d5c4b170ef7fd65da088849`. Рантайм из PR #4 — `155f3bf1cacc8577508d0fcbec493863202bb8c6`. Временный коммит проверки — `b705755ac9c38805536ab11cb5a77f14d383b550`. Он остался в локальной интеграционной копии. [PR #3](https://github.com/alvasafin-art/Layka/pull/3), [PR #4](https://github.com/alvasafin-art/Layka/pull/4).
+[PR #3](https://github.com/alvasafin-art/Layka/pull/3) содержит настройку и каталог. [PR #4](https://github.com/alvasafin-art/Layka/pull/4) основан на ветке #3 и содержит обе части. Для общей проверки используйте вершину `codex/layka-api-runtime`. Отдельный патч не нужен.
 
-Трёхстороннее объединение этих версий затрагивает общие части API, параметры и выбор моделей. Патч ниже восстанавливает проверенное дерево из результата `git merge-tree`. Применение проверено в отдельном индексе. Документация и патч в дальнейшем коммите PR #3 не входят в проверяемые исходники.
-
-Запустите из клона с двумя полученными ветками. Команды PowerShell создают отдельную временную рабочую копию. Скопируйте патч из ветки PR #3 до запуска.
+Сначала объединяйте #3 с сохранением истории коммитов, затем сверяйте базу #4 с main. После squash или rebase перепроверьте состав второго PR.
 
 ```powershell
-$setup = 'aaf4300a4a59219a0d5c4b170ef7fd65da088849'
-$runtime = '155f3bf1cacc8577508d0fcbec493863202bb8c6'
-$patch = (Resolve-Path docs/direct-image-integration.patch).Path
-git worktree add --detach ../layka-direct-api-review $setup
-Set-Location ../layka-direct-api-review
-git merge --no-commit --no-ff $runtime
-# Git обнаружит пересечения. Сверяем базовое дерево перед применением.
-$initial = (git merge-tree --write-tree $setup $runtime)[0]
-if ($initial -ne '425e00316145901f14f4046be615678a4f87fa10') {
-    throw "Unexpected merge tree $initial"
-}
-git read-tree $initial
-git apply --cached --unidiff-zero --check $patch
-if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
-git apply --cached --unidiff-zero $patch
-if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
-if ((git write-tree) -ne '9ad4439361f1d0ee88274fd655134f6e700eba58') {
-    throw 'Resolved tree differs from the tested tree'
-}
-git checkout-index --all --force
-git diff --cached --check
 dotnet build Layka.slnx
 dotnet test Layka.slnx --no-build -m:1
 ```

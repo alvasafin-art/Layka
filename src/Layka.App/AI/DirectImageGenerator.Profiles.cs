@@ -24,7 +24,8 @@ internal sealed partial record DirectImageGenerator
         {
             try
             {
-                var metadata = ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model);
+                var metadata = ImageApiCatalog.NormalizeEndpoints(Api, Model,
+                    ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model));
                 var defaults = ImageApiProviders.Describe(Api, Model);
                 if (defaults == null) return metadata;
                 if (metadata != null)

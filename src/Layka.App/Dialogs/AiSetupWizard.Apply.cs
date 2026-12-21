@@ -226,16 +226,19 @@ internal sealed partial class AiSetupWizard
         finally { if (!cancel.IsCancellationRequested) host.IsEnabled = actions.IsEnabled = left.IsEnabled = true; }
     }
 
-    private bool ReusingApi => imageConnection is { } existing && endpoint.Trim() == existing.Address &&
-        (providerOverride == null || providerOverride == existing.Provider);
+    private bool ReusingApi => imageConnection is { } existing &&
+        existing.CanReuse(endpoint.Trim(), providerOverride ?? existing.Provider);
     private readonly string newConnectionId = Guid.NewGuid().ToString("N");
     private ImageApiProvider? providerOverride;
     private DirectImageApi ImageApi() => DirectImageApi.Parse(endpoint.Trim(),
         providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic));
-    private ImageApiConnection ApiConnection() => new(ReusingApi ? imageConnection!.Id : newConnectionId,
-        string.IsNullOrWhiteSpace(apiName) ? ImageApi().CredentialEndpoint.IdnHost : apiName.Trim(), endpoint.Trim(),
-        providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic),
-        ReusingApi ? imageConnection!.ModelFamily : ImageModelFamily.Automatic, Legacy: ReusingApi && imageConnection!.Legacy);
+    private ImageApiConnection ApiConnection()
+    {
+        var name = string.IsNullOrWhiteSpace(apiName) ? ImageApi().CredentialEndpoint.IdnHost : apiName.Trim();
+        return ReusingApi
+            ? imageConnection!.WithEndpoint(endpoint.Trim(), providerOverride ?? imageConnection.Provider) with { Name = name }
+            : new(newConnectionId, name, endpoint.Trim(), providerOverride ?? ImageApiProvider.Automatic);
+    }
 
     private Dictionary<string, string?> ValidateApi()
     {

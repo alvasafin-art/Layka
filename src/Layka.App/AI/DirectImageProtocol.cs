@@ -27,12 +27,9 @@ internal static class DirectImageProtocols
     internal const string AdvertisedEndpoints = "supported_endpoint_types";
     internal const string Unsupported = "unsupported_image_parameters";
     internal const string MaskOutput = "mask_output";
-    private static readonly HashSet<string> BetterTokenNanoModels = new(StringComparer.Ordinal)
-        { "nano-banana-2", "nano-banana-2.1", "nano-banana-3", "nano-banana-pro" };
-
-    internal static bool IsBetterToken(DirectImageApi api) => api.Host == "bettertoken.ai";
+    internal static bool IsBetterToken(DirectImageApi api) => api.SharedService?.Name == "BetterToken";
     internal static bool IsBetterTokenNano(DirectImageApi api, string model) =>
-        IsBetterToken(api) && BetterTokenNanoModels.Contains(model);
+        IsBetterToken(api) && api.SharedService!.Generate.Contains(model, StringComparer.Ordinal);
 
     internal static bool Denied(IReadOnlyDictionary<string, string[]>? fields, string key) =>
         fields?.GetValueOrDefault(Unsupported)?.Contains(key, StringComparer.OrdinalIgnoreCase) == true ||
@@ -60,7 +57,7 @@ internal static class DirectImageProtocols
         var acceptsInput = !Denied(advertised, "image_input");
         var references = !Denied(advertised, "input_references") && !Denied(advertised, "image[]");
         var betterNano = IsBetterTokenNano(api, model);
-        var betterNb3 = betterNano && model == "nano-banana-3";
+        var betterNb3 = betterNano && model == api.SharedService?.NanoBanana3Id;
         var googleNb3 = GeminiImageProfile.IsNanoBanana3Model(model);
         var candidates = new List<DirectImageContract>();
         var declared = advertised?.GetValueOrDefault(AdvertisedEndpoints)?.Select(Parse)
