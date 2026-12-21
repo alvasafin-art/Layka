@@ -54,7 +54,10 @@ dotnet test Layka.slnx -m:1 --filter 'FullyQualifiedName~DirectImageEditTests|Fu
 | Сценарий | Graphite | Light Neutral |
 | --- | --- | --- |
 | Асимметричная мягкая маска | [До, RU · RGB8](direct-image-runtime/api-runtime-ru-Classic-before.png) · [После](direct-image-runtime/api-runtime-ru-Classic-after.png) | [До, EN · RGB16](direct-image-runtime/api-runtime-en-LightNeutral-before.png) · [После](direct-image-runtime/api-runtime-en-LightNeutral-after.png) |
+| Нижняя панель ИИ | [Авто, RU](direct-image-runtime/api-runtime-ru-Classic-toolbar.png) · [Предупреждение при 4K](direct-image-runtime/api-runtime-ru-Classic-blocked.png) | [Авто, EN](direct-image-runtime/api-runtime-en-LightNeutral-toolbar.png) · [Предупреждение при 4K](direct-image-runtime/api-runtime-en-LightNeutral-blocked.png) |
 | Очередь / ошибка | [Очередь, EN](direct-image-runtime/api-runtime-en-Classic-queue.png) · [HTTP 402](direct-image-runtime/api-runtime-en-Classic-error.png) | [Очередь, RU](direct-image-runtime/api-runtime-ru-LightNeutral-queue.png) · [HTTP 402](direct-image-runtime/api-runtime-ru-LightNeutral-error.png) |
+
+При несовместимом разрешении для нативной маски Layka показывает предупреждение над холстом и блокирует запуск до отправки запроса. В параметрах генерации выберите «Авто», 1K или 2K. При совместимых настройках панель сохраняет обычную высоту.
 
 ### Обезличенные примеры запросов
 
