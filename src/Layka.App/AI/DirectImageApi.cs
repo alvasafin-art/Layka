@@ -51,19 +51,21 @@ internal sealed class DirectImageApi
             || uri.Scheme == "http" && !uri.IsLoopback || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
             throw new FormatException("Enter an HTTPS image API address, or an HTTP loopback address, without credentials or query parameters.");
         var path = uri.AbsolutePath.TrimEnd('/');
-        var format = provider != ImageApiProvider.Automatic ? provider : GeminiImageProfile.IsNativeAddress(uri)
+        var nativeModelPath = path.LastIndexOf("/models/", StringComparison.Ordinal);
+        var isGenerateContent = nativeModelPath >= 0 && path.EndsWith(":generateContent", StringComparison.Ordinal);
+        var format = provider != ImageApiProvider.Automatic ? provider : GeminiImageProfile.IsNativeAddress(uri) || isGenerateContent
             ? ImageApiProvider.Gemini : uri.IdnHost.Equals("polza.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/media", StringComparison.OrdinalIgnoreCase)
                 ? ImageApiProvider.Polza : uri.IdnHost.Equals("openrouter.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/images", StringComparison.OrdinalIgnoreCase)
                     ? ImageApiProvider.OpenRouter : ImageApiProvider.OpenAiImages;
         if (format == ImageApiProvider.Gemini)
         {
+            if (isGenerateContent) path = path[..nativeModelPath];
             foreach (var suffix in new[] { "/interactions", "/models" })
                 if (path.EndsWith(suffix, StringComparison.Ordinal)) path = path[..^suffix.Length];
-            if (GeminiImageProfile.IsHost(uri)) path = "/v1beta";
-            else if (path.Split('/').LastOrDefault() is not ("v1" or "v1beta")) path += "/v1beta";
+            if (path.Split('/').LastOrDefault() is not ("v1" or "v1beta")) path += "/v1beta";
             return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + path), format);
         }
-        foreach (var suffix in new[] { GenerationPath, EditPath, "/images", "/media", "/chat/completions" })
+        foreach (var suffix in new[] { GenerationPath, EditPath, "/images/models", "/images", "/media", "/chat/completions", "/models" })
         {
             if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
             path = path[..^suffix.Length];
@@ -164,7 +166,8 @@ internal sealed class DirectImageApi
             input["model"] = model;
             if (advertised == null || advertised.ContainsKey("n")) input["n"] = 1;
             if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
-            else if (advertised == null || advertised.ContainsKey("output_format")) input["output_format"] = "png";
+            else if (!input.ContainsKey("output_format") && (advertised == null || advertised.ContainsKey("output_format")))
+                input["output_format"] = "png";
             return JsonContent.Create(input);
         }
 
@@ -172,7 +175,8 @@ internal sealed class DirectImageApi
         form.Add(new StringContent(model), "model");
         foreach (var (field, value) in input)
             if (value?.GetValue<string>() is { } text) form.Add(new StringContent(text), field);
-        if (advertised == null || advertised.ContainsKey("output_format")) form.Add(new StringContent("png"), "output_format");
+        if (!input.ContainsKey("output_format") && (advertised == null || advertised.ContainsKey("output_format")))
+            form.Add(new StringContent("png"), "output_format");
         for (var i = 0; i < files.Images.Count; i++)
             AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");
         if (files.Mask != null) AddPng(files.Mask, "mask", "mask.png");

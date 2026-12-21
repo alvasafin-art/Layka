@@ -59,7 +59,7 @@ internal static class DirectImageUtilities
         else if (connection.UsesConfiguredUpscaler)
         {
             var api = connection.Api;
-            var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint)
+            var key = connection.ConnectionKey(api.CredentialEndpoint)
                 ?? throw new InvalidOperationException("Add the image API key in Connections.");
             result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress);
         }
@@ -79,10 +79,10 @@ internal static class DirectImageUtilities
                 string.IsNullOrWhiteSpace(connection.UtilityModel) ? ["i", "-om", input, output]
                     : ["i", "-m", connection.UtilityModel, "-om", input, output], token)
             : connection.UsesConfiguredCutout
-                ? await connection.Api.GenerateAsync(DirectImageGenerator.ReadKey(connection.Api.CredentialEndpoint)
-                    ?? throw new InvalidOperationException("Enter an image API key."), connection.Model,
+                ? await connection.GenerateAsync(
                     "Remove the background. Return the original subject on transparent pixels at the exact original dimensions, without moving or rescaling it.",
-                    source.Width, source.Height, new DirectImageFiles([png]), token, progress: progress)
+                    source.Width, source.Height, token, files: new DirectImageFiles([png]), edit: true, progress: progress,
+                    settings: new Dictionary<string, object?> { [GeminiImageProfile.BackgroundSetting] = "transparent" })
             : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token, progress);
         if (Math.Abs((double)result.Width / result.Height / ((double)source.Width / source.Height) - 1) > 0.025)
             throw new InvalidDataException("The segmentation model returned a mask with a different aspect ratio.");

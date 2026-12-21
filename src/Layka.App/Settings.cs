@@ -194,6 +194,9 @@ public sealed class Settings
     public string ImageCodexLanguageModel { get; set; } = "";
     public string ImageCodexReasoningEffort { get; set; } = "default";
     public Dictionary<Layka.AI.AiTaskKind, string> ImageOperationApiModels { get; set; } = [];
+    public Dictionary<Layka.AI.AiTaskKind, string> ImageOperationApiConnections { get; set; } = [];
+    public List<AI.ImageApiConnection> ImageApiConnections { get; set; } = [];
+    public bool ImageApiConnectionsConfigured { get; set; }
     public Dictionary<string, Dictionary<string, string>> ImageApiCatalogs { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiGenerationOnly { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiCutouts { get; set; } = [];
@@ -320,6 +323,8 @@ public sealed class Settings
     public bool AssistantApplyEdits { get; set; } = true;
     [System.Text.Json.Serialization.JsonIgnore]
     public string AssistantApiKey { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Uri? AssistantApiKeyEndpoint { get; set; }
 
     /// <summary>Whether the MCP server runs, so an AI agent can drive the editor. Off until someone switches it on.</summary>
     public bool AllowAiControl { get; set; }
@@ -378,6 +383,8 @@ public sealed class Settings
         else if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
         if (!Enum.IsDefined(value.SceneLightModel)) value.SceneLightModel = SceneLightNormalModel.Metric3D;
         value.ImageOperationApiModels ??= [];
+        value.ImageOperationApiConnections ??= [];
+        value.ImageApiConnections ??= [];
         value.ImageApiCatalogs ??= [];
         value.ImageApiParameters ??= [];
         value.ImageApiGenerationOnly ??= [];
@@ -603,6 +610,8 @@ public sealed record AiOperationSettings
     public string ApiResolution { get; init; } = "auto";
     public string ApiImageQuality { get; init; } = "auto";
     public string ApiReasoning { get; init; } = "auto";
+    public string ApiAspect { get; init; } = "auto";
+    public string ApiOutputFormat { get; init; } = "auto";
     public bool GeminiWebSearch { get; init; }
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";

@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         var current = ConfiguredPanelChoice(task);
         // Object Selection has its own route selector. An unavailable route must stay visible
         // so the user can reconnect or explicitly choose the local option.
-        if (task == AiTaskKind.ObjectSelection) return current;
+        if (task == AiTaskKind.ObjectSelection || current?.Direct is { Route: ImageGenerationRoute.DirectApi }) return current;
         var explicitChoice = modelDrafts.ContainsKey(task) || settings.HasExplicitImageModel(task);
         return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, explicitChoice) ?? current;
     }
@@ -63,7 +63,8 @@ public sealed partial class MainWindow
         {
             var direct = DirectImageGenerator.For(settings, task);
             return ImageOperationModels.DirectChoice(direct,
-                ImageOperationModels.ApiCatalog(settings).GetValueOrDefault(direct.Model) ?? "", settings.ImageApiDisplayName);
+                ImageOperationModels.ApiCatalog(settings, direct).GetValueOrDefault(direct.Model) ?? "",
+                direct.Connection?.Name ?? settings.ImageApiDisplayName);
         }
         return ImageOperationModels.ComfyDefault(aiTasks.Engines, task, aiTasks.EngineFor(task),
             settings.ComfyModelsFor(settings.ComfyServerUrl), settings.Workflows,
@@ -76,7 +77,7 @@ public sealed partial class MainWindow
     {
         engine ??= PanelEngine(task);
         if (DirectImageFor(task) is { Route: ImageGenerationRoute.DirectApi } direct && direct.Id == engine?.Id)
-            return settings.OperationFor(direct.OptionsProfileId, task, fallbackEngine: direct.Id);
+            return settings.OperationFor(direct.OptionsProfileId, task, fallbackEngine: direct.Connection is { Legacy: false } ? null : direct.Id);
         return settings.OperationFor(engine?.Id, task, engine?.PaidApi == true);
     }
     private Button aiTaskMenuButton = null!;
@@ -577,27 +578,20 @@ public sealed partial class MainWindow
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
         var selected = ConfiguredPanelChoice(task);
         var direct = DirectImageGenerator.For(settings, task) with { Route = ImageGenerationRoute.DirectApi };
-        bool comfyConfigured, credits, apiEnabled;
+        bool comfyConfigured, credits;
         try { _ = ComfyServerAddress.Parse(settings.ComfyServerUrl); comfyConfigured = true; }
         catch (FormatException) { comfyConfigured = false; }
         try { credits = !string.IsNullOrWhiteSpace(aiTasks.Credential); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { credits = false; }
-        try
-        {
-            apiEnabled = !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(direct.Api.CredentialEndpoint));
-        }
-        catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        { apiEnabled = false; }
         var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
             (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
         var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
         var choices = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
             settings.Workflows, settings, connected, credits,
-            ImageOperationModels.DirectChoices(direct, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
-                settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings),
+            ImageOperationModels.ConfiguredDirectChoices(settings, direct,
                 localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
-                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog), cutouts: ImageOperationModels.ApiCutouts(settings)), selected);
+                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected);
         // Keep the selected NB3 route actionable so launch can report the live provider check.
         if (selected != null && ChecksNanoBananaAtLaunch(task, selected) &&
             !choices.Any(choice => choice.SelectionKey == selected.SelectionKey))
@@ -1291,6 +1285,8 @@ public sealed partial class MainWindow
                 [ImageApiOptions.ResolutionSetting] = profile.ApiResolution,
                 [ImageApiOptions.QualitySetting] = profile.ApiImageQuality,
                 [ImageApiOptions.ReasoningSetting] = profile.ApiReasoning,
+                [ImageApiOptions.AspectSetting] = profile.ApiAspect,
+                [ImageApiOptions.FormatSetting] = profile.ApiOutputFormat,
                 [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode,
                 [GeminiImageProfile.BackgroundSetting] = profile.NanoBananaBackground,
                 [GeminiImageProfile.WebSearchSetting] = profile.GeminiWebSearch,

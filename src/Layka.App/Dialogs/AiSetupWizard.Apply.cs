@@ -110,15 +110,18 @@ internal sealed partial class AiSetupWizard
         this.back = back;
         draft = new Settings { ImageGenerationCodexPath = settings.ImageGenerationCodexPath };
         address = settings.ComfyServerUrl;
-        if (!string.IsNullOrWhiteSpace(settings.ImageGenerationApiUrl))
+        imageConnection = ImageApiConnection.For(settings, AiTaskKind.GenerateImage);
+        if (imageConnection != null)
         {
-            endpoint = settings.ImageGenerationApiUrl;
-            apiName = settings.ImageApiDisplayName;
-            var generation = ImageOperationModels.GenerationOnly(settings);
-            var upscalers = ImageOperationModels.ApiUpscalers(settings);
-            foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings))
+            endpoint = imageConnection.Address;
+            apiName = imageConnection.Name;
+            var generator = DirectImageGenerator.From(settings).OnConnection(imageConnection);
+            var generation = ImageOperationModels.GenerationOnly(settings, generator);
+            var upscalers = ImageOperationModels.ApiUpscalers(settings, generator);
+            var cutouts = ImageOperationModels.ApiCutouts(settings, generator);
+            foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings, generator))
                 entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name,
-                    ImageOperationModels.ApiCutouts(settings)?.Contains(id) == true ? 3 : upscalers?.Contains(id) == true ? 2 : generation?.Contains(id) == true ? 1 : 0));
+                    generation?.Contains(id) == true ? 1 : 0, upscalers?.Contains(id) == true, cutouts?.Contains(id) == true));
             if (entries.Count == 0 && !string.IsNullOrWhiteSpace(settings.ImageGenerationApiModel))
                 entries.Add(new Entry(settings.ImageGenerationApiModel, settings.ImageGenerationApiModel, 0));
             if (settings.EffectiveEnhancerProvider() == "direct")
@@ -214,16 +217,22 @@ internal sealed partial class AiSetupWizard
         finally { if (!cancel.IsCancellationRequested) host.IsEnabled = actions.IsEnabled = left.IsEnabled = true; }
     }
 
-    private bool ReusingApi => endpoint.Trim() == destination.ImageGenerationApiUrl && !string.IsNullOrWhiteSpace(endpoint);
+    private bool ReusingApi => imageConnection is { } existing && endpoint.Trim() == existing.Address &&
+        (providerOverride == null || providerOverride == existing.Provider);
+    private readonly string newConnectionId = Guid.NewGuid().ToString("N");
     private ImageApiProvider? providerOverride;
     private DirectImageApi ImageApi() => DirectImageApi.Parse(endpoint.Trim(),
-        providerOverride ?? (ReusingApi ? destination.ImageApiProvider : ImageApiProvider.Automatic));
+        providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic));
+    private ImageApiConnection ApiConnection() => new(ReusingApi ? imageConnection!.Id : newConnectionId,
+        string.IsNullOrWhiteSpace(apiName) ? ImageApi().CredentialEndpoint.IdnHost : apiName.Trim(), endpoint.Trim(),
+        providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic),
+        ReusingApi ? imageConnection!.ModelFamily : ImageModelFamily.Automatic, Legacy: ReusingApi && imageConnection!.Legacy);
 
     private Dictionary<string, string?> ValidateApi()
     {
         if (editingEntry) throw new FormatException(T("Сохраните модель или отмените правку.", "Save or cancel the model edit."));
-        if (string.IsNullOrWhiteSpace(apiName) || entries.Count == 0)
-            throw new FormatException(T("Введите название и ключ сервиса. Добавьте модель по ID.", "Enter the service name and key and add a model by ID."));
+        if (entries.Count == 0)
+            throw new FormatException(T("Обновите каталог или добавьте модель по ID.", "Refresh the catalog or add a model by ID."));
         var changes = new Dictionary<string, string?>();
         void Credential(string type, Uri uri, string value, bool sameEndpoint)
         {
@@ -232,7 +241,14 @@ internal sealed partial class AiSetupWizard
             else if (!sameEndpoint || !Settings.Persist || string.IsNullOrWhiteSpace(UserApiKeys.Read(target)))
                 throw new FormatException(T("Введите ключ API.", "Enter an API key."));
         }
-        Credential("ImageApi", ImageApi().CredentialEndpoint, apiKey, ReusingApi);
+        var connection = ApiConnection();
+        var endpoint = connection.Api.CredentialEndpoint;
+        if (apiKey.Trim() is { Length: > 0 } imageKey)
+        {
+            if (!sessionImageKey) changes[connection.KeyTarget(endpoint)] = imageKey;
+        }
+        else if (string.IsNullOrWhiteSpace(connection.ReadKey(endpoint)))
+            throw new FormatException(T("Введите ключ API.", "Enter an API key."));
         if (enhancePrompts)
         {
             if (!TextConfigured)
@@ -319,6 +335,11 @@ internal sealed partial class AiSetupWizard
     private void CommitChoices(Dictionary<string, string?> credentials)
     {
         if (Settings.Persist) UserApiKeys.Apply(credentials);
+        if (source == "api" && sessionImageKey && apiKey.Trim() is { Length: > 0 } imageKey)
+        {
+            var connection = ApiConnection();
+            UserApiKeys.WriteSession(connection.KeyTarget(connection.Api.CredentialEndpoint), imageKey);
+        }
         ApplyChoices();
     }
 
@@ -334,6 +355,9 @@ internal sealed partial class AiSetupWizard
         if (source == "api")
         {
             var api = ImageApi();
+            var connection = ApiConnection();
+            s.ImageApiConnections = ImageApiConnection.All(s).Where(item => item.Id != connection.Id).Append(connection).ToList();
+            s.ImageApiConnectionsConfigured = true;
             if (!ReusingApi || providerOverride.HasValue)
             {
                 s.ImageApiProvider = api.Provider;
@@ -342,11 +366,19 @@ internal sealed partial class AiSetupWizard
             s.ImageGenerationApiUrl = endpoint.Trim();
             s.ImageGenerationApiModel = "";
             s.ImageApiDisplayName = apiName.Trim();
-            var scope = api.CredentialEndpoint.AbsoluteUri;
+            var scope = connection.CatalogScope(api.CredentialEndpoint);
             s.ImageApiCatalogs[scope] = entries.ToDictionary(e => e.Id, e => e.Name);
-            s.ImageApiGenerationOnly[scope] = entries.Where(e => e.Role == 1).Select(e => e.Id).ToHashSet();
-            s.ImageApiCutouts[scope] = entries.Where(e => e.Role == 3).Select(e => e.Id).ToHashSet();
-            s.ImageApiUpscalers[scope] = entries.Where(e => e.Role == 2).Select(e => e.Id).ToHashSet();
+            s.ImageApiGenerationOnly[scope] = entries.Where(e => !e.Edits && e.Generates).Select(e => e.Id).ToHashSet();
+            s.ImageApiCutouts[scope] = entries.Where(e => e.RemovesBackground).Select(e => e.Id).ToHashSet();
+            s.ImageApiUpscalers[scope] = entries.Where(e => e.Scales).Select(e => e.Id).ToHashSet();
+            if (!s.ImageApiParameters.TryGetValue(scope, out var parameters)) s.ImageApiParameters[scope] = parameters = [];
+            if (!s.ImageApiRates.TryGetValue(scope, out var rates)) s.ImageApiRates[scope] = rates = [];
+            foreach (var entry in entries)
+            {
+                if (discoveredImages.GetValueOrDefault(entry.Id) is not { } model) continue;
+                if (model.Parameters != null) parameters[entry.Id] = model.Parameters;
+                if (model.Rate is { } rate) rates[entry.Id] = rate;
+            }
             if (TextConfigured)
             {
                 s.EnhancerProvider = "direct";
@@ -367,22 +399,22 @@ internal sealed partial class AiSetupWizard
             if (task == AiTaskKind.ObjectSelection && source != "api") continue;
             if (source == "api")
             {
-                var native = entries.FirstOrDefault(e => e.Role == 0 &&
-                    (DirectImageGenerator.From(s) with { Route = ImageGenerationRoute.DirectApi, ApiModel = e.Id }).HasGeminiProfile);
+                var connection = ApiConnection();
                 var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
-                var entry = task == AiTaskKind.ObjectSelection ? entries.FirstOrDefault(e => e.Role == 3) :
-                    GeminiImageProfile.IsLayered(task) ? native :
-                    task == AiTaskKind.Upscale ? native ?? entries.FirstOrDefault(e => e.Role == 2) :
-                    entries.Where(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1)
-                        .OrderByDescending(e => e.Id == prior)
-                        .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();
-                if (entry == null)
-                {
-                    s.ImageOperationApiModels.Remove(task);
-                    if (s.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
-                        s.ImageOperationRoutes[task] = task == AiTaskKind.ObjectSelection ? ImageGenerationRoute.BuiltIn : ImageGenerationRoute.ComfyWorkflow;
-                    continue;
-                }
+                if (s.ImageOperationApiConnections.TryGetValue(task, out var assigned) && assigned != connection.Id) continue;
+                var entry = entries.Where(e => task switch
+                    {
+                        AiTaskKind.ObjectSelection => e.RemovesBackground,
+                        AiTaskKind.Upscale => e.Scales,
+                        AiTaskKind.GenerateImage => e.Generates,
+                        _ when GeminiImageProfile.IsLayered(task) => e.Edits &&
+                            (DirectImageGenerator.From(s).OnConnection(connection) with
+                                { Route = ImageGenerationRoute.DirectApi, ApiModel = e.Id }).HasGeminiProfile,
+                        _ => e.Edits
+                    }).OrderByDescending(e => e.Id == prior)
+                    .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();
+                if (entry == null) continue;
+                s.ImageOperationApiConnections[task] = connection.Id;
                 s.ImageOperationApiModels[task] = entry.Id;
                 if (task == AiTaskKind.GenerateImage) s.ImageGenerationApiModel = entry.Id;
                 s.ImageOperationRoutes[task] = ImageGenerationRoute.DirectApi;

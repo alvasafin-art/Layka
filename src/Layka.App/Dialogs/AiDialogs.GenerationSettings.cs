@@ -72,6 +72,8 @@ public static partial class AiDialogs
         var apiResolution = profile.ApiResolution;
         var apiQuality = profile.ApiImageQuality;
         var apiReasoning = profile.ApiReasoning;
+        var apiAspect = profile.ApiAspect;
+        var apiFormat = profile.ApiOutputFormat;
         var maskMode = profile.NanoBananaMaskMode;
         var magicPrompt = profile.IdeogramMagicPrompt;
         var webSearch = profile.GeminiWebSearch;
@@ -106,6 +108,9 @@ public static partial class AiDialogs
                     AddApiOptions("Resolution", api.ResolutionChoices, apiResolution, value => apiResolution = value);
             }
             AddApiOptions("Quality", api.Choices("quality"), apiQuality, value => apiQuality = value);
+            if (api.ResolutionField != "size")
+                AddApiOptions("Aspect ratio", api.Choices("aspect_ratio"), apiAspect, value => apiAspect = value);
+            AddApiOptions("Output format", api.Choices("output_format"), apiFormat, value => apiFormat = value);
             AddApiOptions("Background", api.Choices("background"), background, value => background = value);
             if (api.ReasoningField is { } reason)
             {
@@ -183,6 +188,7 @@ public static partial class AiDialogs
             IdeogramMagicPrompt = magicPrompt,
             NanoBananaBackground = background, GeminiWebSearch = webSearch, GeminiImageSearch = imageSearch,
             ApiResolution = apiResolution, ApiImageQuality = apiQuality, ApiReasoning = apiReasoning,
+            ApiAspect = apiAspect, ApiOutputFormat = apiFormat,
             Loras = supportsLoras ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
         return sections;

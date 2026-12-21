@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Layka.AI;
+using Layka.App.AI;
 
 namespace Layka.App.Assistant;
 
@@ -185,13 +186,18 @@ public sealed class ChatCompletionAssistantProvider(Settings settings, bool loca
             || !string.IsNullOrEmpty(address.UserInfo) || !string.IsNullOrEmpty(address.Query) || !string.IsNullOrEmpty(address.Fragment))
             throw new FormatException("Enter an HTTP API base URL or full chat/completions URL without credentials or query parameters.");
         var path = address.AbsolutePath.TrimEnd('/');
-        if (path.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)) return address;
+        if (path.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            return new Uri(address.GetLeftPart(UriPartial.Authority) + path);
         return new Uri(address.GetLeftPart(UriPartial.Authority) + (path.Length == 0 ? "/v1" : path) + "/chat/completions");
     }
 
     public async Task<AssistantPlan> PlanAsync(AssistantRequest request, CancellationToken cancellationToken = default)
     {
-        using var ownedClient = transport == null ? new HttpClient(new HttpClientHandler { UseProxy = !Endpoint(local ? settings.AssistantServerUrl : settings.AssistantApiUrl).IsLoopback }) { Timeout = TimeSpan.FromMinutes(20) } : null;
+        using var ownedClient = transport == null ? new HttpClient(new HttpClientHandler
+        {
+            UseProxy = !Endpoint(local ? settings.AssistantServerUrl : settings.AssistantApiUrl).IsLoopback,
+            AllowAutoRedirect = false
+        }) { Timeout = TimeSpan.FromMinutes(20) } : null;
         if (request.ScriptOnly && !request.AllowAuthoringReads) request = request with { Tools = [], ToolMessages = [] };
         var client = transport ?? ownedClient!;
         var replyTokens = Math.Clamp(settings.AssistantMaxTokens, 256, 32768);
@@ -353,7 +359,10 @@ public sealed class ChatCompletionAssistantProvider(Settings settings, bool loca
         var endpoint = Endpoint(local ? settings.AssistantServerUrl : settings.AssistantApiUrl);
         if (!local && string.IsNullOrWhiteSpace(settings.AssistantApiModel)) throw new InvalidOperationException("Choose the model name in Assistant Settings.");
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(payload) };
-        var key = local ? "" : settings.AssistantApiKey;
+        var key = local || settings.AssistantApiKeyEndpoint != null && settings.AssistantApiKeyEndpoint != endpoint
+            ? "" : settings.AssistantApiKey;
+        if (!local && string.IsNullOrWhiteSpace(key) && Settings.Persist)
+            key = UserApiKeys.Read(UserApiKeys.Target("Assistant", endpoint)) ?? "";
         if (string.IsNullOrWhiteSpace(key) && !local && !string.IsNullOrWhiteSpace(settings.AssistantApiKeyEnvironment))
             key = Environment.GetEnvironmentVariable(settings.AssistantApiKeyEnvironment) ?? "";
         if (!string.IsNullOrWhiteSpace(key)) httpRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);

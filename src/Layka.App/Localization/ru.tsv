@@ -3720,3 +3720,19 @@ Support is voluntary and does not affect access to features.	Поддержка 
 A layer-based image editor for compositing and retouching.	Редактор изображений со слоями для композитинга и ретуши.
 Replace existing project?	Заменить существующий проект?
 A project already exists at {0}.	Проект по пути {0} уже существует.
+Catalog verified. Image models found: {0}.	Каталог проверен. Графических моделей: {0}.
+No image models found. Add a model by ID.	Графические модели не найдены. Добавьте модель по ID.
+This API has no model catalog. Add a model by ID.	Сервис не предоставляет каталог. Добавьте модель по ID.
+The API rate-limited the catalog. Try again later.	Сервис ограничил запросы к каталогу. Повторите позже.
+The API key contains invalid characters. Paste the key again.	В ключе есть недопустимые символы. Вставьте ключ заново.
+The selected API connection is disabled or was removed. Choose a connection in AI Settings.	Выбранное подключение отключено или удалено. Выберите подключение в настройках ИИ.
+Choose a Gemini model that supports image output.	Выберите модель Gemini с выводом изображений.
+Save key in the system keyring	Сохранить ключ в системном хранилище
+New keys last for this session unless saved. On Linux, saving requires an unlocked Secret Service keyring.	Новый ключ действует до закрытия Layka. Для сохранения в Linux разблокируйте системное хранилище Secret Service.
+The system keyring is unavailable. Unlock it or use a session key.	Системное хранилище недоступно. Разблокируйте его или оставьте ключ на сеанс.
+Session key	Ключ на сеанс
+Enable connection	Включить подключение
+Add connection	Добавить подключение
+New connection	Новое подключение
+Delete connection	Удалить подключение
+Assign models on the Operations page.	Назначьте модели на странице «Операции».

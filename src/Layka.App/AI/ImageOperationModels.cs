@@ -30,6 +30,7 @@ internal static class ImageOperationModels
         ImageModelChoice? current, bool explicitChoice)
     {
         var saved = options.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
+        if (current is { Route: ImageGenerationRoute.DirectApi } && explicitChoice) return saved ?? current;
         if ((explicitChoice && saved != null) || IsUtility(task)) return saved ?? options.FirstOrDefault();
         return options.OrderBy(DefaultPriority)
             .ThenByDescending(choice => choice.SelectionKey == saved?.SelectionKey).FirstOrDefault();
@@ -88,25 +89,51 @@ internal static class ImageOperationModels
         return new(name, name, new EngineProfile { Id = "built-in-selection", DisplayName = name }, Connection: "Built-in", BuiltIn: true);
     }
 
-    internal static Dictionary<string, string> ApiCatalog(Settings settings)
-        => ApiScope(settings) is { } scope ? settings.ImageApiCatalogs.GetValueOrDefault(scope) ?? [] : [];
+    internal static Dictionary<string, string> ApiCatalog(Settings settings, DirectImageGenerator? generator = null)
+        => ApiScope(settings, generator) is { } scope ? settings.ImageApiCatalogs.GetValueOrDefault(scope) ?? [] : [];
 
-    internal static IReadOnlySet<string>? GenerationOnly(Settings settings) =>
-        ApiScope(settings) is { } scope ? settings.ImageApiGenerationOnly.GetValueOrDefault(scope) : null;
+    internal static IReadOnlySet<string>? GenerationOnly(Settings settings, DirectImageGenerator? generator = null) =>
+        ApiScope(settings, generator) is { } scope ? settings.ImageApiGenerationOnly.GetValueOrDefault(scope) : null;
 
-    internal static IReadOnlySet<string>? ApiCutouts(Settings settings) =>
-        ApiScope(settings) is { } scope ? settings.ImageApiCutouts.GetValueOrDefault(scope) : null;
+    internal static IReadOnlySet<string>? ApiCutouts(Settings settings, DirectImageGenerator? generator = null) =>
+        ApiScope(settings, generator) is { } scope ? settings.ImageApiCutouts.GetValueOrDefault(scope) : null;
 
-    internal static IReadOnlySet<string>? ApiUpscalers(Settings settings) =>
-        ApiScope(settings) is { } scope ? settings.ImageApiUpscalers.GetValueOrDefault(scope) : null;
+    internal static IReadOnlySet<string>? ApiUpscalers(Settings settings, DirectImageGenerator? generator = null) =>
+        ApiScope(settings, generator) is { } scope ? settings.ImageApiUpscalers.GetValueOrDefault(scope) : null;
 
     internal static ImageApiRate? ApiRate(Settings settings, DirectImageGenerator generator) =>
-        ApiScope(settings) is { } scope ? settings.ImageApiRates.GetValueOrDefault(scope)?.GetValueOrDefault(generator.Model) : null;
+        ApiScope(settings, generator) is { } scope ? settings.ImageApiRates.GetValueOrDefault(scope)?.GetValueOrDefault(generator.Model) : null;
 
-    private static string? ApiScope(Settings settings)
+    private static string? ApiScope(Settings settings, DirectImageGenerator? generator)
     {
-        try { return DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri; }
+        try { return (generator ?? DirectImageGenerator.For(settings, AiTaskKind.GenerateImage)).CatalogScope; }
         catch (FormatException) { return null; }
+    }
+
+    internal static IEnumerable<ImageModelChoice> ConfiguredDirectChoices(Settings settings, DirectImageGenerator draft,
+        bool localConfigured, bool remoteReady)
+    {
+        // Legacy standalone utilities still have their individual key slots.
+        foreach (var choice in DirectChoices(draft with { Connection = null, MissingConnection = false, ApiModel = "" },
+            [], null, false, localConfigured: localConfigured, remoteReady: remoteReady))
+            yield return choice;
+        foreach (var connection in ImageApiConnection.All(settings).Where(connection => connection.Enabled))
+        {
+            var generator = (draft.OnConnection(connection) with
+            {
+                Route = ImageGenerationRoute.DirectApi,
+                ApiModel = draft.Connection?.Id == connection.Id ? draft.ApiModel : ""
+            });
+            bool ready;
+            try { ready = !string.IsNullOrWhiteSpace(generator.ConnectionKey(generator.Api.CredentialEndpoint)); }
+            catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            { ready = false; }
+            if (!ready) continue;
+            foreach (var choice in DirectChoices(generator, ApiCatalog(settings, generator).Select(pair => (pair.Key, pair.Value)),
+                connection.Name, true, GenerationOnly(settings, generator), ApiUpscalers(settings, generator),
+                cutouts: ApiCutouts(settings, generator)))
+                yield return choice;
+        }
     }
 
     internal static IEnumerable<ImageModelChoice> DirectChoices(DirectImageGenerator draft,
@@ -118,7 +145,8 @@ internal static class ImageOperationModels
         var remote = draft with { Route = ImageGenerationRoute.RemoteCodex };
         if (remoteReady && remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
-        if (apiEnabled && api.UsesGeminiProtocol && api.ModelFamily != ImageModelFamily.Basic)
+        if (api.ConnectionDisabled) yield break;
+        if (apiEnabled && api.Connection is null or { Legacy: true } && api.UsesGeminiProtocol && api.ModelFamily != ImageModelFamily.Basic)
             apiModels = apiModels.Prepend((NanoBanana.Model3, "Nano Banana 3"));
         var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
             .DistinctBy(item => item.Id).ToArray();
@@ -135,10 +163,14 @@ internal static class ImageOperationModels
         if (IsUtility(draft.Task))
         {
             var legacy = api with { ApiModel = "" };
-            if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
+            if (draft.Connection == null && legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
             if (apiEnabled && draft.Task == AiTaskKind.ObjectSelection)
-                foreach (var (id, label) in availableApiModels.Where(item => cutouts?.Contains(item.Id) == true))
-                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+                foreach (var (id, label) in availableApiModels)
+                {
+                    var candidate = api with { ApiModel = id };
+                    if (cutouts?.Contains(id) == true || candidate.HasGeminiProfile)
+                        yield return DirectChoice(candidate, label, apiName);
+                }
             if (apiEnabled && draft.Task == AiTaskKind.Upscale)
                 foreach (var (id, label) in availableApiModels)
                 {
@@ -152,8 +184,7 @@ internal static class ImageOperationModels
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
-            if (candidate.UsesGeminiProtocol && !candidate.IsGemini || cutouts?.Contains(id) == true ||
-                candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
+            if (candidate.UsesGeminiProtocol && !candidate.IsGemini && !ImageApiCatalog.IsDocumentedGeminiImage(id) ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);
@@ -226,7 +257,7 @@ internal static class ImageOperationModels
         return result.Where(choice => !onlyCurrent || choice.SelectionKey == current!.SelectionKey)
             .Where(choice => choice.BuiltIn || choice.AssignedWorkflow || !(hidden ?? settings.HiddenImageModels).Contains(
                 VisibilityKey(choice.Direct == null ? service.ConnectedServerUrl ?? settings.ComfyServerUrl : "", choice.SelectionKey)))
-            .GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow))
+            .GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow, choice.Direct?.Connection?.Id))
             .Select(group => group.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
                 ?? group.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? group.First()).ToArray();
 

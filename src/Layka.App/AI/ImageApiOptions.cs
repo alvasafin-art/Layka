@@ -11,14 +11,19 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     internal const string TargetHeight = "imageApiTargetHeight";
     internal const string QualitySetting = "imageApiQuality";
     internal const string ReasoningSetting = "imageApiReasoning";
+    internal const string AspectSetting = "imageApiAspect";
+    internal const string FormatSetting = "imageApiFormat";
     internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
     private static readonly string[] FieldNames =
-        ["resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio", "input_references", "n", "output_format"];
+        ["resolution", "image_resolution", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio",
+            "input_references", "n", "output_format", "mask", "image"];
 
     internal static Dictionary<string, string[]>? Read(JsonElement model)
     {
-        if (!model.TryGetProperty("supported_parameters", out var parameters)) return null;
+        if (model.ValueKind != JsonValueKind.Object ||
+            !(model.TryGetProperty("supported_parameters", out var parameters) ||
+              model.TryGetProperty("supportedParameters", out parameters) || model.TryGetProperty("parameters", out parameters))) return null;
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (parameters.ValueKind == JsonValueKind.Array)
         {
@@ -30,7 +35,12 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             {
                 var values = field.Value;
                 if (values.ValueKind == JsonValueKind.Object)
-                    values = values.TryGetProperty("values", out var choices) ? choices : default;
+                {
+                    if (values.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.False) continue;
+                    values = values.TryGetProperty("values", out var choices) || values.TryGetProperty("enum", out choices) ||
+                        values.TryGetProperty("options", out choices) ? choices : default;
+                }
+                if (values.ValueKind == JsonValueKind.False) continue;
                 result[field.Name] = Strings(values);
             }
         }
@@ -38,7 +48,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return result;
     }
 
-    private static string[] Strings(JsonElement values) => values.ValueKind == JsonValueKind.Array
+    internal static string[] Strings(JsonElement values) => values.ValueKind == JsonValueKind.Array
         ? values.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String ? value.GetString() : null)
             .OfType<string>().Where(value => value.Length is > 0 and <= 64).Distinct(StringComparer.Ordinal).Take(64).ToArray()
         : [];
@@ -69,6 +79,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     {
         "quality" when fields.ContainsKey(field) => Qualities,
         "background" when fields.ContainsKey(field) => Backgrounds,
+        "output_format" when fields.ContainsKey(field) => ["png", "jpeg", "webp"],
         _ => []
     };
 
@@ -103,10 +114,15 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
                 selected = settings?.GetValueOrDefault("apiQuality") as string ?? selected;
             if (ResolveResolution(field, selected, model, width, height) is { } resolution) args[field] = resolution;
         }
-        if (!args.ContainsKey("size") && Aspect(width, height) is { } aspect)
-            args["aspect_ratio"] = $"{aspect.Width}:{aspect.Height}";
+        if (!args.ContainsKey("size"))
+        {
+            if (settings?.GetValueOrDefault(AspectSetting) is string chosen && Choices("aspect_ratio").Contains(chosen))
+                args["aspect_ratio"] = chosen;
+            else if (Aspect(width, height) is { } aspect) args["aspect_ratio"] = $"{aspect.Width}:{aspect.Height}";
+        }
         Add("quality", QualitySetting);
         Add("background", GeminiImageProfile.BackgroundSetting);
+        Add("output_format", FormatSetting);
         if (ReasoningField is { } reasoning) Add(reasoning,
             reasoning == "thinking_level" && GeminiImageProfile.IsNanoBanana3Model(model) ? NanoBanana.ThinkingSetting : ReasoningSetting);
         return args;

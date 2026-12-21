@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,6 +9,16 @@ namespace Layka.App.AI;
 /// <summary>Credentials are local to the OS user and the configured service address.</summary>
 internal static class UserApiKeys
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> sessionKeys = new(StringComparer.Ordinal);
+
+    internal static string? ReadSession(string target) => sessionKeys.GetValueOrDefault(target);
+
+    internal static void WriteSession(string target, string? key)
+    {
+        if (key == null) sessionKeys.TryRemove(target, out _);
+        else sessionKeys[target] = key;
+    }
+
     internal static string Target(string provider, Uri endpoint) =>
         "Layka/" + provider + "/" + endpoint.AbsoluteUri.TrimEnd('/');
 
@@ -23,7 +34,15 @@ internal static class UserApiKeys
                 previous[target] = old;
             }
         }
-        catch { foreach (var (target, value) in previous) UserApiKeys.Write(target, value); throw; }
+        catch
+        {
+            foreach (var (target, value) in previous)
+            {
+                try { Write(target, value); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception) { }
+            }
+            throw;
+        }
     }
 
     private const int NotFound = 1168;
@@ -59,7 +78,19 @@ internal static class UserApiKeys
         if (!OperatingSystem.IsWindows())
         {
             var path = UnixFile(target);
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            try
+            {
+                if (SecretTool("lookup", target) is { } stored) return stored;
+                if (!File.Exists(path)) return null;
+                var legacy = File.ReadAllText(path);
+                Write(target, legacy);
+                return legacy;
+            }
+            catch (IOException)
+            {
+                // Keep pre-existing credentials usable while the keyring is unavailable.
+                return File.Exists(path) ? File.ReadAllText(path) : null;
+            }
         }
         if (!CredReadW(target, Generic, 0, out var data))
         {
@@ -79,19 +110,9 @@ internal static class UserApiKeys
     {
         if (!OperatingSystem.IsWindows())
         {
+            _ = SecretTool(key == null ? "clear" : "store", target, key);
             var path = UnixFile(target);
-            if (key == null) { if (File.Exists(path)) File.Delete(path); return; }
-            var directory = Path.GetDirectoryName(path)!;
-            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            var temp = Path.Combine(directory, Guid.NewGuid().ToString("N"));
-            try
-            {
-                using (var stream = new FileStream(temp, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write,
-                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
-                using (var writer = new StreamWriter(stream)) writer.Write(key);
-                File.Move(temp, path, true);
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
+            if (File.Exists(path)) File.Delete(path);
             return;
         }
         if (key == null)
@@ -111,5 +132,42 @@ internal static class UserApiKeys
             if (!CredWriteW(ref credential, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         finally { Marshal.ZeroFreeCoTaskMemUnicode(blob); }
+    }
+
+    private static string? SecretTool(string action, string target, string? key = null)
+    {
+        const string unavailable = "The system keyring is unavailable. Unlock it or use a session key.";
+        if (!OperatingSystem.IsLinux()) throw new IOException(unavailable);
+        var info = new ProcessStartInfo("secret-tool")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        info.ArgumentList.Add(action);
+        if (key != null) info.ArgumentList.Add("--label=Layka API credential");
+        info.ArgumentList.Add("application");
+        info.ArgumentList.Add("Layka");
+        info.ArgumentList.Add("account");
+        info.ArgumentList.Add(target);
+        try
+        {
+            using var process = Process.Start(info) ?? throw new IOException(unavailable);
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            try
+            {
+                if (key != null) process.StandardInput.Write(key);
+                process.StandardInput.Close();
+                if (!process.WaitForExit(3000)) throw new IOException(unavailable);
+                if (process.ExitCode == 0) return output.GetAwaiter().GetResult().TrimEnd('\r', '\n');
+                if (process.ExitCode == 1 && key == null && string.IsNullOrWhiteSpace(error.GetAwaiter().GetResult())) return null;
+            }
+            finally
+            {
+                if (!process.HasExited) process.Kill();
+            }
+        }
+        catch (Win32Exception) { throw new IOException(unavailable); }
+        throw new IOException(unavailable);
     }
 }

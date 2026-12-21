@@ -85,7 +85,7 @@ public sealed partial class AiTaskService
     {
         if (!generator.IsNanoBanana3) return null;
         var api = generator.Api;
-        var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint);
+        var key = generator.ConnectionKey(api.CredentialEndpoint);
         return string.IsNullOrWhiteSpace(key) ? null : new(api, generator.Model, key.Trim(), NanoBananaTransport);
     }
 

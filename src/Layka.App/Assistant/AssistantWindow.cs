@@ -390,7 +390,21 @@ public static class AssistantDialogs
         }
         var apiUrl = new TextBox { Text = settings.AssistantApiUrl, Width = 340, PlaceholderText = "https://server.example/v1" };
         var apiModel = new TextBox { Text = settings.AssistantApiModel, Width = 340, PlaceholderText = Locale.T("Model ID from your provider") };
-        var apiKey = new TextBox { Text = settings.AssistantApiKey, Width = 340, PasswordChar = '●', PlaceholderText = Locale.T("API key for this session") };
+        var apiKey = new TextBox { Name = "AssistantApiKey", Width = 340, PasswordChar = '●',
+            PlaceholderText = Locale.T("Enter a new key to save or replace it") };
+        var persistKey = new Controls.EditorSwitch { Content = Locale.T("Save key in the system keyring"), IsChecked = false };
+        var forgetKey = new Controls.EditorSwitch { Content = Locale.T("Forget saved key"), IsChecked = false };
+        apiUrl.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != TextBox.TextProperty) return;
+            apiKey.Text = "";
+            forgetKey.IsChecked = false;
+        };
+        var keyHelp = new TextBlock
+        {
+            Text = Locale.T("New keys last for this session unless saved. On Linux, saving requires an unlocked Secret Service keyring."),
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Foreground = Palette.Secondary
+        };
         var environment = new TextBox { Text = settings.AssistantApiKeyEnvironment, Width = 340 };
         async Task Pick(TextBox target, string title, string pattern)
         {
@@ -454,7 +468,8 @@ public static class AssistantDialogs
             ("Vision projector", Ui.Row(6, projector, Ui.TextButton("Browse…", () => _ = Pick(projector, "Vision projector", "*.gguf")))),
             ("", auto), ("Connection", Ui.Column(6, Ui.TextButton("Test model and tools", () => _ = Probe()), diagnostics)),
             ("Bonsai PQ2_0", new TextBlock { Text = Locale.T("Requires PrismML llama.cpp. Medium reasoning improves multi-step work; none is faster. Increase the reply budget for long scripts. Vision requires the matching projector."), TextWrapping = TextWrapping.Wrap, MaxWidth = 340 }));
-        var remote = CanvasDialogs.Form(("API URL", apiUrl), ("Model", apiModel), ("API key", apiKey), ("Key environment variable", environment), ("", json));
+        var remote = CanvasDialogs.Form(("API URL", apiUrl), ("Model", apiModel),
+            ("API key", Ui.Column(6, apiKey, persistKey, forgetKey, keyHelp)), ("Key environment variable", environment), ("", json));
         void Refresh() { local.IsVisible = provider.SelectedIndex == 0; remote.IsVisible = !local.IsVisible; }
         provider.SelectionChanged += (_, _) => Refresh(); Refresh();
         var form = Ui.Column(10, CanvasDialogs.Form(("Provider", provider)), local, remote,
@@ -474,6 +489,20 @@ public static class AssistantDialogs
         }
         var readFolders = (roots.Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Path.GetFullPath).Distinct().ToList();
         foreach (var folder in readFolders) if (!Directory.Exists(folder)) throw new DirectoryNotFoundException("Read folder does not exist: " + folder);
+        if (provider.SelectedIndex != 0)
+        {
+            var endpoint = ChatCompletionAssistantProvider.Endpoint(apiUrl.Text ?? "");
+            var value = apiKey.Text?.Trim() ?? "";
+            var save = persistKey.IsChecked == true && value.Length > 0;
+            var forget = forgetKey.IsChecked == true;
+            if (Layka.App.Settings.Persist && (save || forget))
+                UserApiKeys.Write(UserApiKeys.Target("Assistant", endpoint), save ? value : null);
+            if (value.Length > 0 || forget || settings.AssistantApiKeyEndpoint != endpoint)
+            {
+                settings.AssistantApiKey = save && Layka.App.Settings.Persist ? "" : value;
+                settings.AssistantApiKeyEndpoint = endpoint;
+            }
+        }
         if (launcherDirectory != null && provider.SelectedIndex == 0) LlamaLauncher.Write(launcherDirectory, Draft());
         settings.AssistantProvider = provider.SelectedIndex == 0 ? "local" : "api";
         settings.AssistantServerUrl = url.Text?.Trim().TrimEnd('/') ?? "";
@@ -481,7 +510,6 @@ public static class AssistantDialogs
         settings.AssistantModelPath = model.Text?.Trim() ?? "";
         settings.AssistantApiUrl = apiUrl.Text?.Trim().TrimEnd('/') ?? "";
         settings.AssistantApiModel = apiModel.Text?.Trim() ?? "";
-        settings.AssistantApiKey = apiKey.Text?.Trim() ?? "";
         settings.AssistantApiKeyEnvironment = environment.Text?.Trim() ?? "";
         settings.AssistantAutoStart = auto.IsChecked == true;
         settings.AssistantVision = vision.IsChecked == true;

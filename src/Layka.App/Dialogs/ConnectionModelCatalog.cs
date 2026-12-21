@@ -24,6 +24,9 @@ internal sealed class ConnectionModelCatalog
     private readonly Dictionary<string, List<Entry>> drafts = new(StringComparer.Ordinal);
     private readonly Func<(Uri Credential, Uri Models)> address;
     private readonly Func<Uri, string?> credential;
+    private readonly Func<DirectImageApi>? imageApi;
+    private readonly Func<Uri, string>? catalogScope;
+    private CancellationTokenSource? activeFetch;
     private readonly bool images;
     private readonly bool compactSetup;
     private readonly CancellationToken lifetime;
@@ -58,7 +61,7 @@ internal sealed class ConnectionModelCatalog
     internal string CheckMessage => string.IsNullOrEmpty(status.Text) ? "Connection has not been checked" : status.Text;
     internal string[]? ReasoningFor(string id) => efforts.GetValueOrDefault(id);
 
-    private static string CheckError(Exception error) => Locale.Message(error switch
+    internal static string CheckError(Exception error) => Locale.Message(error switch
     {
         HttpRequestException { InnerException: System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused } }
             => "The API server refused the connection.",
@@ -75,9 +78,12 @@ internal sealed class ConnectionModelCatalog
         Dictionary<string, HashSet<string>>? savedCutouts = null,
         Dictionary<string, HashSet<string>>? savedUpscalers = null,
         Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null,
-        Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>? savedImageParameters = null)
+        Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>? savedImageParameters = null,
+        Func<DirectImageApi>? imageApi = null, Func<Uri, string>? catalogScope = null)
     {
         this.saved = saved;
+        this.imageApi = imageApi;
+        this.catalogScope = catalogScope;
         this.address = address;
         this.credential = credential;
         this.images = images;
@@ -89,7 +95,11 @@ internal sealed class ConnectionModelCatalog
         rates = savedRates == null ? new(StringComparer.Ordinal) : new(savedRates, StringComparer.Ordinal);
         imageParameters = savedImageParameters == null ? new(StringComparer.Ordinal) : new(savedImageParameters, StringComparer.Ordinal);
         legacyModel = selectedModel.Text?.Trim() ?? "";
-        try { legacyScope = address().Credential.AbsoluteUri; }
+        try
+        {
+            var endpointScope = address().Credential;
+            legacyScope = catalogScope?.Invoke(endpointScope) ?? endpointScope.AbsoluteUri;
+        }
         catch (FormatException) { }
         fetch = compactSetup ? SetupLink("Get available models", () => { }) : Ui.TextButton("Get available models", () => { });
         fetch.Name = images ? "FetchImageApiModels" : "FetchTextApiModels";
@@ -171,20 +181,28 @@ internal sealed class ConnectionModelCatalog
         var version = revision;
         fetch.IsEnabled = false;
         SetCheckStatus(Locale.T("Reading model catalog…"));
+        activeFetch?.Cancel();
+        using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        activeFetch = requestLifetime;
+        token = requestLifetime.Token;
         try
         {
-            var (scope, list) = address();
+            var (endpoint, list) = address();
+            if (imageApi != null)
+            {
+                var models = await ImageApiCatalog.ReadAsync(imageApi(), credential(endpoint), token);
+                token.ThrowIfCancellationRequested();
+                if (version != revision || activeFetch != requestLifetime) return 0;
+                ImportImages(current!, models, import);
+                return models.Length;
+            }
             using var client = new HttpClient(new HttpClientHandler { UseProxy = !list.IsLoopback, AllowAutoRedirect = false })
             {
                 Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024
             };
             using var request = new HttpRequestMessage(HttpMethod.Get, list);
-            var gemini = images && scope.AbsolutePath.EndsWith("/interactions", StringComparison.Ordinal);
-            if (credential(scope) is { Length: > 0 } key)
-            {
-                if (gemini) request.Headers.Add("x-goog-api-key", key);
-                else request.Headers.Authorization = new("Bearer", key);
-            }
+            if (credential(endpoint) is { Length: > 0 } key)
+                request.Headers.Authorization = new("Bearer", key);
             using var response = await client.SendAsync(request, token);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new InvalidOperationException("The API refused authorization. Check the key.");
@@ -192,53 +210,18 @@ internal sealed class ConnectionModelCatalog
             using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
             token.ThrowIfCancellationRequested();
             if (version != revision) return 0;
-            if (payload == null || !payload.RootElement.TryGetProperty(gemini ? "models" : "data", out var data) || data.ValueKind != JsonValueKind.Array)
+            if (payload == null || !payload.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("The API returned an invalid model catalog.");
             var entries = Entries();
             var known = entries.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
-            var textInputs = new HashSet<string>(GenerationOnly ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
-            var catalogRates = new Dictionary<string, ImageApiRate>(StringComparer.Ordinal);
-            var catalogParameters = new Dictionary<string, Dictionary<string, string[]>>(StringComparer.Ordinal);
             efforts.Clear();
             var found = 0;
             foreach (var model in data.EnumerateArray())
             {
-                if (gemini)
-                {
-                    if (model.ValueKind == JsonValueKind.Object && model.TryGetProperty("name", out var resource) &&
-                        resource.ValueKind == JsonValueKind.String && resource.GetString() is { } modelName && modelName.StartsWith("models/") &&
-                        GeminiImageProfile.IsNanoBanana3Model(modelName["models/".Length..]))
-                    {
-                        var modelId = modelName["models/".Length..];
-                        found++;
-                        if (import && known.Add(modelId) && entries.Count < 500)
-                            entries.Add(new(modelId, "Nano Banana 3"));
-                    }
-                    continue;
-                }
                 if (model.ValueKind != JsonValueKind.Object || !model.TryGetProperty("id", out var idValue) ||
                     idValue.ValueKind != JsonValueKind.String || idValue.GetString() is not { Length: > 0 } id) continue;
-                if (images && model.TryGetProperty("architecture", out var architecture) && architecture.ValueKind == JsonValueKind.Object)
-                {
-                    if (HasImageModality(architecture, "output_modalities") == false) continue;
-                    if (HasImageModality(architecture, "input_modalities") is { } acceptsImages)
-                    {
-                        if (acceptsImages) textInputs.Remove(id);
-                        else textInputs.Add(id);
-                    }
-                }
-                if (images && ImageApiOptions.Read(model) is { } parameters)
-                {
-                    catalogParameters[id] = parameters;
-                    if (list.AbsolutePath.EndsWith("/images/models", StringComparison.Ordinal))
-                    {
-                        if (parameters.ContainsKey("input_references")) textInputs.Remove(id);
-                        else textInputs.Add(id);
-                    }
-                }
                 found++;
-                if (images && ImageApiRate.FromCatalog(model) is { } rate) catalogRates[id] = rate;
-                if (!images && (model.TryGetProperty("supported_reasoning_efforts", out var levels) ||
+                if ((model.TryGetProperty("supported_reasoning_efforts", out var levels) ||
                     model.TryGetProperty("supportedReasoningEfforts", out levels)) && levels.ValueKind == JsonValueKind.Array)
                     efforts[id] = levels.EnumerateArray().Select(level => level.ValueKind == JsonValueKind.String ? level.GetString()
                         : level.ValueKind == JsonValueKind.Object && level.TryGetProperty("reasoningEffort", out var value) &&
@@ -246,24 +229,50 @@ internal sealed class ConnectionModelCatalog
                 if (import && known.Add(id) && entries.Count < 500)
                     entries.Add(new(id, model.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? id : id));
             }
-            if (images && textInputs.Count > 0) generationOnly[scope.AbsoluteUri] = textInputs;
-            else if (images) generationOnly.Remove(scope.AbsoluteUri);
-            if (images)
-            {
-                rates[scope.AbsoluteUri] = catalogRates;
-                imageParameters[scope.AbsoluteUri] = catalogParameters;
-            }
             SetCheckStatus(Locale.T(found > 0 ? import ? "The API responded. Models are available below." : "Connected"
                 : "The API reported no models."),
                 checkedConnection: true, hide: found > 0);
             Render();
             return found;
         }
-        finally { fetch.IsEnabled = current != null; }
+        catch (OperationCanceledException) when (activeFetch != requestLifetime || version != revision) { return 0; }
+        finally
+        {
+            if (activeFetch == requestLifetime)
+            {
+                activeFetch = null;
+                fetch.IsEnabled = current != null;
+            }
+        }
+    }
 
-        static bool? HasImageModality(JsonElement architecture, string key) =>
-            architecture.TryGetProperty(key, out var values) && values.ValueKind == JsonValueKind.Array
-                ? values.EnumerateArray().Any(value => value.ValueKind == JsonValueKind.String && value.GetString() == "image") : null;
+    internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> DraftParameters() => imageParameters;
+
+    private void ImportImages(string scope, ImageApiCatalog.Model[] models, bool import)
+    {
+        var entries = Entries();
+        var generation = new HashSet<string>(generationOnly.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
+        var prices = new Dictionary<string, ImageApiRate>(rates.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
+        var parameters = new Dictionary<string, Dictionary<string, string[]>>(imageParameters.GetValueOrDefault(scope) ?? [], StringComparer.Ordinal);
+        foreach (var model in models)
+        {
+            if (model.AcceptsImages == false) generation.Add(model.Id);
+            else if (model.AcceptsImages == true) generation.Remove(model.Id);
+            if (model.Parameters != null) parameters[model.Id] = model.Parameters;
+            if (model.Rate is { } rate) prices[model.Id] = rate;
+            if (import && entries.Count < 500 && !entries.Any(entry => entry.Id == model.Id))
+            {
+                var operations = model.Parameters?.GetValueOrDefault(ImageApiCatalog.Operations) ?? [];
+                entries.Add(new(model.Id, model.Name, operations.Contains("upscale"), operations.Contains("remove_background")));
+            }
+        }
+        generationOnly[scope] = generation;
+        rates[scope] = prices;
+        imageParameters[scope] = parameters;
+        var message = models.Length == 0 ? Locale.T("No image models found. Add a model by ID.") :
+            string.Format(Locale.T("Catalog verified. Image models found: {0}."), models.Length);
+        SetCheckStatus(message, checkedConnection: models.Length > 0);
+        Render();
     }
 
     internal Dictionary<string, Dictionary<string, string>> Save()
@@ -303,7 +312,11 @@ internal sealed class ConnectionModelCatalog
     internal void SelectEndpoint()
     {
         InvalidateCheck();
-        try { current = address().Credential.AbsoluteUri; }
+        try
+        {
+            var endpoint = address().Credential;
+            current = catalogScope?.Invoke(endpoint) ?? endpoint.AbsoluteUri;
+        }
         catch (FormatException) { current = null; }
         fetch.IsEnabled = add.IsEnabled = reset.IsEnabled = current != null;
         Render();
@@ -319,6 +332,7 @@ internal sealed class ConnectionModelCatalog
     internal void InvalidateCheck()
     {
         revision++;
+        activeFetch?.Cancel();
         efforts.Clear();
         SetCheckStatus("");
     }
@@ -354,7 +368,7 @@ internal sealed class ConnectionModelCatalog
         Grid CatalogRow(Control id, Control name, Control? remove = null, Control? upscale = null)
         {
             if (allowUpscalers)
-                return Columns("*,*", id, Columns("*,138,30", remove == null ? [name, upscale!] : [name, upscale!, remove]));
+                return Columns("*,*", id, Columns("*,Auto,30", remove == null ? [name, upscale!] : [name, upscale!, remove]));
             if (!compactSetup)
                 return Columns("*,*", id, remove == null ? name : Columns("*,35", name, remove));
             var grid = Columns("*,*,26", remove == null ? [id, name] : [id, name, remove]);
@@ -384,18 +398,12 @@ internal sealed class ConnectionModelCatalog
                 remove.VerticalContentAlignment = VerticalAlignment.Center;
                 remove.VerticalAlignment = VerticalAlignment.Center;
             }
-            ComboBox? upscale = null;
+            Control? upscale = null;
             if (allowUpscalers)
             {
-                upscale = new ComboBox { ItemsSource = Locale.Language == "ru"
-                    ? new[] { "Изображения", "Апскейл", "Удаление фона" }
-                    : new[] { "Images", "Upscale", "Remove background" }, SelectedIndex = row.Cutout ? 2 : row.Upscale ? 1 : 0 };
-                upscale.SelectionChanged += (_, _) =>
-                {
-                    row.Upscale = upscale.SelectedIndex == 1;
-                    row.Cutout = upscale.SelectedIndex == 2;
-                    Changed?.Invoke();
-                };
+                var scale = Ui.Switch("Upscale", row.Upscale, selected => { row.Upscale = selected; Changed?.Invoke(); });
+                var cutout = Ui.Switch("Remove background", row.Cutout, selected => { row.Cutout = selected; Changed?.Invoke(); });
+                upscale = Ui.Column(0, scale, cutout);
             }
             rows.Children.Add(CatalogRow(id, name, remove, upscale));
         }
