@@ -12,6 +12,7 @@ using Avalonia.VisualTree;
 using Layka.AI;
 using Layka.App.AI;
 using Layka.App.Dialogs;
+using Layka.App.Onboarding;
 using Layka.App.Controls;
 using Layka.Model;
 using Layka.Editing;
@@ -176,6 +177,7 @@ public sealed partial class MainWindow
     private AiTaskAvailability AiAvailability(AiTaskKind task, EditorSession? target = null)
     {
         target ??= session;
+        if (LessonSession.Find(target, out var lesson)) return lesson.Availability(target, task);
         if (!AiGenerationControls.IsOperationEnabled(task)) return new(task, false, "Unavailable");
         if (task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && PanelRoute(task) == ImageGenerationRoute.BuiltIn)
             return new(task, target != null && !localSelectionBusy, target == null ? "Open a document first." : null);
@@ -1190,6 +1192,15 @@ public sealed partial class MainWindow
         if (task == AiTaskKind.GenerativeExpand) initialPrompt = "";
         ClearAiWarning();
         var target = assistantSelectionTarget ?? session;
+        if (LessonSession.Find(target, out var lesson))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (assistantSelectionTarget != null) throw new InvalidOperationException(Locale.T(LessonSession.Unavailable));
+            var reason = collectVariants || appendTo != null || sourceLayer != null ? LessonSession.WrongInput :
+                lesson.Replay(target, task, initialPrompt, runCount, ReferencesFor(target)?.Count ?? 0);
+            if (reason != null) AiFailed(Locale.T(reason));
+            return;
+        }
         var references = ReferencesFor(target) ?? [];
         var modelTask = ImageOperationModels.ModelTask(task);
         var chosenModel = PanelChoice(task);

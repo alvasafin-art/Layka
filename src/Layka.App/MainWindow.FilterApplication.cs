@@ -13,9 +13,14 @@ public sealed partial class MainWindow
     private bool removingBackground;
     private bool CanRemoveBackground() => !removingBackground && session?.CanRemoveBackground == true;
 
-    private async Task RunRemoveBackground()
+    internal async Task RunRemoveBackground()
     {
         if (!CanRemoveBackground() || session is not { } target) return;
+        if (Onboarding.LessonSession.Find(target, out var lesson))
+        {
+            if (!lesson.RemoveBackground(target)) AiFailed(Locale.T(Onboarding.LessonSession.Unavailable));
+            return;
+        }
         removingBackground = true;
         try
         {

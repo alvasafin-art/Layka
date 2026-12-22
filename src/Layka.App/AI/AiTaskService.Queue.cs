@@ -61,6 +61,10 @@ public sealed partial class AiTaskService
     private async Task<bool> RunQueuedAsync(EditorSession document, AiTaskRequest request, Func<bool>? available,
         Func<AiTaskRequest, CancellationToken, Task<bool>> run, CancellationToken token)
     {
+        // Automation and repeat commands can bypass the toolbar. Never enqueue a lesson
+        // for a real provider, even when the expected local result is unavailable.
+        if (Onboarding.LessonSession.Find(document, out _))
+            throw new InvalidOperationException(Locale.T(Onboarding.LessonSession.Unavailable));
         var info = documentOperations.GetOrCreateValue(document);
         if (info.Cancellation != null) throw new InvalidOperationException("An AI operation is already queued for this document.");
         var revision = document.Revision;

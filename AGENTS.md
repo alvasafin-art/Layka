@@ -15,6 +15,11 @@ Layka is a from-scratch implementation of the macOS image editor [Compositor](ht
 - `tests/Layka.Core.Tests`: xUnit tests that drive `EditorSession` directly.
 - `tests/Layka.App.Tests`: Avalonia headless tests with real Skia rendering. They save screenshots to `artifacts/screenshots/` (git-ignored), which is the way to check UI changes visually without a display. Every screenshot goes through `Screenshots.Save`, never `CaptureRenderedFrame().Save`: Avalonia encodes through an image that only points at the frame's pixels, so a frame nothing holds on to can be collected during the encode and the test process dies with a segmentation fault. A zero-byte screenshot in the CI artifact marks the test that was saving when that happened.
 
+## Onboarding and updates
+
+- Consult the [approved lessons](docs/onboarding/lessons.md) and [source inventory](docs/onboarding/materials/README.md) when changing a user-facing tool. Check entry points, disabled states and recovery paths, RU/EN labels, hints, and lessons that refer to the action. Propose a short “What’s new” entry for notable features. Keep previous progress and dismissed tips. Internal compatibility operations are not user-facing tools.
+- Keep lessons local. A missing or mismatched example must never fall through to a model, a download, or a paid request. Test the affected lesson with no models and a mock provider. Keep fonts as system references. Do not distribute local font files or unapproved reference images.
+
 ## Interface design
 
 - Before any UI work, including mockups, read the [style guide](docs/design/ui-style/README.md) and the relevant section of the [surface map](docs/design/ui-style/surfaces.md). Follow the shared component named there when examples disagree. Earlier prototypes, release notes, migration options and legacy test fixtures are historical references.

@@ -197,6 +197,11 @@ public sealed partial class MainWindow
             }
             if (analysis == null)
             {
+                if (Onboarding.LessonSession.Find(workspace.Draft.Parent, out _))
+                {
+                    workspace.Status = Onboarding.LessonSession.Unavailable;
+                    return false;
+                }
                 var problem = relative ? !ModelRunner.CanRun(RelativeSceneDepth.Model)
                     ? "Install Depth Anything V2 Small in Settings → Operations → Built-in Layka operations." : null : directional ? SceneLightProblem(normalModel) : DepthModelProblem;
                 if (problem != null)

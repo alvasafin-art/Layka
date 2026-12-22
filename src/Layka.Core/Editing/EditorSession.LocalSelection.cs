@@ -27,6 +27,15 @@ public sealed partial class EditorSession
         cancellation.ThrowIfCancellationRequested();
         if (Revision != revision || History.CurrentId != history || ActiveLayer != layer ||
             layer.Pixels != source || !CanRemoveBackground || canApply?.Invoke() == false) return false;
+        return ApplyBackgroundRemoval(cutout);
+    }
+
+    /// <summary>Apply a completed cutout in the source layer's coordinate space as one undoable edit.</summary>
+    public bool ApplyBackgroundRemoval(SKBitmap cutout)
+    {
+        if (!CanRemoveBackground || ActiveLayer?.Pixels is not { } pixels ||
+            cutout.Width != pixels.Width || cutout.Height != pixels.Height ||
+            cutout.ColorType != pixels.ColorType || cutout.AlphaType != pixels.AlphaType) return false;
         if (!BeginPreview("Remove Background")) return false;
         try
         {
