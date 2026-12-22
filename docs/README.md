@@ -34,4 +34,6 @@ Keys are written for Linux and Windows: Ctrl, Alt and Shift. Menu paths are writ
 
 ## Credits and licenses
 
-Layka draws on the macOS editor [Compositor](https://github.com/robbietilton/Compositor). See the [MIT license and upstream copyright notices](../LICENSE) and [third-party software notices](../packaging/THIRD-PARTY-NOTICES.txt).
+Layka was originally based on [Composa](https://github.com/dvdstelt/Composa). It also draws on the macOS editor [Compositor](https://github.com/robbietilton/Compositor).
+
+See the [MIT license and upstream copyright notices](../LICENSE) and [third-party software notices](../packaging/THIRD-PARTY-NOTICES.txt).

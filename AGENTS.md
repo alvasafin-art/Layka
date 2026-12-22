@@ -6,7 +6,7 @@ Ship four x64 app downloads per release: Windows installer and portable ZIP, Lin
 
 ## What this is
 
-Layka is a from-scratch implementation of the macOS image editor [Compositor](https://github.com/robbietilton/Compositor). The upstream app is Swift on AppKit, SwiftUI, CoreImage, Metal and Vision, none of which are portable, so nothing is shared at the source level: this repository reimplements the same feature set in C# on .NET 10, Avalonia 12 and SkiaSharp 3. It is developed on Linux and released for Linux and Windows; macOS is planned, so keep new code free of platform assumptions. CI runs the whole suite on Windows as well.
+Layka was originally based on [Composa](https://github.com/dvdstelt/Composa). It also draws on the macOS image editor [Compositor](https://github.com/robbietilton/Compositor). Layka uses C# on .NET 10, Avalonia 12 and SkiaSharp 3. It is developed on Linux and released for Linux and Windows; macOS is planned, so keep new code free of platform assumptions. CI runs the whole suite on Windows as well.
 
 ## Layout
 
