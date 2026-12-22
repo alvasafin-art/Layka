@@ -65,7 +65,15 @@ public sealed class SceneDepthTests
     {
         var editor = EditorSession.NewCanvas(40, 30, SKColors.Gray);
         var draft = new SceneDepthDraft(editor, SceneDepthKind.SceneLight, directionalLight: true);
-        draft.SetControls(draft.Controls with { AdditionalLights = [new() { Directional = true }] });
+        var exposure = new SceneExposure
+        {
+            Linked = false, Subject = .25f, Background = -2, Region = ExposureRegion.SubjectWithinDepth, Split = .7f, Softness = .3f
+        };
+        var second = new SceneLightControls
+        {
+            Directional = true, Coverage = LightCoverage.SubjectAndBackground, BackgroundFill = .4f, Reach = .7f, DepthSoftness = .22f
+        };
+        draft.SetControls(draft.Controls with { Exposure = exposure, AdditionalLights = [second] });
         var map = new MoGeMap(2, 2, 4, [1, 2, 3, 4], new float[12]);
         Assert.True(draft.Adopt(draft.CaptureInput(), map));
         draft.Paint(new(5, 5), new(5, 5), 2, true);
@@ -75,6 +83,9 @@ public sealed class SceneDepthTests
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true)) ProjectFile.Write(editor.Document, zip);
         stream.Position = 0;
         var effect = Assert.Single(ProjectFile.Read(stream).AllLayers().Select(l => l.SceneDepth).OfType<SceneDepthEffect>());
+        Assert.Equal(exposure, effect.Controls.Exposure);
+        Assert.Equal(LightCoverage.Automatic, effect.Controls.Light!.Coverage);
+        Assert.Equal(second, effect.Controls.LightAt(1) with { Mask = null, MaskPlacement = null });
         Assert.Equal(SKColors.White, effect.Brush!.GetPixel(5, 5));
         Assert.Equal(SKColors.Black, effect.Brush.GetPixel(20, 20));
         Assert.Equal(SKColors.White, effect.ForLight(1).Brush!.GetPixel(20, 20));

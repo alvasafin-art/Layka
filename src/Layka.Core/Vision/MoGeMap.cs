@@ -16,6 +16,7 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
     internal float[] Normal { get; } = normal;
     internal float[]? Validity { get; init; }
     internal byte[]? LightValidity { get; init; }
+    public bool HasLightBackground => LightValidity is { } mask && mask.AsSpan().ContainsAnyInRange((byte)0, (byte)253);
 
     internal static MoGeMap Calibrate(int width, int height, float[] affine, float[] normal, float[] confidence, float scale,
         CancellationToken cancellation)

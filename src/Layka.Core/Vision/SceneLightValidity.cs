@@ -5,14 +5,14 @@ using SkiaSharp;
 namespace Layka.Vision;
 
 /// <summary>Estimate receivers once on the light analysis grid, independently of the lamps and their brush masks.</summary>
-internal static class SceneLightValidity
+internal static partial class SceneLightValidity
 {
-    internal static byte[] Build(SKBitmap image, float[] depth, float[] normals, bool hasInfinity, CancellationToken cancellation)
+    internal static byte[] Build(SKBitmap image, float[] far, float[] normals, bool hasInfinity, CancellationToken cancellation)
     {
         var width = image.Width;
         var height = image.Height;
         var pixels = new PixelBuffer(image);
-        var validity = new byte[depth.Length];
+        var validity = new byte[far.Length];
         var radius = Math.Max(1, Math.Max(width, height) / 200);
         var sum = Vector3.Zero;
         var count = 0;
@@ -21,7 +21,6 @@ internal static class SceneLightValidity
         var top = Math.Max(1, height / 3);
         var band = Math.Max(1, width / 10);
 
-        // RelativeLightDepth encodes normalized disparity as reciprocal camera depth.
         // Learn the background colour from quiet, distant areas, ignoring the subject and fine detail.
         for (var y = 0; y < Math.Min(height, 2 * top); y++)
         {
@@ -42,11 +41,12 @@ internal static class SceneLightValidity
         }
 
         var mean = sum / Math.Max(1, count);
-        var backdrop = count > depth.Length * .2f && subject > depth.Length * .03f && SurroundsSubject();
+        var backdrop = count > far.Length * .2f && subject > far.Length * .03f && SurroundsSubject();
         var sky = hasInfinity && infinity > width * top * .04f;
         if (!backdrop && !sky)
         {
             Array.Fill(validity, byte.MaxValue);
+            Adapt(validity, far, normals, width, height, backdrop, cancellation);
             return validity;
         }
 
@@ -80,9 +80,10 @@ internal static class SceneLightValidity
                 validity[i] = (byte)MathF.Round(255 * weight);
             }
         }
+        if (backdrop) Adapt(validity, far, normals, width, height, backdrop, cancellation);
         return validity;
 
-        float Disparity(int i) => RelativeLightDepth.Disparity(depth[i]);
+        float Disparity(int i) => 1 - far[i];
 
         Vector3 Color(int x, int y)
         {

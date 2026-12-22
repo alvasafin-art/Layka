@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Layka.ColorManagement;
 using Layka.Model;
+using Layka.Vision;
 using SkiaSharp;
 
 namespace Layka.Rendering;
@@ -83,7 +84,13 @@ internal static class SceneLightRenderer
     private static void ApplyDirectional(SceneDepthEffect effect, SKBitmap source,
         SKBitmap destination, double originX, double originY, double step, bool parallel)
     {
-        using var converter = new RgbColorConverter(RgbProfile.Srgb, Pixels.ProfileOf(source));
+        var profile = Pixels.ProfileOf(source);
+        using var converter = new RgbColorConverter(RgbProfile.Srgb, profile);
+        var exposure = effect.Controls.Exposure;
+        var subjectGain = MathF.Pow(2, exposure.Subject);
+        var backgroundGain = exposure.Linked ? subjectGain : MathF.Pow(2, exposure.Background);
+        var transfer = subjectGain == 1 && backgroundGain == 1 ? null :
+            Transfers.GetValue(profile, space => new(space.Transfer));
         var lamps = Enumerable.Range(0, effect.Controls.LightCount).Select(index =>
         {
             var light = effect.Controls.LightAt(index);
@@ -93,13 +100,15 @@ internal static class SceneLightRenderer
             var tint = new Vector3(color.Red, color.Green, color.Blue) * (light.Intensity / 255f);
             var masked = effect.ForLight(index);
             return (Direction: direction, Exponent: 1 + 35 * MathF.Pow(light.Concentration, 1.7f),
-                Tint: tint, light.SurfaceTexture, Mask: masked.Brush != null, Sampler: masked.Sampler());
+                Tint: tint, Light: light, Mask: masked.Brush != null, Sampler: masked.Sampler());
         }).ToArray();
         var sampler = effect.Sampler();
         var input = new PixelBuffer(source);
         var output = new PixelBuffer(destination);
         var map = effect.Map;
-        var detail = lamps.Any(lamp => lamp.SurfaceTexture > 0) ? new SceneSurfaceDetail(source,
+        var automatic = lamps.All(lamp => lamp.Light.Coverage == LightCoverage.Automatic);
+        var needDepth = !automatic || (subjectGain != backgroundGain && exposure.Region != ExposureRegion.Automatic);
+        var detail = lamps.Any(lamp => lamp.Light.SurfaceTexture > 0) ? new SceneSurfaceDetail(source,
             Math.Clamp(960d * step / Math.Max(effect.Registration.CanvasWidth, effect.Registration.CanvasHeight), 0, 1)) : null;
         if (parallel && input.Height >= 32) Parallel.For(0, input.Height, Row);
         else for (var y = 0; y < input.Height; y++) Row(y);
@@ -114,29 +123,52 @@ internal static class SceneLightRenderer
                 var docX = (float)(originX + (x + .5) * step);
                 var mapPoint = sampler.MapPoint(new SKPoint(docX, docY));
                 if (!(mapPoint.X >= 0 && mapPoint.X < map.Width && mapPoint.Y >= 0 && mapPoint.Y < map.Height)) continue;
-                var surface = SurfaceAt(mapPoint);
-                if (surface.W <= 0) continue;
+                var surface = SurfaceAt(mapPoint, out var near);
+                if (automatic && surface.W <= 0 && transfer == null) continue;
                 var normal = new Vector3(surface.X, surface.Y, surface.Z);
                 var length = normal.Length();
-                if (length < .35f) continue;
-                normal /= length;
-                float relief = detail?.Sample(x, y) ?? 0;
                 var incident = Vector3.Zero;
-                foreach (var lamp in lamps)
+                if (length >= .35f)
                 {
-                    var reach = MathF.Pow(Math.Max(Vector3.Dot(normal, lamp.Direction), 0), lamp.Exponent);
-                    if (lamp.Mask) reach *= lamp.Sampler.WithBrush(docX, docY, 0);
-                    incident += lamp.Tint * (reach * MathF.Exp(lamp.SurfaceTexture * relief));
+                    normal /= length;
+                    float relief = detail?.Sample(x, y) ?? 0;
+                    foreach (var lamp in lamps)
+                    {
+                        var light = lamp.Light;
+                        var coverage = light.Coverage switch
+                        {
+                            LightCoverage.SubjectAndBackground => surface.W + (1 - surface.W) * light.BackgroundFill *
+                                DepthGate(near, light.Reach, light.DepthSoftness),
+                            LightCoverage.DepthOnly => DepthGate(near, light.Reach, light.DepthSoftness),
+                            _ => surface.W
+                        };
+                        if (coverage <= 0) continue;
+                        var reach = MathF.Pow(Math.Max(Vector3.Dot(normal, lamp.Direction), 0), lamp.Exponent);
+                        if (lamp.Mask) reach *= lamp.Sampler.WithBrush(docX, docY, 0);
+                        incident += lamp.Tint * (reach * MathF.Exp(light.SurfaceTexture * relief) * coverage);
+                    }
                 }
+                if (incident == Vector3.Zero && transfer == null) continue;
                 var value = original.Straight;
                 var rgb = new Vector3(value.R, value.G, value.B);
                 var curve = new Vector3(SoftLight(rgb.X), SoftLight(rgb.Y), SoftLight(rgb.Z));
-                var lit = Vector3.Clamp(rgb + (curve - rgb) * (incident * surface.W), Vector3.Zero, Vector3.One);
+                var lit = Vector3.Clamp(rgb + (curve - rgb) * incident, Vector3.Zero, Vector3.One);
+                if (transfer != null)
+                {
+                    var weight = exposure.Region switch
+                    {
+                        ExposureRegion.SubjectWithinDepth => surface.W * DepthGate(near, exposure.Split, exposure.Softness),
+                        ExposureRegion.DepthOnly => DepthGate(near, exposure.Split, exposure.Softness),
+                        _ => surface.W
+                    };
+                    var gain = backgroundGain + (subjectGain - backgroundGain) * weight;
+                    if (gain != 1) lit = Expose(transfer, rgb, lit, gain);
+                }
                 output.Write(x, y, new PixelValue(lit.X, lit.Y, lit.Z, value.A).Premultiplied);
             }
         }
 
-        Vector4 SurfaceAt(SKPoint point)
+        Vector4 SurfaceAt(SKPoint point, out float near)
         {
             var x = Math.Clamp(point.X - .5f, 0, map.Width - 1);
             var y = Math.Clamp(point.Y - .5f, 0, map.Height - 1);
@@ -144,6 +176,9 @@ internal static class SceneLightRenderer
             var y0 = (int)y;
             var x1 = Math.Min(x0 + 1, map.Width - 1);
             var y1 = Math.Min(y0 + 1, map.Height - 1);
+            float Near(int col, int row) => RelativeLightDepth.Disparity(map.Depth[row * map.Width + col]);
+            near = needDepth ? float.Lerp(float.Lerp(Near(x0, y0), Near(x1, y0), x - x0),
+                float.Lerp(Near(x0, y1), Near(x1, y1), x - x0), y - y0) : 0;
             return Vector4.Lerp(Vector4.Lerp(Sample(x0, y0), Sample(x1, y0), x - x0),
                 Vector4.Lerp(Sample(x0, y1), Sample(x1, y1), x - x0), y - y0);
         }
@@ -158,6 +193,24 @@ internal static class SceneLightRenderer
 
         static float SoftLight(float value) => value < .25f
             ? ((16 * value - 12) * value + 4) * value : MathF.Sqrt(value);
+    }
+
+    private static float DepthGate(float near, float reach, float softness)
+    {
+        if (reach <= 0) return 0;
+        if (reach >= 1) return 1;
+        var t = Math.Clamp((near + (1 + softness) * reach - 1) / softness, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    // Adjust the underlying scene once, preserving the linear light added by all lamps.
+    private static Vector3 Expose(TransferTables transfer, Vector3 original, Vector3 lit, float gain)
+    {
+        var linear = new Vector3(transfer.Decode(original.X, 0), transfer.Decode(original.Y, 1), transfer.Decode(original.Z, 2));
+        if (gain > 1) gain /= 1 + (gain - 1) * Math.Max(linear.X, Math.Max(linear.Y, linear.Z));
+        float Channel(float value, float basis, int index) =>
+            transfer.Encode(transfer.Decode(value, index) + (gain - 1) * basis, index);
+        return new(Channel(lit.X, linear.X, 0), Channel(lit.Y, linear.Y, 1), Channel(lit.Z, linear.Z, 2));
     }
 
     private sealed class TransferTables

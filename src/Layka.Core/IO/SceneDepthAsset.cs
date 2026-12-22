@@ -36,7 +36,8 @@ internal static class SceneDepthAsset
         var height = file.ReadInt32();
         var focal = file.ReadSingle();
         var model = Convert.ToHexStringLower(file.ReadBytes(32));
-        var masked = Enum.GetValues<SceneLightNormalModel>().Any(choice => SceneLightAnalysis.Fingerprint(choice) == model);
+        var masked = Enum.GetValues<SceneLightNormalModel>().Any(choice =>
+            SceneLightAnalysis.Fingerprint(choice) == model || SceneLightAnalysis.Fingerprint(choice, 2) == model);
         var limit = masked ? SceneLightAnalysis.AnalysisEdge : MoGeDepth.DetailedAnalysisEdge;
         if (width < 1 || width > limit || height < 1 || height > limit || !float.IsFinite(focal) || focal <= 0 ||
             bytes != HeaderBytes + (long)width * height * (sizeof(float) * 4 + (masked ? 1 : 0)))

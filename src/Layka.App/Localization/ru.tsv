@@ -3253,6 +3253,18 @@ No filesystem export permission requested.	Плагин не запрашива�
 Installing the Marigold runtime…	Установка среды Marigold…
 Light direction	Направление света
 Light mask	Маска света
+Mask and exposure	Маска и экспозиция
+Auto mask	Автомаска
+Subject + background	Объект + фон
+Depth only	Только глубина
+Background fill	Свет на фоне
+Light reach	Дальность света
+Scene exposure	Экспозиция сцены
+Link subject and background	Связать объект и фон
+Exposure mask	Маска экспозиции
+Mask + depth	Маска + глубина
+Subject depth	Глубина объекта
+The auto mask covers the whole scene. Choose Depth only to limit the light.	Автомаска охватывает всю сцену. Чтобы ограничить свет, выберите «Только глубина».
 Link mask: move it together with the layer	Связать маску со слоем для совместного перемещения
 Marigold model license	Лицензия модели Marigold
 Marigold weights are subject to the CreativeML Open RAIL++-M License. By continuing, you agree to its terms and use restrictions (Section 5 and Attachment A). The complete license is linked beside the model selector.	Веса Marigold распространяются по лицензии CreativeML Open RAIL++-M. Продолжая, вы принимаете условия и ограничения использования из раздела 5 и приложения A. Полный текст доступен по ссылке рядом с выбором модели.
