@@ -14,8 +14,9 @@
 
   <PropertyGroup>
     <Product>Layka</Product>
-    <Authors>Layka</Authors>
-    <Company>Layka</Company>
+    <Authors>Alexander Safin</Authors>
+    <Company>$(Authors)</Company>
+    <Copyright>Copyright (c) 2026 $(Authors) (Layka-specific contributions)</Copyright>
     <RepositoryUrl>https://github.com/alvasafin-art/Layka</RepositoryUrl>
   </PropertyGroup>
 

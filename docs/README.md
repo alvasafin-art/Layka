@@ -1,6 +1,6 @@
 # Layka user guide
 
-Layka is a layer-based image editor for compositing and retouching, for Linux and Windows. It is a from-scratch implementation of the macOS app [Compositor](https://github.com/robbietilton/Compositor), with the same tools, adjustments and filters, and it adds one thing of its own: an AI agent can work in it alongside you.
+[Alexander Safin](https://github.com/alvasafin-art) created Layka, a layer-based image editor for Linux and Windows. You can composite and retouch images, apply adjustments and filters, and work alongside an AI agent.
 
 This guide describes what Layka can do and how to do it. It is written for people who use the application; nothing here requires knowing how it is built.
 
@@ -31,3 +31,7 @@ This guide describes what Layka can do and how to do it. It is written for peopl
 ## Conventions
 
 Keys are written for Linux and Windows: Ctrl, Alt and Shift. Menu paths are written as File > Open. Where a dialog or a field has a name, it is quoted as it appears on screen. Sizes are in pixels unless a unit is given.
+
+## Credits and licenses
+
+Layka draws on the macOS editor [Compositor](https://github.com/robbietilton/Compositor). See the [MIT license and upstream copyright notices](../LICENSE) and [third-party software notices](../packaging/THIRD-PARTY-NOTICES.txt).

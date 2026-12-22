@@ -8,7 +8,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $treePath = (Resolve-Path -LiteralPath $Tree).Path
-$binaryVersion = (Get-Item -LiteralPath (Join-Path $treePath 'layka.dll')).VersionInfo.ProductVersion.Split('+')[0]
+$binary = (Get-Item -LiteralPath (Join-Path $treePath 'layka.dll')).VersionInfo
+$binaryVersion = $binary.ProductVersion.Split('+')[0]
 if ($binaryVersion -ne $Version) { throw "Publish version $binaryVersion differs from package version $Version" }
 $outputPath = [IO.Directory]::CreateDirectory($Output).FullName
 if (Get-ChildItem -LiteralPath $outputPath -File) { throw 'Choose an empty output directory for this release.' }
@@ -20,7 +21,7 @@ if ($PreviousPackage) {
     Copy-Item -LiteralPath $base.FullName -Destination $outputPath
 }
 $icon = Join-Path $PSScriptRoot '../../packaging/icons/layka.ico'
-& $Vpk pack -u Layka -v $Version -p $treePath -o $outputPath -c $Rid -r $Rid -e layka.exe --packTitle 'Layka' --icon $icon
+& $Vpk pack -u Layka -v $Version -p $treePath -o $outputPath -c $Rid -r $Rid -e layka.exe --packTitle 'Layka' --packAuthors $binary.CompanyName --icon $icon
 if ($LASTEXITCODE) { throw 'Velopack packaging failed.' }
 $feed = Join-Path $outputPath "releases.$Rid.json"
 $index = Get-Content -Raw -LiteralPath $feed | ConvertFrom-Json

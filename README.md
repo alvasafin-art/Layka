@@ -1,6 +1,6 @@
 # Layka
 
-Created and maintained by [alvasafin-art](https://github.com/alvasafin-art).
+Created and maintained by [Alexander Safin](https://github.com/alvasafin-art).
 
 Layka is a layer-based image editor for compositing and retouching. It keeps projects editable with layers, masks, artboards, nondestructive adjustments, and PSD interchange.
 

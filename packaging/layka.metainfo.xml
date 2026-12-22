@@ -10,8 +10,7 @@
   <description>
     <p>
       Layka is a layer-based image editor for compositing and retouching, with Photoshop-style
-      tools and shortcuts. It is a from-scratch implementation of Compositor, Robbie Tilton's
-      open-source macOS app.
+      tools and shortcuts.
     </p>
     <p>Among what it offers:</p>
     <ul>
@@ -26,7 +25,7 @@
   </description>
 
   <developer id="io.github.alvasafin-art">
-    <name>Layka</name>
+    <name>Alexander Safin</name>
   </developer>
 
   <launchable type="desktop-id">layka.desktop</launchable>

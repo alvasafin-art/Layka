@@ -3,7 +3,7 @@
 APP=layka
 APP_NAME=Layka
 APP_ID=org.layka.Layka
-MAINTAINER="Layka <272899419+alvasafin-art@users.noreply.github.com>"
+MAINTAINER="Alexander Safin <272899419+alvasafin-art@users.noreply.github.com>"
 HOMEPAGE="https://github.com/alvasafin-art/Layka"
 SUMMARY="Layer-based image editor for compositing and retouching"
 
