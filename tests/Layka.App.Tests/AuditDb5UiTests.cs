@@ -186,9 +186,8 @@ public class AuditDb5UiTests
             var settings=new Settings { ImageGenerationApiUrl=$"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/v1",ImageGenerationApiModel="gpt-image-2" };
             settings.ImageOperationRoutes[task]=ImageGenerationRoute.DirectApi;
             var service=new AiTaskService(()=>"http://127.0.0.1:1",Path.Combine(AppContext.BaseDirectory,"ai","engines"));
-            var method=typeof(DirectImageEditTests).GetMethod("ServeMaskedEditAsync",System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
             Action switchBoard=()=>Assert.True(doc.SelectArtboard(second));
-            var reply=(Task)method.Invoke(null,[server,timeout.Token,true,switchBoard,null,null,null])!;
+            var reply=DirectImageEditTests.ServeMaskedEditAsync(server,timeout.Token,beforeReply:switchBoard);
             var run=service.RunDirectImageAsync(new EditorCommandService(doc),DirectImageGenerator.For(settings,task),
                 new AiTaskRequest {Task=task},()=>true,timeout.Token);
             await reply;

@@ -2258,7 +2258,19 @@ Requires a model that accepts input images	Нужна модель, приним
 Uses the selection and surrounding context	Учитывает выделение и окружающий контекст
 This operation is currently unavailable for this connection.	Операция пока недоступна через это подключение.
 Choose at most six reference images.	Выберите до шести референсов.
-The model returned a different aspect ratio. The edit was discarded.	Модель вернула изображение с другим соотношением сторон. Правка не применена.
+The model returned a different aspect ratio. Expected frame {0} × {1} and received {2} × {3}.	Модель вернула изображение с другим соотношением сторон. Ожидаемый кадр {0} × {1}, получено {2} × {3}.
+Open AI result	Открыть результат ИИ
+AI result	Результат ИИ
+The model returned no applicable change in the selection.	В результате модели нет правки, которую можно применить к выделению.
+Open in new tab	Открыть в новой вкладке
+Open in new tabs	Открыть в новых вкладках
+Apply available variants	Применить доступные варианты
+Available edits: {0}.	Доступно правок: {0}.
+Discard results	Отказаться
+Images received: {0} of {1} requested.	Получено изображений: {0} из {1}.
+Charge unreported for {0} request(s).	Списание не указано для запросов: {0}.
+Confirmed charge: {0}.	Подтверждённое списание: {0}.
+Unable to retain the generated image.	Не удалось сохранить полученное изображение в памяти.
 The image provider does not offer this endpoint or model at the configured address.	По указанному адресу провайдер не поддерживает этот метод или модель.
 The image API returned no generation identifier.	API изображений не вернул номер задачи.
 The image API returned no generation status.	API изображений не вернул статус задачи.
@@ -3813,7 +3825,6 @@ The selected image transport does not accept a native mask.	Выбранный �
 The selected upscale factor is unavailable for this model.	Выбранный масштаб недоступен для этой модели.
 The image API returned no separate mask.	API изображений не вернул отдельную маску.
 The segmentation mask dimensions do not match the input image.	Размеры маски не совпадают с размерами исходного изображения.
-Enter the AI Studio model as art://folder/model.	Укажите ID модели AI Studio в формате art://folder/model.
 Guidance scale	Соответствие промпту
 Creativity	Креативность
 Watermark	Водяной знак
@@ -3822,3 +3833,46 @@ Change API URL	Изменить адрес API
 Custom API	Свой API
 Gemini-compatible	Совместимый с Gemini
 Service	Сервис
+The image provider requires organization verification for this model.	Для этой модели провайдер требует подтвердить организацию.
+The image provider does not offer this request in your region.	Эта операция у провайдера недоступна в вашем регионе.
+The prompt exceeds the image provider's length limit.	Длина промпта превышает ограничение провайдера.
+The image provider timed out while handling the request.	Провайдер не успел обработать запрос за отведённое время.
+The provider reported a cost for this request.	Провайдер сообщил стоимость этого запроса.
+Layka could not verify whether the provider charged for this request.	Layka не удалось проверить, списал ли провайдер средства за запрос.
+The image API did not return a response.	API изображений не вернул ответ.
+Could not read the image API response.	Не удалось прочитать ответ API изображений.
+Could not obtain the image API result.	Не удалось получить результат от API изображений.
+The image download redirect was blocked.	Переход по ссылке для скачивания изображения заблокирован.
+The image download address is not approved for the system proxy.	Адрес скачивания изображения не входит в список разрешённых для системного прокси.
+The image API returned an unsafe image download address.	API вернул небезопасный адрес скачивания изображения.
+The image API response exceeds the allowed size.	Ответ API изображений превышает допустимый объём.
+The image API returned an unsupported data URI.	API изображений вернул неподдерживаемый формат встроенных данных.
+The image API returned an invalid image response.	Ответ API изображений имеет неверный формат.
+The image API returned invalid image data.	API вернул повреждённые данные изображения.
+The generated image exceeds the response size limit.	Изображение превышает допустимый объём ответа API.
+The generator returned an unreadable image or unsupported dimensions.	Получено нечитаемое изображение или изображение неподдерживаемого размера.
+The generated image could not be decoded.	Не удалось декодировать созданное изображение.
+The image API returned no separate foreground mask.	API изображений не вернул отдельную маску переднего плана.
+The requested upscale exceeds the image API result size limit. Choose a smaller scale or source image.	Результат увеличения превысит ограничение API. Уменьшите масштаб или размер исходного изображения.
+The upscaler returned dimensions that do not match the requested scale.	Размер полученного изображения не соответствует запрошенному масштабу.
+Could not reach the segmentation API or read its response.	Не удалось подключиться к API сегментации или прочитать его ответ.
+The segmentation API returned no PNG mask.	API сегментации не вернул маску PNG.
+The selected AI operation timed out.	Истекло время ожидания результата операции ИИ.
+Gemini returned an invalid image response.	Ответ Gemini содержит некорректные данные изображения.
+Gemini returned more images than requested.	Gemini вернул больше изображений, чем было запрошено.
+Gemini returned no image.	Gemini не вернул изображение.
+Gemini returned too many image parts.	Gemini вернул слишком много частей изображения.
+Gemini returned an SVG that exceeds the response size limit.	Полученный от Gemini файл SVG превышает допустимый объём ответа.
+The image API returned no image.	API не вернул изображение.
+The image API did not return exactly one image.	В ответе API ожидалось одно изображение.
+The image chat API returned no single image.	В ответе API чата ожидалось одно изображение.
+The transfer exceeds its allowed size.	Объём передачи превышает допустимый предел.
+Open the result in a new tab?	Открыть результат в новой вкладке?
+Save PNG…	Сохранить PNG…
+The upscaler returned {0} × {1} px. The requested size was {2} × {3} px.	Сервис увеличения вернул {0} × {1} пикс. Запрошенный размер — {2} × {3} пикс.
+Reported cost for this result is {0}.	Провайдер указал стоимость результата — {0}.
+The system proxy route changed during the image download.	Во время скачивания изображения изменился маршрут системного прокси.
+Layka could not determine the system proxy route for the image download.	Layka не удалось определить маршрут системного прокси для скачивания изображения.
+The image download failed through the selected system proxy.	Не удалось скачать изображение через выбранный системный прокси.
+The result server refused access to the image.	Сервер выдачи отказал в доступе к изображению.
+The result server could not find the generated image.	Сервер выдачи не нашёл созданное изображение.

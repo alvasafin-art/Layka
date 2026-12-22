@@ -16,6 +16,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     internal const string Unsupported = "unsupported_image_parameters";
     internal static readonly string[] Backgrounds = ["auto", "opaque", "transparent"];
     private static readonly string[] Qualities = ["auto", "low", "medium", "high"];
+    internal static readonly string[] ExtendedQualities = [.. Qualities, "xhigh", "max"];
     private static readonly string[] FieldNames =
         ["resolution", "image_resolution", "image_size", "size", "quality", "background", "thinking_level", "reasoning_effort", "aspect_ratio",
             "input_references", "n", "output_format", "mask", "image", "image[]"];
@@ -98,7 +99,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         if (provider == ImageApiProvider.OpenAiImages && model.StartsWith("gpt-image-", StringComparison.Ordinal))
         {
             var quality = model.StartsWith("gpt-image-2.5-", StringComparison.Ordinal) ||
-                model.StartsWith("gpt-image-2.6-", StringComparison.Ordinal) ? Qualities.Concat(["xhigh", "max"]).ToArray() : Qualities;
+                model.StartsWith("gpt-image-2.6-", StringComparison.Ordinal) ? ExtendedQualities : Qualities;
             return Filter(new Dictionary<string, string[]> { ["size"] = [], ["quality"] = quality, ["background"] = Backgrounds });
         }
         if (GeminiImageProfile.GatewayEngineId(provider) != null && GeminiImageProfile.IsNanoBanana3Model(model))
@@ -144,10 +145,12 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         _ => []
     };
 
-    internal (int Width, int Height)? Aspect(int width, int height)
+    internal (int Width, int Height)? Aspect(int width, int height, string? selected = null)
     {
         if (!fields.ContainsKey("aspect_ratio") || width <= 0 || height <= 0) return null;
         var allowed = Choices("aspect_ratio");
+        if (selected != null && allowed.Contains(selected) && Dimensions(selected, ':') is { } selectedRatio)
+            return selectedRatio;
         if (allowed.Length == 0) return NanoBanana.Ratio(width, height);
         return allowed.Select(value => Dimensions(value, ':')).Where(ratio => ratio.HasValue)
             .OrderBy(ratio => Math.Abs(Math.Log((double)ratio!.Value.Width / ratio.Value.Height * height / width)))

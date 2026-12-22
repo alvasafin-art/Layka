@@ -79,7 +79,7 @@ internal sealed partial class DirectImageApi
             DirectImageProtocol.Images => ImageApiProvider.OpenAiImages,
             _ => format
         };
-        var profile = WireProfile(model);
+        var profile = WireProfile();
         var betterNano = DirectImageProtocols.IsBetterTokenNano(this, model);
         var nano = GeminiImageProfile.GatewayEngineId(requestProvider) != null && GeminiImageProfile.IsNanoBanana3Model(model);
         var size = $"{width}x{height}";
@@ -191,16 +191,23 @@ internal sealed partial class DirectImageApi
         AiTaskKind? operation = null, TimeSpan? requestTimeout = null, string? maskOutput = null)
     {
         var polza = protocol == DirectImageProtocol.Polza || protocol == null && format == ImageApiProvider.Polza;
-        var nano = (polza || protocol == DirectImageProtocol.OpenRouterImages || format == ImageApiProvider.OpenRouter) &&
-            GeminiImageProfile.IsNanoBanana3Model(model);
-        var edit = files is { Images.Count: > 0 } || polza && nano;
+        var edit = files is { Images.Count: > 0 } || polza && GeminiImageProfile.IsNanoBanana3Model(model);
         return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target, protocol, operation),
-            token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes, protocol, transport,
-            requestTimeout, maskOutput, WireProfile(model));
+            token, onCharge, progress, ResponseLimit(model, protocol), protocol, transport,
+            requestTimeout, maskOutput, WireProfile());
     }
 
-    internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token, IProgress<TransferProgress>? progress = null) =>
-        GenerateAsync(key, true, CreateUpscaleBody(png, factor), token, progress: progress);
+    private int ResponseLimit(string model, DirectImageProtocol? protocol) =>
+        (protocol is DirectImageProtocol.Polza or DirectImageProtocol.OpenRouterImages ||
+            format == ImageApiProvider.OpenRouter || protocol == null && format == ImageApiProvider.Polza) &&
+        GeminiImageProfile.IsNanoBanana3Model(model) ? MaximumLargeImageResponseBytes : MaximumResponseBytes;
+
+    internal int UpscaleResponseLimit(string model, DirectImageProtocol protocol) =>
+        protocol == DirectImageProtocol.Polza ? MaximumResponseBytes : ResponseLimit(model, protocol);
+
+    internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token,
+        IProgress<TransferProgress>? progress = null, Action<ImageApiRate>? onCharge = null) =>
+        GenerateAsync(key, true, CreateUpscaleBody(png, factor), token, onCharge, progress: progress);
 
     internal Task<SKBitmap> UpscaleAsync(string key, string model, byte[] png, int factor, int width, int height,
         CancellationToken token, Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress = null,
@@ -251,45 +258,52 @@ internal sealed partial class DirectImageApi
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = progress == null ? body : new MeasuredHttpContent(body, progress, "Waiting for image provider…")
+            Content = new MeasuredHttpContent(body, progress, "Waiting for image provider…", singleUpload: true)
         };
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = ComfyServerAddress.UseProxy(endpoint) })
-        {
-            MaxResponseContentBufferSize = maximumBytes,
-            Timeout = Timeout.InfiniteTimeSpan
-        };
+        key = DirectImageHttp.RequireKey(key);
         using var deadline = DirectImageHttp.StartDeadline(token, requestTimeout);
+        var costReported = false;
+        var stage = "The image API did not return a response.";
         try
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue(profile?.Project == null ? "Bearer" : "Api-Key", key.Trim());
-            if (profile?.Project is { } project) request.Headers.Add("OpenAI-Project", project);
-            var http = transport ?? client;
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            var http = transport ?? DirectImageHttp.ApiClient(endpoint);
             using var response = await SendAsync(http, request, deadline.Token);
+            stage = "Could not read the image API response.";
             using var bodyStream = await DirectImageHttp.ReadBoundedAsync(response.Content, progress, maximumBytes, deadline.Token);
             if (response.Content.Headers.ContentType?.MediaType is "image/png" or "image/jpeg" or "image/webp" or "application/octet-stream")
             {
                 if (maskOutput != null) throw new InvalidDataException("The image API returned no separate foreground mask.");
-                return DirectImageGenerator.Decode(bodyStream, pngOnly: false, maximumBytes: maximumBytes);
+                return DirectImageHttp.CompleteImage(DirectImageGenerator.Decode(bodyStream, pngOnly: false, maximumBytes: maximumBytes),
+                    deadline.Token);
             }
             using var json = await JsonDocument.ParseAsync(bodyStream, cancellationToken: deadline.Token);
-            if (edit && (protocol == DirectImageProtocol.Polza || protocol == null && format == ImageApiProvider.Polza))
-                return await ReadPolzaMediaAsync(http, endpoint, json.RootElement, key, deadline.Token, onCharge, progress, maximumBytes, maskOutput);
-            ReportCharge(json.RootElement, onCharge, protocol);
-            return await ReadImageAsync(json.RootElement, deadline.Token, progress, maximumBytes, protocol, maskOutput,
-                profile?.ResultArray);
+            ReportCharge(json.RootElement);
+            stage = "Could not obtain the image API result.";
+            var image = edit && (protocol == DirectImageProtocol.Polza || protocol == null && format == ImageApiProvider.Polza)
+                ? await ReadPolzaMediaAsync(http, endpoint, json.RootElement, key, deadline.Token, ReportCharge, progress, maximumBytes, maskOutput)
+                : await ReadImageAsync(json.RootElement, deadline.Token, progress, maximumBytes, protocol, maskOutput, profile?.ResultArray);
+            return DirectImageHttp.CompleteImage(image, deadline.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new TimeoutException("The image API request timed out."); }
-        catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
-        catch (JsonException) { throw new InvalidDataException("The image API returned an invalid image response."); }
-        catch (FormatException) { throw new InvalidDataException("The image API returned invalid image data."); }
-    }
+        { throw new TimeoutException(Locale.T("The image API request timed out.") + " " + DirectImageHttp.WithChargeStatus(stage, costReported)); }
+        catch (Exception error) when (error is HttpRequestException or IOException)
+        { throw new InvalidOperationException(DirectImageHttp.WithChargeStatus(stage, costReported)); }
+        catch (JsonException)
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus("The image API returned an invalid image response.", costReported)); }
+        catch (FormatException)
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus("The image API returned invalid image data.", costReported)); }
+        catch (InvalidDataException error)
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus(error.Message, costReported)); }
 
-    private void ReportCharge(JsonElement result, Action<ImageApiRate>? onCharge, DirectImageProtocol? protocol = null)
-    {
-        var openRouter = protocol == DirectImageProtocol.OpenRouterImages || format == ImageApiProvider.OpenRouter;
-        if (onCharge != null && ImageApiRate.FromResponse(result, openRouter ? "USD" : null) is { } charge)
-            onCharge(charge);
+        void ReportCharge(JsonElement result)
+        {
+            var openRouter = protocol == DirectImageProtocol.OpenRouterImages || format == ImageApiProvider.OpenRouter;
+            var service = ImageApiProviders.Match(endpoint)?.Name;
+            if (costReported || ImageApiRate.FromResponse(result, openRouter ? "USD" : null, service) is not { } charge) return;
+            costReported = true;
+            onCharge?.Invoke(charge);
+        }
     }
 
     private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpRequestMessage request, CancellationToken token)
@@ -300,14 +314,11 @@ internal sealed partial class DirectImageApi
     }
 
     private async Task<SKBitmap> ReadPolzaMediaAsync(HttpClient client, Uri endpoint, JsonElement reply, string key, CancellationToken token,
-        Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress, int maximumBytes, string? maskOutput)
+        Action<JsonElement> reportCharge, IProgress<TransferProgress>? progress, int maximumBytes, string? maskOutput)
     {
         if (TryProperty(reply, "data", out var ready) && (ready.ValueKind == JsonValueKind.Object ||
             ready.ValueKind == JsonValueKind.Array && ready.GetArrayLength() > 0))
-        {
-            ReportCharge(reply, onCharge);
             return await ReadImageAsync(reply, token, progress, maximumBytes, maskOutput: maskOutput);
-        }
         if (!TryProperty(reply, "id", out var idNode) || idNode.ValueKind != JsonValueKind.String || idNode.GetString() is not { Length: > 0 and <= 128 } id
             || id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')))
             throw new InvalidDataException("The image API returned no generation identifier.");
@@ -317,19 +328,17 @@ internal sealed partial class DirectImageApi
         {
             await Task.Delay(TimeSpan.FromSeconds(3), token);
             using var request = new HttpRequestMessage(HttpMethod.Get, statusUrl);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             using var response = await SendAsync(client, request, token);
             using var body = await DirectImageHttp.ReadBoundedAsync(response.Content, null, maximumBytes, token);
             using var detail = await JsonDocument.ParseAsync(body, cancellationToken: token);
+            reportCharge(detail.RootElement);
             if (!TryProperty(detail.RootElement, "status", out var state) || state.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("The image API returned no generation status.");
             if (state.GetString() is "pending" or "processing" or "queued" or "running") continue;
             if (state.GetString() is "completed" or "succeeded" or "success")
-            {
-                ReportCharge(detail.RootElement, onCharge);
                 return await ReadImageAsync(detail.RootElement, token, progress, maximumBytes, maskOutput: maskOutput);
-            }
-            throw new InvalidOperationException("The image provider did not complete the request.");
+            throw new InvalidDataException("The image provider did not complete the request.");
         }
     }
 

@@ -153,7 +153,7 @@ internal sealed partial record DirectImageGenerator
             : api.GeminiInteractionsEndpoint();
         var key = draftKey ?? ConnectionKey(api.CredentialEndpoint);
         if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
-        return GeminiImageApi.SendAsync(endpoint, key.Trim(), Model, task, prompt, width, height, files, settings, token,
+        return GeminiImageApi.SendAsync(endpoint, key, Model, task, prompt, width, height, files, settings, token,
             progress, transport, contract, DirectImageProtocols.IsBetterToken(api), onCharge, AdvertisedParameters, requestTimeout);
     }
 
@@ -166,12 +166,14 @@ internal sealed partial record DirectImageGenerator
         using var codec = SKCodec.Create(file, out var status);
         if (codec == null || status != SKCodecResult.Success || (pngOnly ? codec.EncodedFormat != SKEncodedImageFormat.Png
                 : codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Webp))
-            || !DocumentLimits.FitsSurface(codec.Info.Width, codec.Info.Height)
-            || (long)codec.Info.Width * codec.Info.Height * 4 > 2L * maximumBytes)
+            || !FitsDecodedImage(codec.Info.Width, codec.Info.Height, maximumBytes))
             throw new InvalidDataException("The generator returned an unreadable image or unsupported dimensions.");
         var bitmap = Pixels.NewColor(codec.Info.Width, codec.Info.Height);
         if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) == SKCodecResult.Success) return bitmap;
         bitmap.Dispose();
         throw new InvalidDataException("The generated image could not be decoded.");
     }
+
+    internal static bool FitsDecodedImage(int width, int height, int maximumBytes) =>
+        DocumentLimits.FitsSurface(width, height, 4) && (long)width * height * 4 <= 2L * maximumBytes;
 }

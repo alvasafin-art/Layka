@@ -29,7 +29,8 @@ public sealed partial class MainWindow
     internal bool AiFloatingVisible => aiFloatingHost.IsVisible;
     internal int AiReferenceCount => aiReferences.Count;
     internal Border AiFloatingPanel => aiFloatingHost;
-    internal Task RunAiForTests(AiTaskKind task, string? prompt = null) => RunAi(task, prompt ?? "", useInlinePrompt: prompt != null);
+    internal Task RunAiForTests(AiTaskKind task, string? prompt = null, int runCount = 1) =>
+        RunAi(task, prompt ?? "", useInlinePrompt: prompt != null, runCount: runCount);
     private SKBitmap? floatingBoundsMask;
     private SKRectI floatingBounds;
     private Point? aiFloatingPinnedPosition;
@@ -1363,7 +1364,8 @@ public sealed partial class MainWindow
             var editor = new EditorCommandService(targetSession);
             var canvasExpanded = direct != null
                 ? await aiTasks.RunDirectImageAsync(editor, direct, request, TargetAvailable, cancellation, ExpansionFrameUnchanged,
-                    allowTransaction: assistantSelectionTarget != null)
+                    allowTransaction: assistantSelectionTarget != null,
+                    offerRecovery: assistantSelectionTarget == null ? OfferDirectImageRecovery : null)
                 : await aiTasks.RunAsync(editor, request, TargetAvailable, cancellation, ExpansionFrameUnchanged,
                     allowTransaction: assistantSelectionTarget != null);
             if (task == AiTaskKind.GenerateImage && direct == null && engine?.Binding(AiTaskKind.ImageEdit) != null &&
@@ -1384,6 +1386,94 @@ public sealed partial class MainWindow
             await Prompts.Alert(this, "AI operation unavailable", error.Message);
         }
         catch (Exception error) when (assistantSelectionTarget == null) { if (target == session) AiFailed(error.Message); }
+    }
+
+    private Task<bool> OfferDirectImageRecovery(DirectImageRecovery recovery, CancellationToken token) =>
+        OfferDirectImageRecovery(recovery, token, PickExportPath);
+
+    internal Task OfferUnappliedAiResult(SKBitmap image, string reason,
+        Func<FilePickerSaveOptions, Task<string?>> choosePath, CancellationToken token) =>
+        OfferDirectImageRecovery(new([image], 0, reason, Upscale: true), token, choosePath);
+
+    private async Task<bool> OfferDirectImageRecovery(DirectImageRecovery recovery, CancellationToken token,
+        Func<FilePickerSaveOptions, Task<string?>> choosePath)
+    {
+        var canApply = recovery.Applicable > 0;
+        var openLabel = recovery.Images.Count == 1 ? "Open in new tab" : "Open in new tabs";
+        var message = recovery.Upscale ? recovery.Reason + " " + Locale.T("Open the result in a new tab?")
+            : canApply ? recovery.Reason + "\n" + string.Format(Locale.T("Available edits: {0}."), recovery.Applicable)
+            : recovery.Reason;
+        var baseName = Locale.T("AI result");
+        while (IsVisible && !token.IsCancellationRequested)
+        {
+            var body = new TextBlock { Text = message, MaxWidth = 420, TextWrapping = TextWrapping.Wrap };
+            var dialog = new DialogWindow("Open AI result", body, canApply ? "Apply available variants" : openLabel);
+            dialog.SetCancelLabel(Locale.T("Discard results"));
+            var open = false;
+            var save = false;
+            if (canApply)
+                dialog.AddSecondaryAction(openLabel, () => { open = true; dialog.Close(false); });
+            if (recovery.Upscale)
+                dialog.AddSecondaryAction("Save PNG…", () => { save = true; dialog.Close(false); });
+            bool accepted;
+            using (token.Register(() => Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(false); })))
+                accepted = await dialog.Ask(this);
+            if (!IsVisible || token.IsCancellationRequested) return false;
+            if (accepted && canApply) return true;
+            if (accepted || open)
+            {
+                for (var i = 0; i < recovery.Images.Count; i++)
+                {
+                    var name = recovery.Images.Count == 1 ? baseName : $"{baseName} {i + 1}";
+                    OpenRecoveredImage(recovery.Images[i], name);
+                }
+                return false;
+            }
+            if (!save) return false;
+            try
+            {
+                var choice = await choosePath(new FilePickerSaveOptions
+                {
+                    Title = Locale.T("Save PNG…"), SuggestedFileName = baseName + ".png", DefaultExtension = "png",
+                    FileTypeChoices = [new FilePickerFileType("PNG image") { Patterns = ["*.png"] }]
+                });
+                if (!IsVisible || token.IsCancellationRequested) return false;
+                if (choice == null) continue;
+                var path = Path.GetFullPath(choice);
+                ValidateRasterExportPath(path, ExportFormat.Png, "png");
+                if (IsPathBusy(path)) throw new IOException("The export destination is open or in use. Choose a different filename.");
+                fileOperations.Add(path);
+                try
+                {
+                    await Task.Run(() => ImageFiles.Save(recovery.Images[0], path, ExportFormat.Png,
+                        resolution: null, cancellationToken: token), token);
+                }
+                finally { fileOperations.Remove(path); }
+                return false;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                if (IsVisible && !token.IsCancellationRequested) await Prompts.Alert(this, "Couldn't export", error.Message);
+            }
+        }
+        return false;
+    }
+
+    private void OpenRecoveredImage(SKBitmap image, string name)
+    {
+        var document = new Document(image.Width, image.Height) { Depth = Pixels.DepthOf(image), Profile = Pixels.ProfileOf(image) };
+        var result = new EditorSession(document) { SuggestedName = name };
+        // Separate handles retain the decoded pixels after the operation releases its handle.
+        SKBitmap? pixels = new();
+        try
+        {
+            if (!image.ExtractSubset(pixels, image.Info.Rect))
+                throw new InvalidDataException("Unable to retain the generated image.");
+            var layer = result.AddImageLayer(name, pixels, fit: false);
+            if (ReferenceEquals(layer.Pixels, pixels)) pixels = null;
+        }
+        finally { pixels?.Dispose(); }
+        AddSession(result);
     }
 
     private const string MaskSizeWarning = "For masked edits, choose Auto, 1K or 2K in generation settings.";

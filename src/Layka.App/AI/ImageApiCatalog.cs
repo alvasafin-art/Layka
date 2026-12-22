@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace Layka.App.AI;
@@ -27,16 +26,15 @@ internal static class ImageApiCatalog
     internal static async Task<Model[]> ReadAsync(DirectImageApi api, string? key, CancellationToken token,
         HttpClient? transport = null, bool includeUnknown = false)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        using var timeout = DirectImageHttp.StartDeadline(token, TimeSpan.FromSeconds(25));
         token = timeout.Token;
-        using var client = transport == null ? CreateClient(api.CatalogEndpoint) : null;
         var endpoint = api.CatalogEndpoint;
+        var client = transport ?? DirectImageHttp.CatalogClient(endpoint);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var models = new Dictionary<string, Model>(StringComparer.Ordinal);
         for (var page = 0; page < 20; page++)
         {
-            using var json = await GetAsync(transport ?? client!, api, endpoint, key, token);
+            using var json = await GetAsync(client, api, endpoint, key, token);
             var root = json.RootElement;
             var rows = root.ValueKind == JsonValueKind.Array ? root : Property(root, "data", "models", "items");
             if (rows.ValueKind != JsonValueKind.Array)
@@ -67,8 +65,7 @@ internal static class ImageApiCatalog
             ImageApiProvider.OpenRouter => api.OpenRouterImageEndpoints(model),
             _ => new Uri(list.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/" + Uri.EscapeDataString(model))
         };
-        using var client = CreateClient(endpoint);
-        using var json = await GetAsync(client, api, endpoint, key, token);
+        using var json = await GetAsync(DirectImageHttp.CatalogClient(endpoint), api, endpoint, key, token);
         var data = Property(json.RootElement, "data");
         if (data.ValueKind != JsonValueKind.Object) data = json.RootElement;
         var fields = ReadParameters(data);
@@ -103,23 +100,18 @@ internal static class ImageApiCatalog
         return fields;
     }
 
-    private static HttpClient CreateClient(Uri endpoint) => new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(endpoint)
-    }) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-
     private static async Task<JsonDocument> GetAsync(HttpClient client, DirectImageApi api, Uri endpoint, string? key,
         CancellationToken token)
     {
+        using var timeout = DirectImageHttp.StartDeadline(token, TimeSpan.FromSeconds(15));
+        token = timeout.Token;
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
-        if (!string.IsNullOrWhiteSpace(key))
+        if (DirectImageHttp.NormalizeKey(key) is { } normalizedKey)
         {
-            if (key.Any(character => character <= ' ' || character >= 127))
-                throw new FormatException("The API key contains invalid characters. Paste the key again.");
-            if (api.CatalogProvider == ImageApiProvider.Gemini) request.Headers.Add("x-goog-api-key", key);
-            else request.Headers.Authorization = new(ImageApiProviders.Match(endpoint)?.FolderProject == true ? "Api-Key" : "Bearer", key);
+            if (api.CatalogProvider == ImageApiProvider.Gemini) request.Headers.Add("x-goog-api-key", normalizedKey);
+            else request.Headers.Authorization = new("Bearer", normalizedKey);
         }
-        using var response = await client.SendAsync(request, token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             throw new InvalidOperationException("The API refused authorization. Check the key.");
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
@@ -128,8 +120,8 @@ internal static class ImageApiCatalog
             throw new InvalidOperationException("The API rate-limited the catalog. Try again later.");
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Catalog request failed (HTTP {(int)response.StatusCode}).");
-        return await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token)
-            ?? throw new InvalidDataException("The API returned an invalid model catalog.");
+        using var body = await DirectImageHttp.ReadBoundedAsync(response.Content, null, 4 * 1024 * 1024, token);
+        return await JsonDocument.ParseAsync(body, cancellationToken: token);
     }
 
     private static Uri WithQuery(Uri endpoint, string field, string value) => new(endpoint.AbsoluteUri +
