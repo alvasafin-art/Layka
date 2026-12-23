@@ -71,11 +71,6 @@ internal sealed class GeminiImageResult : IDisposable
 
 internal static class GeminiImageApi
 {
-    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-    {
-        Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 256 * 1024 * 1024
-    };
-
     internal static JsonObject CreateRequest(string model, AiTaskKind task, string prompt, int width, int height,
         DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings)
     {
@@ -240,32 +235,48 @@ internal static class GeminiImageApi
         var body = JsonContent.Create(payload);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = progress == null ? body : new MeasuredHttpContent(body, progress, "Waiting for Gemini…")
+            Content = new MeasuredHttpContent(body, progress, "Waiting for Gemini…", singleUpload: true)
         };
-        request.Headers.Add("x-goog-api-key", key);
+        request.Headers.Add("x-goog-api-key", DirectImageHttp.RequireKey(key));
         if (native && betterToken) request.Headers.Add("X-BetterToken-Max-Images", task == AiTaskKind.DecomposeImage ? "6" : "1");
         if (!native) request.Headers.Add("Api-Revision", "2026-05-20");
         using var deadline = DirectImageHttp.StartDeadline(token, requestTimeout);
+        var costReported = false;
+        var stage = "The image API did not return a response.";
         try
         {
-            using var response = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            using var response = await (transport ?? DirectImageHttp.ApiClient(endpoint)).SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
                 throw await DirectImageHttp.FailureAsync(response, deadline.Token,
                     geminiCapability: !native && GeminiImageProfile.IsSpecialOperation(task));
+            stage = "Could not read the image API response.";
             const int maximumBytes = 256 * 1024 * 1024;
             using var stream = await DirectImageHttp.ReadBoundedAsync(response.Content, progress, maximumBytes, deadline.Token);
             using var json = await JsonDocument.ParseAsync(stream, cancellationToken: deadline.Token);
-            if (onCharge != null && ImageApiRate.FromResponse(json.RootElement, null) is { } rate) onCharge(rate);
+            if (ImageApiRate.FromResponse(json.RootElement, null) is { } rate)
+            {
+                costReported = true;
+                onCharge?.Invoke(rate);
+            }
             var result = ReadResult(json.RootElement);
+            if (deadline.IsCancellationRequested)
+            {
+                result.Dispose();
+                deadline.Token.ThrowIfCancellationRequested();
+            }
             if (result.Images.Count <= (task == AiTaskKind.DecomposeImage ? 6 : 1)) return result;
             result.Dispose();
             throw new InvalidDataException("Gemini returned more images than requested.");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new TimeoutException("The image API request timed out."); }
-        catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
+        { throw new TimeoutException(Locale.T("The image API request timed out.") + " " + DirectImageHttp.WithChargeStatus(stage, costReported)); }
+        catch (Exception error) when (error is HttpRequestException or IOException)
+        { throw new InvalidOperationException(DirectImageHttp.WithChargeStatus(stage, costReported)); }
         catch (Exception error) when (error is JsonException or FormatException or KeyNotFoundException or ArgumentException)
-        { throw new InvalidDataException("Gemini returned an invalid image response."); }
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus("Gemini returned an invalid image response.", costReported)); }
+        catch (InvalidDataException error)
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus(error.Message, costReported)); }
     }
 
     internal static GeminiImageResult ReadResult(JsonElement response)

@@ -17,8 +17,14 @@ namespace Layka.App.Tests;
 
 public sealed partial class ImageConnectionTests
 {
-    [AvaloniaFact]
-    public async Task Configured_API_upscaler_sends_the_model_and_source_and_inserts_the_returned_image()
+    [AvaloniaTheory]
+    [InlineData(49, 33, 98, 66, false)]
+    [InlineData(3, 5, 6, 10, false)]
+    [InlineData(49, 33, 97, 66, false)]
+    [InlineData(49, 33, 196, 132, false)]
+    [InlineData(49, 33, 97, 66, true)]
+    public async Task Configured_API_upscaler_sends_the_model_and_applies_only_the_exact_scale(int sourceWidth, int sourceHeight,
+        int resultWidth, int resultHeight, bool cancelDuringOffer)
     {
         const string model = "example/custom-upscaler";
         const string key = "test-upscale-key";
@@ -46,13 +52,52 @@ public sealed partial class ImageConnectionTests
             Assert.Contains(choices, choice => choice.Name == "My upscaler" && choice.Identifier == model);
             Assert.DoesNotContain(choices, choice => choice.Identifier == "example/image-edit");
             var service = new AiTaskService(() => "http://127.0.0.1:1", Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
-            var session = EditorSession.NewCanvas(48, 32, SKColors.CornflowerBlue);
-            await service.RunDirectImageAsync(new EditorCommandService(session), generator,
-                new AiTaskRequest { Task = AiTaskKind.Upscale, Settings = new() { UpscaleFactor = 2 } }, () => true, timeout.Token);
+            var session = EditorSession.NewCanvas(sourceWidth, sourceHeight, SKColors.CornflowerBlue);
+            var history = session.History.CurrentId;
+            SKBitmap? offered = null;
+            var apply = service.RunDirectImageAsync(new EditorCommandService(session), generator,
+                new AiTaskRequest { Task = AiTaskKind.Upscale, Settings = new() { UpscaleFactor = 2 } }, () => true, timeout.Token,
+                offerRecovery: (recovery, _) =>
+                {
+                    Assert.True(recovery.Upscale);
+                    Assert.Equal(0, recovery.Applicable);
+                    var image = Assert.Single(recovery.Images);
+                    var message = recovery.Reason;
+                    Assert.Null(offered);
+                    offered = image;
+                    Assert.Equal((resultWidth, resultHeight), (image.Width, image.Height));
+                    Assert.Equal(SKColors.CornflowerBlue, image.GetPixel(0, 0));
+                    Assert.Contains($"{resultWidth} × {resultHeight}", message);
+                    Assert.Contains($"{sourceWidth * 2} × {sourceHeight * 2}", message);
+                    Assert.Contains(new ImageApiRate(0.42m, 0.42m, "EUR").Label, message);
+                    if (cancelDuringOffer) service.Cancel(session);
+                    return Task.FromResult(false);
+                });
+            if (resultWidth == sourceWidth * 2 && resultHeight == sourceHeight * 2)
+            {
+                await apply;
+                Assert.Equal(AiOperationStatus.Completed, service.Operation?.Status);
+                Assert.Equal((resultWidth, resultHeight), (session.Document.Width, session.Document.Height));
+                Assert.Null(offered);
+            }
+            else
+            {
+                if (cancelDuringOffer)
+                {
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => apply);
+                    Assert.Equal(AiOperationStatus.Cancelled, service.Operation?.Status);
+                }
+                else
+                {
+                    var error = await Assert.ThrowsAsync<InvalidDataException>(() => apply);
+                    Assert.Contains(Locale.T("The provider reported a cost for this request."), error.Message);
+                    Assert.Equal(AiOperationStatus.Failed, service.Operation?.Status);
+                }
+                Assert.Equal((sourceWidth, sourceHeight), (session.Document.Width, session.Document.Height));
+                Assert.Equal(history, session.History.CurrentId);
+                Assert.Equal(IntPtr.Zero, Assert.IsType<SKBitmap>(offered).Handle);
+            }
             await reply;
-            Assert.Equal(AiOperationStatus.Completed, service.Operation?.Status);
-            Assert.Equal(96, session.Document.Width);
-            Assert.Equal(64, session.Document.Height);
             Assert.Equal(new ImageApiRate(0.42m, 0.42m, "EUR"), service.LastDirectImageCharge?.Rate);
         }
         finally
@@ -78,18 +123,26 @@ public sealed partial class ImageConnectionTests
             Assert.Equal(body.Length, await reader.ReadBlockAsync(body.AsMemory(), timeout.Token));
             var multipart = new string(body);
             Assert.Contains(model, multipart);
-            Assert.Contains("96x64", multipart);
+            Assert.Contains($"{sourceWidth * 2}x{sourceHeight * 2}", multipart);
             Assert.Contains("name=image", multipart.Replace("\"", ""));
             Assert.DoesNotContain("image[]", multipart);
             Assert.Contains("upscale_factor", multipart);
             Assert.Contains("\u0089PNG", multipart);
-            using var pixels = new SKBitmap(96, 64);
+            using var pixels = new SKBitmap(resultWidth, resultHeight);
             pixels.Erase(SKColors.CornflowerBlue);
             var payload = JsonSerializer.Serialize(new { data = new[] { new { b64_json = Convert.ToBase64String(DirectImageEdit.EncodePng(pixels)) } },
                 usage = new { cost = 0.42m, currency = "EUR" } });
             var response = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n{payload}");
             await stream.WriteAsync(response, timeout.Token);
         }
+    }
+
+    [Fact]
+    public void Api_upscale_preflight_checks_decoded_size_before_allocating()
+    {
+        DirectImageUtilities.ValidateApiUpscaleSize(2, 6);
+        DirectImageUtilities.ValidateApiUpscaleSize(2050, 2042);
+        Assert.Throws<InvalidOperationException>(() => DirectImageUtilities.ValidateApiUpscaleSize(6000, 6000));
     }
 
     [Fact]

@@ -105,7 +105,8 @@ public sealed partial class AiTaskService
         }
         catch (OperationCanceledException)
         {
-            info.State = new() { Status = AiOperationStatus.Cancelled, Stage = "Cancelled" };
+            if (info.State is not { Status: AiOperationStatus.Cancelled, DirectCharge: not null })
+                info.State = new() { Status = AiOperationStatus.Cancelled, Stage = "Cancelled" };
             if (ReferenceEquals(activeDocumentOperation, info)) Operation = info.State;
             throw;
         }

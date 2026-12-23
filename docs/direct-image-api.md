@@ -57,7 +57,6 @@
 | Polza AI | `polza.ai/api/v1`, Bearer, Images и Media | Явный профиль Polza, точные ID по каталогу. [Генерация Images](https://polza.ai/docs/api-reference/images/generations.md), [каталог](https://polza.ai/collections/image). |
 | ProxyAPI | `api.proxyapi.ru/v1`, Bearer, Images → `data[].b64_json` | Например `qwen/qwen-image-3`. [Единый API](https://proxyapi.ru/docs/api-overview). |
 | VseGPT | `api.vsegpt.ru/v1`, Bearer, Images | ID из каталога, например `dall-e-3`. [Документация API](https://vsegpt.ru/Docs/API/Code). |
-| Yandex AI Studio | `ai.api.cloud.yandex.net/v1`, `Api-Key` и `OpenAI-Project`, Images → `data[].b64_json` | Для проекта добавьте `art://<папка>/aliceai-image-art-3.0`. Layka получает папку из ID. [Image Generation](https://aistudio.yandex.ru/en/docs/ai-studio/operations/generation/images-generation). |
 
 ## Ключи и маски
 

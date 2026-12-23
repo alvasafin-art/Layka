@@ -10,6 +10,7 @@ using Layka.AI;
 using Layka.App.AI;
 using Layka.App.Controls;
 using Layka.Editing;
+using Layka.Rendering;
 using SkiaSharp;
 
 namespace Layka.App.Tests;
@@ -110,8 +111,12 @@ public sealed partial class DirectImageEditTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task Direct_api_sends_source_and_png_mask_and_preserves_pixels_outside_the_selection()
+    [AvaloniaTheory]
+    [InlineData(true, "", "auto", false)]
+    [InlineData(false, "", "high", true)]
+    [InlineData(true, "Keep the original grain.", "low", false)]
+    public async Task Direct_api_keeps_editor_prompt_quality_and_layer_coverage(
+        bool preserve, string additionalPrompt, string quality, bool feathered)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
@@ -119,7 +124,9 @@ public sealed partial class DirectImageEditTests
         server.Start();
         var endpoint = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/v1";
         var reply = ServeMaskedEditAsync(server, deadline.Token, expectedSize: "2000x2000",
-            expectedModel: "gpt-image-2", expectedPrompt: "Recolor this island");
+            expectedModel: "gpt-image-2", expectedPrompt: "Recolor this island",
+            expectedAdditional: preserve ? additionalPrompt.Length == 0 ? AiPromptDefaults.PreserveAppearance : additionalPrompt : "",
+            expectedQuality: quality, softMask: feathered);
         var previous = Environment.GetEnvironmentVariable("LAYKA_IMAGE_API_KEY");
         Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", "test-image-key");
         var window = new MainWindow();
@@ -129,9 +136,15 @@ public sealed partial class DirectImageEditTests
             window.Settings.ImageGenerationRoute = ImageGenerationRoute.DirectApi;
             window.Settings.ImageGenerationApiUrl = endpoint;
             window.Settings.ImageGenerationApiModel = "different-default";
+            window.Settings.ComfyAdditionalPromptEnabled = preserve;
+            if (additionalPrompt.Length != 0) window.Settings.ComfyAdditionalPrompt = additionalPrompt;
             var scope = DirectImageGenerator.Endpoint(endpoint).AbsoluteUri;
             window.Settings.ImageApiCatalogs[scope] = new() { ["gpt-image-2"] = "GPT Image 2" };
-            window.Settings.SetOperation("direct-api-image", AiTaskKind.GenerativeFill, new() { OriginalSize = false, Megapixels = 4 });
+            window.Settings.SetOperation("direct-api-image", AiTaskKind.GenerativeFill, new()
+            {
+                OriginalSize = false, Megapixels = 4,
+                ApiImageQuality = quality == "auto" ? new AiOperationSettings().ApiImageQuality : quality
+            });
             var previousTab = EditorSession.NewCanvas(256, 256, SKColors.CornflowerBlue);
             previousTab.SelectRect(new(96, 96, 160, 160));
             window.AddSession(previousTab);
@@ -147,6 +160,7 @@ public sealed partial class DirectImageEditTests
 
             var document = EditorSession.NewCanvas(256, 256, SKColors.CornflowerBlue);
             document.SelectRect(new(96, 96, 160, 160));
+            if (feathered) document.FeatherSelection(6);
             var region = document.AddPromptRegion(new(100, 100, 156, 156))!;
             document.ChangePromptRegion(region with { Prompt = "Recolor this island" });
             window.AddSession(document);
@@ -155,7 +169,12 @@ public sealed partial class DirectImageEditTests
             await window.RunAiForTests(AiTaskKind.GenerativeFill, "Recolor the selected area orange.").WaitAsync(deadline.Token);
             await reply;
             Assert.Equal(AiOperationStatus.Completed, window.AiTasks.Operation?.Status);
-            AssertSelectionAndUndo(document, before, SKColors.CornflowerBlue);
+            using var beforeEdit = Pixels.NewColor(256, 256);
+            beforeEdit.Erase(SKColors.CornflowerBlue);
+            using var coverage = feathered ? Pixels.Clone(document.Selection!)
+                : AutomaticAiMask.OutputMask(document.Selection!, beforeEdit, AutomaticAiMask.Analyze(document.Selection!, beforeEdit));
+            if (!feathered) Assert.InRange(coverage.GetPixel(95, 128).Alpha, 1, 254);
+            AssertSelectionAndUndo(document, before, SKColors.CornflowerBlue, coverage);
         }
         finally
         {
@@ -287,7 +306,7 @@ public sealed partial class DirectImageEditTests
         finally { window.Close(); }
     }
 
-    private static void AssertSelectionAndUndo(EditorSession document, long before, SKColor background)
+    private static void AssertSelectionAndUndo(EditorSession document, long before, SKColor background, SKBitmap? coverage = null)
     {
         var layer = Assert.Single(document.Document.AllLayers().Where(layer => layer.Tags.Contains("ai-generated")));
         Assert.NotNull(layer.Mask);
@@ -303,16 +322,20 @@ public sealed partial class DirectImageEditTests
         for (var y = 0; y < composite.Height; y++)
         for (var x = 0; x < composite.Width; x++)
         {
-            if (document.Selection!.GetPixel(x, y).Alpha == 0)
+            if ((coverage ?? document.Selection!).GetPixel(x, y).Alpha == 0)
                 Assert.Equal(background, composite.GetPixel(x, y));
+            if (coverage != null)
+                Assert.Equal(coverage.GetPixel(x, y).Alpha, CoverageAt(x, y));
         }
         document.Undo();
         Assert.Equal(before, document.History.CurrentId);
         Assert.Equal(background, document.Composite().GetPixel(128, 128));
     }
 
-    private static async Task ServeMaskedEditAsync(TcpListener server, CancellationToken token, bool assertCentered = true,
-        Action? beforeReply = null, string? expectedSize = null, string? expectedModel = null, string? expectedPrompt = null)
+    internal static async Task ServeMaskedEditAsync(TcpListener server, CancellationToken token, bool assertCentered = true,
+        Action? beforeReply = null, string? expectedSize = null, string? expectedModel = null, string? expectedPrompt = null,
+        SKSizeI? resultSize = null, bool echoSource = false, string? expectedAdditional = null, string? expectedQuality = null,
+        bool softMask = false)
     {
         using var client = await server.AcceptTcpClientAsync(token);
         await using var stream = client.GetStream();
@@ -337,6 +360,8 @@ public sealed partial class DirectImageEditTests
         {
             Assert.Contains(expectedPrompt, multipart);
             Assert.Contains("\"bbox\":[", multipart);
+            Assert.Contains("Continue connected details across the edit boundary", multipart);
+            Assert.DoesNotContain("clear margin", multipart);
         }
         Assert.Contains("filename=image-1.png", multipart.Replace("\"", ""));
         Assert.Contains("filename=mask.png", multipart.Replace("\"", ""));
@@ -344,10 +369,14 @@ public sealed partial class DirectImageEditTests
         var maskEnd = multipart.IndexOf("\r\n--", maskStart, StringComparison.Ordinal);
         using var mask = SKBitmap.Decode(Encoding.Latin1.GetBytes(multipart[maskStart..maskEnd]));
         Assert.NotNull(mask);
+        if (expectedAdditional is { Length: > 0 }) Assert.Contains(expectedAdditional, multipart);
+        if (expectedAdditional == "") Assert.DoesNotContain(AiPromptDefaults.PreserveAppearance, multipart);
+        if (expectedQuality != null) Assert.Contains($"name=quality\r\n\r\n{expectedQuality}\r\n", multipart.Replace("\"", ""));
         if (assertCentered)
         {
             Assert.Equal((byte)0, mask.GetPixel(mask.Width / 2, mask.Height / 2).Alpha);
             Assert.Equal((byte)255, mask.GetPixel(0, 0).Alpha);
+            if (softMask) Assert.Contains(Enumerable.Range(0, mask.Width), x => mask.GetPixel(x, mask.Height / 2).Alpha is > 0 and < 255);
         }
         else
         {
@@ -355,12 +384,133 @@ public sealed partial class DirectImageEditTests
             Assert.Equal((byte)255, mask.GetPixel(mask.Width * 4 / 5, mask.Height * 4 / 5).Alpha);
         }
 
-        using var generated = new SKBitmap(mask.Width, mask.Height);
+        using var generated = new SKBitmap(resultSize?.Width ?? mask.Width, resultSize?.Height ?? mask.Height);
         generated.Erase(SKColors.OrangeRed);
-        var png = DirectImageEdit.EncodePng(generated);
+        var sourceStart = multipart.IndexOf("\r\n\r\n", multipart.IndexOf("image-1.png", StringComparison.Ordinal), StringComparison.Ordinal) + 4;
+        var sourceEnd = multipart.IndexOf("\r\n--", sourceStart, StringComparison.Ordinal);
+        var png = echoSource ? Encoding.Latin1.GetBytes(multipart[sourceStart..sourceEnd]) : DirectImageEdit.EncodePng(generated);
         var data = JsonSerializer.SerializeToUtf8Bytes(new { data = new[] { new { b64_json = Convert.ToBase64String(png) } } });
         beforeReply?.Invoke();
         await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"), token);
         await stream.WriteAsync(data, token);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unapplied_fill_result_is_offered_as_returned(bool echoSource)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/v1";
+        var previous = Environment.GetEnvironmentVariable("LAYKA_IMAGE_API_KEY");
+        Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", "test-image-key");
+        try
+        {
+            var document = EditorSession.NewCanvas(256, 256, SKColors.CornflowerBlue);
+            document.SelectRect(new(88, 88, 168, 168));
+            var state = document.History.CurrentId;
+            var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", address, "gpt-image-2");
+            var service = new AiTaskService(() => address, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+            var reply = ServeMaskedEditAsync(server, deadline.Token, resultSize: new SKSizeI(232, 127), echoSource: echoSource);
+            var offered = false;
+            var run = service.RunDirectImageAsync(new EditorCommandService(document), generator,
+                new AiTaskRequest { Task = AiTaskKind.GenerativeFill }, () => true, deadline.Token,
+                offerRecovery: (recovery, _) =>
+                {
+                    var image = Assert.Single(recovery.Images);
+                    Assert.Equal(0, recovery.Applicable);
+                    if (echoSource)
+                    {
+                        Assert.Contains("no applicable change", recovery.Reason);
+                        Assert.Equal(image.Width, image.Height);
+                        Assert.Equal(SKColors.CornflowerBlue, image.GetPixel(image.Width / 2, image.Height / 2));
+                    }
+                    else
+                    {
+                        Assert.Contains("Expected ", recovery.Reason);
+                        Assert.Contains("received 232 × 127", recovery.Reason);
+                        Assert.Equal(new SKSizeI(232, 127), image.Info.Size);
+                        Assert.Equal(SKColors.OrangeRed, image.GetPixel(115, 63));
+                    }
+                    offered = true;
+                    return Task.FromResult(false);
+                });
+            await reply;
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => run);
+            Assert.Contains(echoSource ? "no applicable change" : "different aspect ratio", error.Message);
+            Assert.True(offered);
+            Assert.Equal(state, document.History.CurrentId);
+            Assert.Single(document.Document.Layers);
+            Assert.Equal(AiOperationStatus.Failed, service.Operation?.Status);
+        }
+        finally { Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previous); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("en", EditorTheme.Classic, 1280, true)]
+    [InlineData("ru", EditorTheme.Classic, 800, false)]
+    [InlineData("en", EditorTheme.LightNeutral, 800, false)]
+    [InlineData("ru", EditorTheme.LightNeutral, 1280, true)]
+    public async Task Out_of_frame_offer_opens_an_unsaved_tab_only_when_accepted(string language, EditorTheme theme, int width, bool accept)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/v1";
+        var previousKey = Environment.GetEnvironmentVariable("LAYKA_IMAGE_API_KEY");
+        var previousLanguage = Locale.Language;
+        var app = Assert.IsType<App>(Avalonia.Application.Current);
+        var previousTheme = app.CurrentTheme;
+        Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", "test-image-key");
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = 800 };
+        try
+        {
+            app.ApplyTheme(theme);
+            window.Settings.CheckForUpdates = false;
+            window.Settings.ImageGenerationRoute = ImageGenerationRoute.DirectApi;
+            window.Settings.ImageGenerationApiUrl = address;
+            window.Settings.ImageGenerationApiModel = "gpt-image-2";
+            window.Settings.ImageOperationRoutes[AiTaskKind.GenerativeFill] = ImageGenerationRoute.DirectApi;
+            window.Show();
+            Assert.Equal(theme, app.CurrentTheme);
+            var original = EditorSession.NewCanvas(256, 256, SKColors.CornflowerBlue);
+            original.SelectRect(new(88, 88, 168, 168));
+            window.AddSession(original);
+            var history = original.History.CurrentId;
+            var reply = ServeMaskedEditAsync(server, deadline.Token, resultSize: new SKSizeI(232, 127));
+            var run = window.RunAiForTests(AiTaskKind.GenerativeFill, "Recolor the selected area.");
+            await reply;
+            while (window.OwnedWindows.Count == 0 && !run.IsCompleted)
+                await Task.Delay(20, deadline.Token);
+            var dialog = Assert.Single(window.OwnedWindows);
+            Assert.Equal(language == "ru" ? "Открыть результат ИИ" : "Open AI result", dialog.Title);
+            Assert.True(Screenshots.Save(dialog, $"fill-aspect-recovery-{language}-{theme}-{width}"));
+            dialog.Close(accept);
+            await run.WaitAsync(deadline.Token);
+            Assert.Equal(history, original.History.CurrentId);
+            Assert.Single(original.Document.Layers);
+            var recovered = window.Sessions.Where(open => !ReferenceEquals(open, original)).ToArray();
+            Assert.Equal(accept ? 1 : 0, recovered.Length);
+            if (accept)
+            {
+                var result = Assert.Single(recovered);
+                Assert.Equal((232, 127), (result.Document.Width, result.Document.Height));
+                Assert.True(result.IsModified);
+                Assert.Equal(SKColors.OrangeRed, result.ActiveLayer?.Pixels?.GetPixel(116, 64));
+            }
+        }
+        finally
+        {
+            foreach (var open in window.Sessions) open.MarkEmbeddedSaved();
+            window.Close();
+            app.ApplyTheme(previousTheme);
+            Locale.Language = previousLanguage;
+            Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previousKey);
+        }
     }
 }

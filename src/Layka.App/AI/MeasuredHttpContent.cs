@@ -7,14 +7,18 @@ namespace Layka.App.AI;
 internal sealed class MeasuredHttpContent : HttpContent
 {
     private readonly HttpContent source;
-    private readonly IProgress<TransferProgress> progress;
+    private readonly IProgress<TransferProgress>? progress;
     private readonly string? whenSent;
+    private readonly bool singleUpload;
+    private int uploadStarted;
 
-    internal MeasuredHttpContent(HttpContent source, IProgress<TransferProgress> progress, string? whenSent = null)
+    internal MeasuredHttpContent(HttpContent source, IProgress<TransferProgress>? progress, string? whenSent = null,
+        bool singleUpload = false)
     {
         this.source = source;
         this.progress = progress;
         this.whenSent = whenSent;
+        this.singleUpload = singleUpload;
         foreach (var header in source.Headers) Headers.TryAddWithoutValidation(header.Key, header.Value);
     }
 
@@ -29,6 +33,13 @@ internal sealed class MeasuredHttpContent : HttpContent
 
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
     {
+        if (singleUpload && Interlocked.Exchange(ref uploadStarted, 1) != 0)
+            throw new IOException("The image API upload cannot be repeated automatically.");
+        if (progress == null)
+        {
+            await source.CopyToAsync(stream, context, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         var measured = new UploadStream(stream, progress, source.Headers.ContentLength);
         measured.Report();
         await source.CopyToAsync(measured, context, cancellationToken).ConfigureAwait(false);

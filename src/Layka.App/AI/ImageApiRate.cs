@@ -30,13 +30,24 @@ public sealed record ImageApiRate(decimal Minimum, decimal Maximum, string Curre
         return prices.Length == 0 ? null : new(prices.Min(), prices.Max(), currency);
     }
 
-    internal static ImageApiRate? FromResponse(JsonElement response, string? defaultCurrency)
+    internal static ImageApiRate? FromResponse(JsonElement response, string? defaultCurrency, string? service = null)
     {
         var receipt = Property(response, "bettertoken_image_billing");
         if (CurrencyCode(Property(receipt, "currency")) is { } billedCurrency &&
             Amount(Property(receipt, "settled_amount")) is { } settled)
             return new(settled, settled, billedCurrency);
         var usage = Property(response, "usage");
+        if (service == "Grok" && Property(usage, "cost_in_usd_ticks") is { ValueKind: JsonValueKind.Number } ticks &&
+            ticks.TryGetInt64(out var tickCount) && tickCount >= 0)
+        {
+            var billed = tickCount / 10_000_000_000m;
+            return new(billed, billed, "USD");
+        }
+        if (service == "Recraft" && Amount(Property(response, "credits")) is { } units)
+        {
+            var billed = units / 1000m;
+            return new(billed, billed, "USD");
+        }
         var currency = CurrencyCode(Property(usage, "currency")) ?? defaultCurrency;
         return currency != null && Amount(Property(usage, "cost")) is { } cost ? new(cost, cost, currency) : null;
     }

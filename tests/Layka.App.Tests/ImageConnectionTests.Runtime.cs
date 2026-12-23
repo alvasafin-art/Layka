@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Layka.AI;
 using Layka.App.AI;
@@ -43,12 +44,15 @@ public sealed partial class ImageConnectionTests
                 case 1:
                     Assert.Equal(api.Endpoint(edit: true), request.RequestUri);
                     Assert.Equal(key, request.Headers.Authorization?.Parameter);
-                    var form = Assert.IsType<MultipartFormDataContent>(request.Content);
-                    var fields = form.ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
-                    Assert.Equal("nano-banana-3", await fields["model"].ReadAsStringAsync(cancel));
-                    Assert.Equal("image/png", fields["image"].Headers.ContentType!.MediaType);
-                    Assert.False(fields.ContainsKey("mask"));
-                    Assert.False(fields.ContainsKey("output_format"));
+                    var contentType = request.Content!.Headers.ContentType!;
+                    Assert.Equal("multipart/form-data", contentType.MediaType);
+                    var boundary = Assert.Single(contentType.Parameters, value => value.Name == "boundary").Value!.Trim('"');
+                    var form = Encoding.Latin1.GetString(await request.Content.ReadAsByteArrayAsync(cancel));
+                    var parts = form.Split("--" + boundary);
+                    Assert.EndsWith("\r\n\r\nnano-banana-3\r\n", Assert.Single(parts, part => part.Contains("name=model")));
+                    Assert.Contains("Content-Type: image/png", Assert.Single(parts, part => part.Contains("name=image;")));
+                    Assert.DoesNotContain("name=mask", form);
+                    Assert.DoesNotContain("name=output_format", form);
                     return new(HttpStatusCode.OK)
                     {
                         Content = JsonContent.Create(new { data = new[] { new { b64_json = DirectImageApi.DataUrl(images.Images[0]) } } })
