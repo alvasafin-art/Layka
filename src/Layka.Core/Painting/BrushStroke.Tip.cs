@@ -6,13 +6,18 @@ namespace Layka.Painting;
 public sealed unsafe partial class BrushStroke
 {
     /// <summary>A single dab at full pressure. Fits the brush to the sample if necessary.</summary>
-    public static SKBitmap RenderTip(BrushSettings settings, int side)
+    public static SKBitmap RenderTip(BrushSettings settings, int side, SKColor? ink = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(side, 5);
         using var blank = Pixels.NewColor(side, side);
         using var sample = new BrushStroke(blank, settings with { Size = Math.Clamp(settings.Size, 1, side - 4) },
-            BrushMode.Paint, SKColors.White);
+            BrushMode.Paint, ink ?? SKColors.White);
         var center = new SKPoint(side / 2f, side / 2f);
+        if (sample.material || sample.dynamics)
+        {
+            sample.AddPoint(center);
+            return sample.Working;
+        }
         var area = sample.StampBounds(center);
         // A preview uses the actual coverage and opacity without waking up the GPU.
         if (sample.AccumulateCoverage(area, center, sample.DabFlow())) sample.RecomputeBand(area);
@@ -24,13 +29,16 @@ public sealed unsafe partial class BrushStroke
     private readonly struct EllipseTip
     {
         private readonly float xx, xy, yx, yy;
-        public readonly float ExtentX, ExtentY, MaxSlope;
+        public readonly float ExtentX, ExtentY, MaxSlope, BoxX, BoxY;
 
         public EllipseTip(BrushSettings settings, SKMatrix toDocument, float scale)
+            : this(settings.TipAngle, settings.TipRoundness, toDocument, scale) { }
+
+        public EllipseTip(double degrees, double roundness, SKMatrix toDocument, float scale)
         {
-            var angle = (float)(settings.TipAngle * Math.PI / 180);
+            var angle = (float)(degrees * Math.PI / 180);
             var (sin, cos) = MathF.SinCos(angle);
-            var minorScale = scale * (float)settings.TipRoundness;
+            var minorScale = scale * (float)roundness;
             xx = (cos * toDocument.ScaleX - sin * toDocument.SkewY) / scale;
             xy = (cos * toDocument.SkewX - sin * toDocument.ScaleY) / scale;
             yx = (sin * toDocument.ScaleX + cos * toDocument.SkewY) / minorScale;
@@ -38,6 +46,8 @@ public sealed unsafe partial class BrushStroke
             var determinant = MathF.Abs(xx * yy - xy * yx);
             ExtentX = MathF.Sqrt(yy * yy + xy * xy) / determinant;
             ExtentY = MathF.Sqrt(yx * yx + xx * xx) / determinant;
+            BoxX = (MathF.Abs(yy) + MathF.Abs(xy)) / determinant;
+            BoxY = (MathF.Abs(yx) + MathF.Abs(xx)) / determinant;
             MaxSlope = MathF.Sqrt(xx * xx + xy * xy + yx * yx + yy * yy);
         }
 
@@ -64,6 +74,11 @@ public sealed unsafe partial class BrushStroke
     private float OvalCoverage(EllipseTip tip, float dx, float dy, float radius)
     {
         tip.Project(dx, dy, out var u, out var v);
+        return ProjectedOvalCoverage(tip, u, v, radius);
+    }
+
+    private float ProjectedOvalCoverage(EllipseTip tip, float u, float v, float radius)
+    {
         var squared = u * u + v * v;
         var outer = radius + .75f * tip.MaxSlope;
         if (squared >= outer * outer) return 0;

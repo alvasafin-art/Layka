@@ -26,7 +26,7 @@ internal static class PanelParameter
         return button;
     }
 
-    internal static ToggleButton OriginalComparison(string name)
+    internal static ToggleButton OriginalComparison(string name, Action<bool>? preview = null)
     {
         var button = new ToggleButton
         {
@@ -38,10 +38,15 @@ internal static class PanelParameter
         {
             var title = button.IsChecked == true ? "Show result" : "Show original";
             AutomationProperties.SetName(button, Locale.T(title));
-            Locale.Tip(button, title);
+
         }
         Sync();
         button.IsCheckedChanged += (_, _) => Sync();
+        HoldComparison.Attach(button, held =>
+        {
+            button.IsChecked = held;
+            preview?.Invoke(held);
+        });
         return button;
     }
 

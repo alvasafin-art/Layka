@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.App.Dialogs;
 using Layka.Core.Tests;
+using Layka.Editing;
 using Layka.Rendering;
 using SkiaSharp;
 
@@ -177,6 +178,59 @@ public class PsdImportUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Svg_paths_can_be_edited_with_the_pen_immediately_after_open()
+    {
+        var language = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        var directory = Directory.CreateTempSubdirectory("layka-svg-");
+        var path = Path.Combine(directory.FullName, "Закат.svg");
+        try
+        {
+            window.Settings.CheckForUpdates = false;
+            window.Show();
+            File.WriteAllText(path, """
+                <svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 320 200">
+                  <defs><linearGradient id="sky" x2="0" y2="100%">
+                    <stop stop-color="#918fc2"/><stop offset=".65" stop-color="#ffb287"/><stop offset="1" stop-color="#ffe6af"/>
+                  </linearGradient></defs>
+                  <rect id="Небо" width="320" height="200" fill="url(#sky)"/>
+                  <circle id="Солнце" cx="205" cy="91" r="46" fill="#fff0bd"/>
+                  <path id="Горы" d="M0 95L53 57L78 82L96 69L158 120L192 101L206 110L268 62L320 83V200H0Z" fill="#8b587e"/>
+                  <path id="Холмы" d="M0 116Q45 93 94 122T190 128T320 98V200H0Z" fill="#594975"/>
+                  <path id="Долина" d="M0 124C60 114 86 164 153 154S241 101 320 130V200H0Z" fill="#302e56"/>
+                </svg>
+                """);
+            await window.OpenPaths([path]);
+            var session = window.Session!;
+            Assert.Equal(5, session.Document.Layers.Count);
+            Assert.All(session.Document.Layers, l => Assert.NotNull(l.Shape?.Path));
+            window.SelectTool(Tool.Pen);
+            Dispatcher.UIThread.RunJobs();
+            var move = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PenModeMove");
+            var button = move.TranslatePoint(new Point(move.Bounds.Width / 2, move.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(button, MouseButton.Left);
+            window.MouseUp(button, MouseButton.Left);
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(x, y)), window)!.Value;
+            var before = session.ActiveLayer!.Shape!.Path!;
+            window.MouseDown(At(306, 308), MouseButton.Left);
+            window.MouseMove(At(330, 335), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(At(330, 335), MouseButton.Left);
+            Assert.NotEqual(before, session.ActiveLayer!.Shape!.Path);
+            Assert.True(Screenshots.Save(window, "svg-editable-paths"));
+            session.Undo();
+            Assert.Equal(before, session.ActiveLayer!.Shape!.Path);
+        }
+        finally
+        {
+            Locale.Language = language;
+            window.Close();
+            TempFiles.Delete(path);
+            directory.Delete();
+        }
+    }
+
     /// <summary>Opened, an SVG becomes a document at the size it declares; placed, it is drawn to fit the canvas.</summary>
     [AvaloniaFact]
     public async Task An_svg_opens_at_its_declared_size_and_is_placed_fitted_to_the_canvas()
@@ -191,16 +245,20 @@ public class PsdImportUiTests
             await Pump(() => opening.IsCompleted);
             var session = window.Session!;
             Assert.Equal((100, 50), (session.Document.Width, session.Document.Height));
-            Assert.Equal(Path.GetFileNameWithoutExtension(path), Assert.Single(session.Document.Layers).Name);
+            var opened = Assert.Single(session.Document.Layers);
+            Assert.NotNull(opened.Shape?.Path);
+            Assert.Null(opened.SmartObject);
 
             var placing = window.PlacePaths([path], null);
             await Pump(() => placing.IsCompleted);
             var placed = session.ActiveLayer!;
             Assert.Equal(2, session.Document.Layers.Count);
-            Assert.Equal((100d, 50d), (placed.Transform.Width, placed.Transform.Height));
-            Assert.Equal((100, 50), (placed.Pixels!.Width, placed.Pixels.Height));
-            Assert.Equal("Place Embedded Smart Object", session.History.UndoName);
-            Assert.NotNull(Assert.Single(placed.SmartObject!.OpenDocument().Layers).Shape);
+            Assert.Equal(opened.Transform, placed.Transform);
+            Assert.Equal("Import SVG", session.History.UndoName);
+            Assert.NotNull(placed.Shape?.Path);
+            Assert.Null(placed.SmartObject);
+            session.Undo();
+            Assert.Single(session.Document.Layers);
 
             // On a larger canvas the placed copy is rendered from editable paths at the fitted size.
             var large = Layka.Editing.EditorSession.NewCanvas(800, 600, SKColors.White);
@@ -208,8 +266,18 @@ public class PsdImportUiTests
             placing = window.PlacePaths([path], new SKPoint(400, 300));
             await Pump(() => placing.IsCompleted);
             var fitted = large.ActiveLayer!;
-            Assert.Equal((100, 50), (fitted.Pixels!.Width, fitted.Pixels.Height));
-            Assert.Equal((0d, 100d, 800d, 400d), (fitted.Transform.X, fitted.Transform.Y, fitted.Transform.Width, fitted.Transform.Height));
+            Assert.Equal((336, 336), (fitted.Pixels!.Width, fitted.Pixels.Height));
+            Assert.Equal((400f, 300f), (fitted.Bounds.MidX, fitted.Bounds.MidY));
+            Assert.NotNull(fitted.Shape?.Path);
+            using var frame = DocumentRenderer.Flatten(large.Document);
+            Assert.Equal(SKColors.Red, frame.GetPixel(559, 300));
+            Assert.Equal(SKColors.White, frame.GetPixel(561, 300));
+
+            var tools = new Mcp.LaykaTools(window);
+            await tools.PlaceImage(path, x: 200, y: 240, fit: false, scale: 2);
+            Assert.NotNull(large.ActiveLayer!.Shape?.Path);
+            Assert.Equal((200f, 240f), (large.ActiveLayer.Bounds.MidX, large.ActiveLayer.Bounds.MidY));
+            Assert.Equal(84, large.ActiveLayer.Pixels!.Width);
         }
         finally { TempFiles.Delete(path); }
     }

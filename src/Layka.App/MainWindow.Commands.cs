@@ -105,7 +105,8 @@ public sealed partial class MainWindow
             Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.Artboards.Count > 0),
             Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
             Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.W, ctrl | shift | alt, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true,
-                searchTerms: "PNG JPEG JPG WebP TIFF TIF"),
+                searchTerms: "PNG JPEG JPG WebP TIFF TIF SVG PDF"),
+            Item("Print…", () => _ = PrintDocument(), Key.P, ctrl, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
             Line(),
             Item("Close Project", () => _ = CloseSession(session!), Key.W, ctrl),
             Item("Quit", Close, Key.Q, ctrl, needsDocument: false));
@@ -229,6 +230,8 @@ public sealed partial class MainWindow
             }
 
             return [.. layeredFilters.Select(Entry), Line(), .. otherSharedFilters.Select(Entry),
+                Item("Refine cutout edges", () => _ = RunRemoveBackground(refine: true), enabled: CanRefineCutout,
+                    unavailableReason: "Remove the background on this layer first."),
                 Line(), .. laykaFilters.Select(Entry)];
         }
 
@@ -420,6 +423,7 @@ public sealed partial class MainWindow
             Item("Workspaces…", () => _ = new WorkspacesWindow(settings, CaptureWorkspace, ApplyWorkspace).ShowDialog(this), needsDocument: false, viewOnly: true));
 
         Top("_Help", Item("Keyboard Shortcuts…", () => _ = ShowShortcuts(), Key.F1, needsDocument: false),
+            Item("Start tutorial", () => _ = ShowTutorial(), needsDocument: false, viewOnly: true),
             Item("Run Initial Setup…", () => _ = ShowEditorWelcome(reopen: true), needsDocument: false, viewOnly: true),
             Item("Check for Updates…", () => _ = CheckForUpdatesNow(), needsDocument: false),
             autoUpdates,
@@ -428,8 +432,8 @@ public sealed partial class MainWindow
             Line(),
             Item("Support Development…", () => _ = SupportDevelopment(), needsDocument: false, viewOnly: true),
             Item("About Layka", () => _ = Prompts.Alert(this, "About Layka",
-            $"{AppInfo.Name} {AppInfo.Version}\n\n" + Locale.T("A layer-based image editor for compositing and retouching.") +
-            "\n\n© Dennis van der Stelt · © Wonder Assembly LLC · MIT"), needsDocument: false));
+                $"{AppInfo.Name} {AppInfo.Version}\n\nA layer-based image editor for compositing and retouching.\n\n" +
+                $"Created by {AppInfo.Author} · MIT"), needsDocument: false));
         BuildToolKeys();
         ApplyShortcutOverrides();
         return menu;
@@ -603,7 +607,21 @@ public sealed partial class MainWindow
         if (aiObjectSelectionEntry != null) aiObjectSelectionEntry.IsVisible = !ToolbarAiMode;
         if (aiRelightEntry != null) aiRelightEntry.IsVisible = !ToolbarAiMode;
         foreach (var (item, command) in menuItems)
-            if (Includes(item)) item.IsEnabled = command.Enabled?.Invoke() ?? true;
+            if (Includes(item))
+            {
+                item.IsEnabled = command.Enabled?.Invoke() ?? true;
+                if (command.UnavailableReason != null || command.Id is "Smart Mockup" or "Smart Mockup from Photo")
+                {
+                    ToolTip.SetShowOnDisabled(item, true);
+                    var reason = session == null ? Locale.T("Open a document first.") :
+                        command.UnavailableReason != null ? Locale.T(command.UnavailableReason) :
+                        !MockupReceivers(session).Any()
+                            ? Onboarding.TutorialCatalog.T("Добавьте фотографию поверхности под слоем с рисунком.",
+                                "Add a photo of the surface below the artwork layer.")
+                            : Onboarding.TutorialCatalog.T("Завершите текущее редактирование.","Finish the current edit.");
+                    ToolTip.SetTip(item, item.IsEnabled ? null : reason);
+                }
+            }
         foreach (var (item, isChecked) in viewToggles)
             if (Includes(item)) item.IsChecked = session != null && isChecked(session.View);
         if (Includes(tabbedPanelItem)) tabbedPanelItem!.IsChecked = dock.Tabbed;
@@ -1002,20 +1020,22 @@ public sealed partial class MainWindow
         }
         else if (SvgImporter.IsSvg(path))
         {
-            var (contents, fallback) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
+            var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
             var name = Path.GetFileNameWithoutExtension(path);
-            var document = new Document(contents.Width, contents.Height);
-            try
+            var document = contents;
+            if (original != null)
             {
-                var source = SmartObjectSource.Create(contents);
+                document = new Document(contents.Width, contents.Height);
+                SmartObjectSource source;
+                try { source = SmartObjectSource.Create(contents, originalSvg: original); }
+                catch { DiscardPdfPage(contents); throw; }
                 var layer = Layer.Raster(name, source.Preview);
                 layer.SmartObject = source;
                 document.Layers.Add(layer);
                 document.SetActive(layer.Id);
             }
-            catch { DiscardPdfPage(contents); throw; }
             AddSession(opened = new EditorSession(document) { SuggestedName = name });
-            if (fallback) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+            if (original != null) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
         }
         else
         {
@@ -1029,7 +1049,7 @@ public sealed partial class MainWindow
             document.SetActive(layer.Id);
             AddSession(opened = new EditorSession(document) { SuggestedName = Path.GetFileNameWithoutExtension(path) });
         }
-        if (Settings.Persist) _ = RecentPreviews.Remember(path, opened.Document.Clone());
+        if (Previews != null) _ = Previews.Remember(path, opened.Document.Clone());
 
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
@@ -1095,10 +1115,18 @@ public sealed partial class MainWindow
         }
     }
 
-    private static (Document Contents, bool Fallback) ReadSvgObject(string path, long budget)
+    private static (Document Contents, byte[]? Original) ReadSvgObject(string path, long budget, SKSizeI? fitting = null)
     {
-        var document = SvgImporter.LoadSmartObject(path, out var fallback, budget);
-        return (document, fallback);
+        using var stable = File.OpenRead(path);
+        var document = SvgImporter.LoadSmartObject(path, out var fallback, budget, fitting);
+        if (!fallback) return (document, null);
+        try
+        {
+            var original = stable.Length <= SmartObjectSource.MaxOriginalSvgBytes ? new byte[stable.Length] : [];
+            stable.ReadExactly(original);
+            return (document, original);
+        }
+        catch { DiscardPdfPage(document); throw; }
     }
 
     private async Task PlaceImages()
@@ -1145,11 +1173,16 @@ public sealed partial class MainWindow
                 {
                     var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
                     var revision = target.Revision;
-                    var (contents, fallback) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget)));
+                    var fitting = new SKSizeI(target.Document.Width, target.Document.Height);
+                    var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget, fitting)));
                     if (target != session || target.Revision != revision) { DiscardPdfPage(contents); continue; }
-                    try { target.PlaceSmartObject(contents, name, center: at, enlargeToFit: !fallback); }
+                    try
+                    {
+                        if (original == null) target.PlaceSvg(contents, name, at);
+                        else target.PlaceSmartObject(contents, name, center: at, originalSvg: original);
+                    }
                     catch { DiscardPdfPage(contents); throw; }
-                    if (fallback) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+                    if (original != null) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
                 }
                 else
                 {
@@ -1436,7 +1469,7 @@ public sealed partial class MainWindow
             target.MarkSaved(path, state);
             fileVersions[target] = (path, written!);
         }
-        if (Settings.Persist) _ = RecentPreviews.Remember(path,
+        if (Previews != null) _ = Previews.Remember(path,
             snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ??
             snapshot.Artboards.FirstOrDefault()?.Contents ?? snapshot);
         if (!target.IsModified) recovery?.Forget(target);
@@ -1470,8 +1503,15 @@ public sealed partial class MainWindow
                     ExportBackground.Transparent, snapshot.ColorMode != CanvasColorMode.CMYK, KeepMetadata: false);
             else
             {
-                if (!await ExportStep("Rendering export preview…", _ => { flattened = DocumentRenderer.Flatten(snapshot); })) return;
-                if (await RasterExportDialog.Show(this, flattened!, snapshot, name, ExportFormat.Jpeg, jpegQuality) is not { } chosen) return;
+                var initialFormat = ExportFormat.Png;
+                if (!await ExportStep("Rendering export preview…", token =>
+                {
+                    flattened = DocumentRenderer.Flatten(snapshot);
+                    token.ThrowIfCancellationRequested();
+                    using var pixels = flattened.PeekPixels();
+                    if (pixels.ComputeIsOpaque()) initialFormat = ExportFormat.Jpeg;
+                })) return;
+                if (await RasterExportDialog.Show(this, flattened!, snapshot, name, initialFormat, jpegQuality) is not { } chosen) return;
                 options = chosen;
             }
             var extension = options.Extension;
@@ -1498,8 +1538,14 @@ public sealed partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     flattened ??= DocumentRenderer.Flatten(snapshot);
                     token.ThrowIfCancellationRequested();
-                    using var prepared = options.Prepare(flattened);
-                    ImageFiles.Save(prepared ?? flattened, path, options.Format, options.Quality,
+                    using var expanded = options.RenderBleed(snapshot);
+                    using var prepared = options.Prepare(expanded ?? flattened);
+                    var output = prepared ?? expanded ?? flattened;
+                    if (options.Format is ExportFormat.Pdf or ExportFormat.Svg)
+                        PageExport.Save(path, PageExport.Encode(output, options.Format, snapshot.Resolution, snapshot, options), token);
+                    else if (options.PressProfile is { } profile && options.OutputMode(snapshot.ColorMode) == CanvasColorMode.CMYK)
+                        PageExport.Save(path, PressOutput.Encode(output, profile, options.KeepMetadata ? snapshot.Resolution : null, token), token);
+                    else ImageFiles.Save(output, path, options.Format, options.Quality,
                         options.KeepMetadata ? snapshot.Resolution : null, token, options.OutputMode(snapshot.ColorMode));
                 }
                 var done = background
@@ -1580,7 +1626,11 @@ public sealed partial class MainWindow
 
     private async Task Copy(bool merged)
     {
-        if (session == null || !(merged ? session.CopyMerged() : session.Copy())) { ShowProblem("There is nothing to copy here."); return; }
+        if (session == null || !(merged ? session.CopyMerged() : session.Copy()))
+        {
+            if (merged || session?.Selection == null || !ExplainEmptyCopy()) ShowProblem("There is nothing to copy here.");
+            return;
+        }
         ShowCopied();
         await PublishClipboard();
     }
@@ -1648,14 +1698,19 @@ public sealed partial class MainWindow
         if (kind == PasteKind.Normal && !target.IsEditingAlphaChannel && !target.IsEditingComponent && !target.IsEditingMask)
         {
             var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
-            if (await ExternalClipboardArtwork(budget) is { } artwork)
+            if (await ExternalClipboardArtwork(budget) is { } clipboardArtwork)
             {
+                var (artwork, isSvg) = clipboardArtwork;
                 if (session != target || target.Revision != revision || token != copyToken || canvas.IsDragging || target.IsInteracting)
                 {
                     DiscardPdfPage(artwork);
                     return;
                 }
-                try { target.PlaceSmartObject(artwork, "Pasted Artwork", fit: false); }
+                try
+                {
+                    if (isSvg) target.PlaceSvg(artwork, "Pasted Artwork");
+                    else target.PlaceSmartObject(artwork, "Pasted Artwork", fit: false);
+                }
                 catch (Exception error) { DiscardPdfPage(artwork); ShowProblem(error.Message); return; }
                 SelectTool(Tool.Move);
                 return;

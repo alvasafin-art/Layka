@@ -6,6 +6,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 using Avalonia.Skia;
+using Avalonia.Threading;
 using Layka.Editing;
 using SkiaSharp;
 
@@ -43,10 +44,10 @@ public sealed partial class CanvasView
     private BrushOutlineShape BrushOutline(EditorSession painting, float pressure)
     {
         var brush = painting.Brush;
-        var radius = (float)(brush.CursorRadius(pressure) * zoom);
+        var radius = (float)(brush.CursorRadius(pressure) * zoom * brush.TiltScale(painting.BrushInputSample));
         var shaped = painting.Tool is Tool.Brush or Tool.Eraser;
         return new BrushOutlineShape(radius, shaped ? (float)brush.TipRoundness : 1,
-            shaped ? (float)brush.TipAngle : 0, (float)Scaling);
+            shaped ? (float)painting.BrushAngle : 0, (float)Scaling);
     }
 
     private BrushOutlineShape? CurrentNativeBrushShape()
@@ -68,7 +69,34 @@ public sealed partial class CanvasView
         return new Rect(Bounds.Size).Deflate(pad).Contains(cursorScreen) ? shape : null;
     }
 
-    internal void InvalidateBrushCursor() => ApplyCanvasCursor();
+    private DispatcherTimer? strokeCursorDeadline;
+
+    // Submitting the outline first can commit the old viewport for an extra frame.
+    // Join the pending stroke publication, with a deadline for expensive frames.
+    // Native mouse cursors, hover and moves without pending paint stay immediate.
+    internal void InvalidateBrushCursor()
+    {
+        if (drag == Drag.Stroke && session?.IsStroking == true &&
+            (framePreparationQueued || frameWork != null) && CurrentNativeBrushShape() == null)
+        {
+            if (strokeCursorDeadline == null)
+            {
+                strokeCursorDeadline = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(6) };
+                strokeCursorDeadline.Tick += (_, _) => FlushStrokeCursor();
+            }
+            if (!strokeCursorDeadline.IsEnabled) strokeCursorDeadline.Start();
+            return;
+        }
+        strokeCursorDeadline?.Stop();
+        ApplyCanvasCursor();
+    }
+
+    private void FlushStrokeCursor()
+    {
+        if (strokeCursorDeadline?.IsEnabled != true) return;
+        strokeCursorDeadline.Stop();
+        if (!frameDetached) ApplyCanvasCursor();
+    }
 
     internal void PreviewContextBrush(Point? position)
     {
@@ -76,9 +104,22 @@ public sealed partial class CanvasView
         InvalidateBrushCursor();
     }
 
+    private bool canvasMenuOpen;
+
+    internal void SetCanvasMenuOpen(bool open)
+    {
+        canvasMenuOpen = open;
+        ApplyCanvasCursor(updateStandard: true);
+    }
+
     private void ApplyCanvasCursor(bool updateStandard = false)
     {
-        if (useEyedropperCursor && TryApplyEyedropperCursor())
+        if (canvasMenuOpen)
+        {
+            nativeBrushCursorActive = false;
+            SetCanvasStandardCursor(StandardCursorType.Arrow);
+        }
+        else if (useEyedropperCursor && TryApplyEyedropperCursor())
         {
             nativeBrushCursorActive = false;
         }

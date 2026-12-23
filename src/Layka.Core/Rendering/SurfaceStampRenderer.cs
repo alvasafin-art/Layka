@@ -9,9 +9,10 @@ namespace Layka.Rendering;
 internal static class SurfaceStampRenderer
 {
     public static WarpedPixels Render(SKBitmap texture, SKRectI canvasBounds, bool interactive,
-        SurfaceStamp stamp, float angle, MoGeMap map)
+        SurfaceStamp stamp, float angle, MoGeMap map, SKBitmap? photo = null)
     {
-        var projection = StampProjection.Fit(StampGeometry.For(map).Level(interactive), stamp, angle);
+        var geometry = StampGeometry.For(map).Level(interactive);
+        var projection = StampProjection.Fit(geometry, stamp, angle);
         var frame = stamp.Frame.Matrix;
         if (projection == null || !frame.TryInvert(out var inverse))
             return new(Pixels.NewLike(texture, 1, 1), new(0, 0, 1, 1));
@@ -35,6 +36,7 @@ internal static class SurfaceStampRenderer
         var image = Pixels.NewLike(texture, w, h);
         try
         {
+            var silhouette = photo == null ? null : new StampSilhouette(photo, map, geometry);
             var source = new PixelBuffer(texture);
             var destination = new PixelBuffer(image);
             var origin = new Vector2(center.X - .5f * span, center.Y - .5f * height);
@@ -49,24 +51,27 @@ internal static class SurfaceStampRenderer
                 return origin + (affine ? numerator : numerator / (inverse.Persp0 * px + inverse.Persp1 * py + inverse.Persp2));
             }
             Parallel.For(0, h, RenderRow);
+            GC.KeepAlive(photo);
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
             void RenderRow(int y)
             {
                 var p = Position(0, y);
-                var uv = projection.UV(p, out var coverage);
+                var sample = projection.Sample(p, silhouette);
                 for (int x = 0; x < w; x++)
                 {
                     var right = Position(x + 1, y);
-                    var next = projection.UV(right, out var nextCoverage);
+                    var next = projection.Sample(right, silhouette);
+                    var uv = sample.Uv;
+                    var coverage = sample.Coverage;
                     if (coverage > 0 && uv.X is >= -.01f and <= 1.01f && uv.Y is >= -.01f and <= 1.01f)
                     {
                         var down = Position(x, y + 1);
-                        var du = next - uv;
-                        var dv = projection.UV(down, out _) - uv;
+                        var du = sample.HasCut ? sample.Derivative(right - p) : next.Uv - uv;
+                        var dv = sample.HasCut ? sample.Derivative(down - p) : projection.UV(down, out _) - uv;
                         coverage *= Edge(uv.X, du.X, dv.X) * Edge(uv.Y, du.Y, dv.Y);
                         if (coverage > 0) destination.Write(x, y, Sample(source, uv) * coverage);
                     }
-                    p = right; uv = next; coverage = nextCoverage;
+                    p = right; sample = next;
                 }
             }
             return new(image, bounds);

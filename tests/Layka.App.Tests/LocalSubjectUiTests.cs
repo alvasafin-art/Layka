@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Layka.App.AI;
 using Layka.App.Dialogs;
 using Layka.Editing;
 using Layka.Rendering;
@@ -13,6 +14,13 @@ namespace Layka.App.Tests;
 
 public class LocalSubjectUiTests
 {
+    private static void SelectProfile(MainWindow window, ObjectSelectionProfile profile)
+    {
+        var menu = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
+        menu.SelectedItem = menu.Items.OfType<MainWindow.ObjectModelChoice>().Single(c =>
+            c.Route == ImageGenerationRoute.BuiltIn && c.Profile == profile);
+    }
+
     [Fact]
     public void Removed_native_model_preferences_migrate_without_losing_server_choices()
     {
@@ -41,18 +49,19 @@ public class LocalSubjectUiTests
         var first = EditorSession.NewCanvas(320, 240); window.AddSession(first); window.SelectTool(Tool.ObjectSelectionAi);
         ComboBox Menu() => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
         Assert.Equal(ObjectSelectionSource.Local, window.Settings.ObjectSelectionModel);
-        Assert.Equal(0, Menu().SelectedIndex); Assert.True(window.Canvas.ObjectSelectionAvailable!());
-        Assert.Equal(new[] { "Normal", "Hair and fur", "Fine details and text" }, Menu().Items.Cast<string>());
+        Assert.Equal("Normal", Menu().SelectedItem?.ToString()); Assert.True(window.Canvas.ObjectSelectionAvailable!());
+        Assert.Equal("Built into Layka", Assert.IsType<TextBlock>(Assert.Single(Menu().Items.OfType<ComboBoxItem>()).Content).Text);
+        Assert.Equal(new[] { "Normal", "Hair and fur", "Fine details and text" }, Menu().Items.OfType<MainWindow.ObjectModelChoice>().Select(c => c.Label));
         var second = EditorSession.NewCanvas(400, 300); window.AddSession(second);
-        Assert.Equal(0, Menu().SelectedIndex); Assert.Equal(ObjectSelectionSource.Local, window.Settings.ObjectSelectionModel);
+        Assert.Equal("Normal", Menu().SelectedItem?.ToString()); Assert.Equal(ObjectSelectionSource.Local, window.Settings.ObjectSelectionModel);
         window.SelectTool(Tool.Wand); second.WandMode = WandMode.Object; window.SelectTool(Tool.Wand);
-        Assert.Equal(0, Menu().SelectedIndex);
-        Assert.DoesNotContain(Menu().Items.OfType<string>(), name => name.Contains("ComfyUI")); // No invented server model while disconnected.
+        Assert.Equal("Normal", Menu().SelectedItem?.ToString());
+        Assert.All(Menu().Items.OfType<MainWindow.ObjectModelChoice>(), c => Assert.Equal(ImageGenerationRoute.BuiltIn, c.Route));
         window.Settings.ObjectSelectionModel = ObjectSelectionSource.ComfyUI;
         window.SelectTool(Tool.ObjectSelectionAi);
         Assert.Equal(-1, Menu().SelectedIndex);
         Assert.False(window.Canvas.ObjectSelectionAvailable!());
-        Menu().SelectedIndex = 0; Assert.True(window.Canvas.ObjectSelectionAvailable!());
+        SelectProfile(window, ObjectSelectionProfile.Normal); Assert.True(window.Canvas.ObjectSelectionAvailable!());
         window.SelectTool(Tool.ObjectSelectionAi);
         Screenshots.Save(window, "local-object-selection-model-menu"); window.Close();
     }
@@ -110,7 +119,7 @@ public class LocalSubjectUiTests
         }
         session.AddImageLayer("photo", scene, new SKPoint(160, 120)); window.AddSession(session);
         window.SelectTool(Tool.ObjectSelectionAi);
-        window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel").SelectedIndex = precise ? 0 : 1;
+        SelectProfile(window, precise ? ObjectSelectionProfile.Normal : ObjectSelectionProfile.HairAndFur);
         var history = session.History.Count;
         await Pump(window.RunObjectSelection(new SKRectI(60, 20, 260, 200), SelectionMode.Replace));
         Assert.True(session.Selection!.GetPixel(160, 100).Alpha > 200);
@@ -169,15 +178,15 @@ public class LocalSubjectUiTests
         {
             window.AddSession(EditorSession.NewCanvas(320,240));window.SelectTool(Tool.ObjectSelectionAi);
             ComboBox Menu() => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
-            Assert.Equal("Normal", Menu().SelectedItem);
+            Assert.Equal("Normal", Menu().SelectedItem?.ToString());
             Button Openings() => window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RefineObjectOpenings");
             Assert.False(Openings().IsEnabled);
             window.Session!.SelectRect(new(30, 30, 180, 150));
             Assert.True(Openings().IsEnabled);
-            Menu().SelectedIndex = 1;
+            SelectProfile(window, ObjectSelectionProfile.HairAndFur);
             window.SelectTool(Tool.Brush); window.AddSession(EditorSession.NewCanvas(400, 300));
             window.Session!.WandMode = WandMode.Object; window.SelectTool(Tool.Wand);
-            Assert.Equal("Hair and fur", Menu().SelectedItem);
+            Assert.Equal("Hair and fur", Menu().SelectedItem?.ToString());
             Assert.False(Openings().IsEnabled);
             Assert.Equal(ObjectSelectionProfile.HairAndFur, Settings.FromJson(System.Text.Json.JsonSerializer.Serialize(window.Settings)).LocalSelectionProfile);
             Assert.True(Screenshots.Save(window, "sam-precise-edges-options"));
@@ -220,7 +229,7 @@ public class LocalSubjectUiTests
         {
             foreach(var precise in new[] {false,true})
             {
-                window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel").SelectedIndex = precise ? 0 : 1;
+                SelectProfile(window, precise ? ObjectSelectionProfile.Normal : ObjectSelectionProfile.HairAndFur);
                 await Pump(window.RunObjectSelection(null,SelectionMode.Replace,new(image.Width/2,image.Height/2)));
                 Assert.NotNull(session.Selection);Assert.True(session.Selection.GetPixel(image.Width/2,image.Height/2).Alpha>200);
                 Assert.Equal(0,session.Selection.GetPixel(5,5).Alpha);Assert.Equal(bytes,source.Bytes);

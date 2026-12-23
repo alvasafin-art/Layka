@@ -23,7 +23,8 @@ internal sealed class CanvasLayoutPreview : Control
         base.Render(context);
         if (options is not { } value || Bounds.Width < 80 || Bounds.Height < 80) return;
         var bounds = new Rect(Bounds.Size);
-        var bleed = value.Layout.BleedPixels(value.Resolution);
+        var layout = value.ColorMode == Layka.Model.CanvasColorMode.CMYK ? value.Layout : value.Layout with { BleedMm = 0 };
+        var bleed = layout.BleedPixels(value.Resolution);
         var scale = (float)Math.Min(Math.Min(450, bounds.Width - 76) / (value.Width + 2 * bleed),
             Math.Min(386, bounds.Height - 58) / (value.Height + 2 * bleed));
         var w = value.Width * scale;
@@ -56,7 +57,7 @@ internal sealed class CanvasLayoutPreview : Control
                         canvas.DrawRect(x + col * 8, y + row * 8, 8, 8, paint);
                 canvas.Restore();
             }
-            CanvasLayoutDrawing.Draw(canvas, value.Layout, value.Width, value.Height, value.Resolution, view, 1);
+            CanvasLayoutDrawing.Draw(canvas, layout, value.Width, value.Height, value.Resolution, view, 1);
             using var edge = new SKPaint { Color = CanvasLayoutDrawing.Edge, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
             canvas.DrawRect(sheet, edge);
         }));

@@ -50,8 +50,41 @@ internal sealed partial class ResourceLibraryPanel : UserControl
     internal event Action<string>? Problem;
     internal bool CanSave { get; set; }
     internal Func<IDataTransfer, bool>? AcceptLayerDrop { get; set; }
+    private readonly LibraryEntry apple = new(Guid.NewGuid(), Guid.NewGuid(), "Apple", [], false);
+    private object? normalContent;
+    private Bitmap? tutorialPreview;
+    internal bool IsApple(LibraryEntry entry) => ReferenceEquals(entry, apple);
+
+    private LibraryEntry? sampleGroup;
+    private Bitmap? samplePreview;
+    internal bool IsSampleGroup(LibraryEntry entry) => ReferenceEquals(entry, sampleGroup);
+
+    internal void ShowSamples(Onboarding.TutorialRun? lesson)
+    {
+        if (normalContent != null)
+        {
+            Content = normalContent;
+            normalContent = null;
+            tutorialPreview?.Dispose();
+            samplePreview?.Dispose();
+            sampleGroup = null;
+            tutorialPreview = samplePreview = null;
+        }
+        if (lesson?.Resource is not { } block) return;
+        using var stream = File.OpenRead(Onboarding.TutorialCatalog.PathOf("01-trim.png"));
+        tutorialPreview = Bitmap.DecodeToWidth(stream, 150);
+        using var thumb = new MemoryStream(ElementLibrary.RenderThumbnail(block));
+        samplePreview = new Bitmap(thumb);
+        sampleGroup = new(Guid.NewGuid(), Guid.NewGuid(), lesson.ResourceName, [], false);
+        var tile = Tile(sampleGroup);
+        tile.Name = "LibraryPosterBlock";
+        normalContent = Content;
+        Content = new Border { Padding = new Thickness(8), Child = Ui.Column(6, tile, Tile(apple)), VerticalAlignment = VerticalAlignment.Top };
+    }
+
     internal LibraryEntry? DraggedEntry(IDataTransfer data) =>
-        Guid.TryParseExact(data.TryGetValue(DragFormat), "N", out var id) ? entries.FirstOrDefault(entry => entry.Id == id) : null;
+        Guid.TryParseExact(data.TryGetValue(DragFormat), "N", out var id)
+            ? normalContent != null ? id == apple.Id ? apple : id == sampleGroup?.Id ? sampleGroup : null : entries.FirstOrDefault(entry => entry.Id == id) : null;
     internal static string[] MissingFonts(IEnumerable<string> fonts) => fonts.Where(font => !InstalledFonts.Value.Contains(font)).ToArray();
 
     internal static DataTransfer DragData(Guid id)
@@ -244,6 +277,14 @@ internal sealed partial class ResourceLibraryPanel : UserControl
             tile.ContextMenu.Items.Add(item);
         }
         Add("Insert", () => InsertRequested?.Invoke(entry));
+        if (IsApple(entry) || IsSampleGroup(entry))
+        {
+            image.Source = IsApple(entry) ? tutorialPreview : samplePreview;
+            fallback.IsVisible = false;
+            EnableResourceDrag(tile, entry.Id, DragDropEffects.Copy);
+            tile.DoubleTapped += (_, e) => { InsertRequested?.Invoke(entry); e.Handled = true; };
+            return tile;
+        }
         Add("Rename…", () => RenameRequested?.Invoke(entry));
         Add("Update from Selection…", () => ReplaceRequested?.Invoke(entry));
         var update = (MenuItem)tile.ContextMenu.Items[2]!;

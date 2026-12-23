@@ -26,7 +26,6 @@ public sealed class DirectApiProviderContractTests
     [InlineData("Polza AI", "openai/gpt-image-2", "https://polza.ai/api/v2/images/generations")]
     [InlineData("ProxyAPI", "qwen/qwen-image-3", "https://api.proxyapi.ru/v1/images/generations")]
     [InlineData("VseGPT", "dall-e-3", "https://api.vsegpt.ru/v1/images/generations")]
-    [InlineData("Yandex AI Studio", "art://fixture-folder/aliceai-image-art-3.0", "https://ai.api.cloud.yandex.net/v1/images/generations")]
     public async Task Named_presets_send_the_image_contract_and_decode_a_fixture(string service, string model, string endpoint)
     {
         var preset = Assert.Single(ImageApiProviders.Services, item => item.Name == service);
@@ -34,7 +33,6 @@ public sealed class DirectApiProviderContractTests
         var png = SamplePng();
         var base64 = Convert.ToBase64String(png);
         bool gemini = preset.Provider == ImageApiProvider.Gemini;
-        bool project = service == "Yandex AI Studio";
         var resultUrl = service is "AI/ML API" or "SiliconFlow" ? $"data:image/png;base64,{base64}" : null;
         var requests = new List<HttpMethod>();
         using var client = new HttpClient(new Stub(async (http, token) =>
@@ -49,15 +47,14 @@ public sealed class DirectApiProviderContractTests
             }
             else
             {
-                Assert.Equal(project ? "Api-Key" : "Bearer", http.Headers.Authorization!.Scheme);
+                Assert.Equal("Bearer", http.Headers.Authorization!.Scheme);
                 Assert.Equal("fixture-only", http.Headers.Authorization.Parameter);
-                if (project) Assert.Equal("fixture-folder", Assert.Single(http.Headers.GetValues("OpenAI-Project")));
             }
             using var body = JsonDocument.Parse(await http.Content!.ReadAsStringAsync(token));
             var root = body.RootElement;
             Assert.Equal(model, root.GetProperty("model").GetString());
             if (!gemini) Assert.Equal("A sample", root.GetProperty("prompt").GetString());
-            if (service is "Grok" or "BetterToken" or "Recraft" or "BytePlus ModelArk")
+            if (service is "Grok" or "BetterToken" or "Recraft" or "BytePlus ModelArk" or "DeepInfra")
                 Assert.Equal("b64_json", root.GetProperty("response_format").GetString());
             var response = gemini
                 ? $$"""{"steps":[{"type":"model_output","content":[{"type":"image","mime_type":"image/png","data":"{{base64}}"}]}]}"""
@@ -172,6 +169,46 @@ public sealed class DirectApiProviderContractTests
             File.Delete(legacy);
             directory.Delete();
         }
+    }
+
+    [Fact]
+    public void Presets_offer_documented_seedream_sizes_and_keep_older_openai_ids_manual()
+    {
+        var ark = DirectImageApi.Parse("https://ark.ap-southeast.bytepluses.com/api/v3");
+        Assert.Equal(["1K", "1.5K", "2K"], ImageApiProviders.Describe(ark, "dola-seedream-5-0-pro-260628")!["size"]);
+        Assert.Equal(["2K", "3K", "4K"], ImageApiProviders.Describe(ark, "seedream-5-0-lite-260128")!["size"]);
+        var openAi = DirectImageApi.Parse("https://api.openai.com/v1");
+        foreach (var model in new[] { "gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5" })
+        {
+            Assert.Null(ImageApiProviders.Describe(openAi, model));
+            Assert.Equal(DirectImageProtocol.Images, openAi.PreferredProtocol(model));
+        }
+    }
+
+    [Fact]
+    public async Task Catalog_normalizes_keys_and_keeps_the_missing_catalog_diagnostic()
+    {
+        var api = DirectImageApi.Parse("https://gateway.test/v1");
+        var requests = 0;
+        using var client = new HttpClient(new Stub((request, _) =>
+        {
+            requests++;
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("fixture-key", request.Headers.Authorization?.Parameter);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal(api.CatalogEndpoint, request.RequestUri);
+            return Task.FromResult(Json("""{"data":[]}"""));
+        }));
+        var token = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<FormatException>(() => ImageApiCatalog.ReadAsync(api, "fixture\r\n-key", token, client));
+        Assert.Equal(0, requests);
+        await ImageApiCatalog.ReadAsync(api, " \r\nfixture-key\t ", token, client);
+        Assert.Equal(1, requests);
+
+        using var noCatalog = new HttpClient(new Stub((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))));
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ImageApiCatalog.ReadAsync(api, "fixture-key", token, noCatalog));
+        Assert.Equal("This API has no model catalog. Add a model by ID.", missing.Message);
     }
 
     private static byte[] SamplePng()

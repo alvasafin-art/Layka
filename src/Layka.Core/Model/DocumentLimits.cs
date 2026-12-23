@@ -20,6 +20,11 @@ public static class DocumentLimits
     /// <summary>Largest single surface. At four bytes a pixel one allocation is at most 800 MB, and a filter holds a few of them at once.</summary>
     public const long MaxSurfacePixels = 200_000_000;
     public const long MaxSurfaceBytes = MaxSurfacePixels * 4;
+    public const long MaxPreviewDecodeBytes = 64L * 1024 * 1024;
+    public const int MaxBrushSide = 8192;
+    public const int MaxBrushFileBytes = 128 * 1024 * 1024;
+    public const int MaxBrushSamples = 64 * 1024 * 1024;
+    public const int MaxBrushPresets = 2048;
     public const int MaxIccBytes = 4 * 1024 * 1024;
     public const int MaxLut1DSize = 65536;
     public const int MaxLut3DSize = 128;

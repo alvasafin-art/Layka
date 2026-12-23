@@ -17,6 +17,7 @@ public sealed class Settings
     public Layka.AI.RegionDelivery RegionMode(string engineId) => RegionModes.GetValueOrDefault(engineId,
         engineId is "flux3-image-klein" or AI.IdeogramWorkflow.EngineId ? Layka.AI.RegionDelivery.Coordinates : Layka.AI.RegionDelivery.Overlay);
 
+    internal const int RecentFileLimit = 12;
     public List<string> RecentFiles { get; set; } = [];
     public List<Dialogs.CanvasPreset> RecentCanvasPresets { get; set; } = [];
     public List<Dialogs.CanvasPreset> UserCanvasPresets { get; set; } = [];
@@ -45,6 +46,11 @@ public sealed class Settings
     public IconStyle IconStyle { get; set; }
     public bool EditorWelcomeSeen { get; set; }
     public int EditorWelcomeRevision { get; set; }
+    public bool ShowToolTipsOnFirstUse { get; set; } = true;
+    public bool AnimateToolTips { get; set; } = true;
+    public HashSet<string> LearnedTips { get; set; } = [];
+    public int TutorialRevision { get; set; } = 2;
+    public Dictionary<string, int> TutorialProgress { get; set; } = new();
     public bool CanvasOnly { get; set; }
     public Dictionary<string, WorkspaceLayout> Workspaces { get; set; } = [];
     public int JpegQuality { get; set; } = 90;
@@ -64,6 +70,7 @@ public sealed class Settings
     public int PromptSelectionRevision { get; set; } = 1;
     public string? ObjectSelectionComfyModel { get; set; }
     public Layka.Editing.ViewOptions View { get; set; } = new();
+    public double TabletPressure { get; set; } = 1;
     public BrushSettings Brush { get; set; } = BrushSettings.PaintDefaults;
     public bool BrushSpacingDefaultsUpdated { get; init; } = true;
     public bool SelectionSampleAllLayers { get; set; }
@@ -74,6 +81,8 @@ public sealed class Settings
     public Dictionary<Layka.Editing.Tool, bool> RetouchSampleAllLayersByTool { get; set; } = [];
     public Dictionary<Layka.Editing.Tool, bool> CloneAlignedByTool { get; set; } = [];
     public Dictionary<Layka.Editing.Tool, double> FeatherByTool { get; set; } = [];
+    public BrushLibraryIndex BrushIndex { get; set; } = new();
+    public BrushLibraryIndex EraserIndex { get; set; } = new();
     public Dictionary<string, Layka.Painting.BrushSettings> EraserPresets { get; set; } = [];
     public Dictionary<string, Layka.Painting.BrushSettings> BrushPresets { get; set; } = [];
     /// <summary>The panels under the Layers panel by title: whether each is shown, collapsed to its header, and how tall it is.</summary>
@@ -94,6 +103,7 @@ public sealed class Settings
     public bool AiLorasEnabled { get; set; }
     public bool UseSelectionGpu { get; set; } = true;
     public bool UseRasterFilterGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
+    public bool LowLatencyCanvas { get; set; }
     public bool UseEditorGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
     public bool AiShowContextBounds { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Layka.AI.AutomaticAiMask.DefaultContextPercent;
@@ -371,7 +381,11 @@ public sealed class Settings
         catch { return new Settings { StorageNotice = "Preferences could not be read. Using defaults.", recoveredPreferences = true }; }
     }
 
-    private static readonly JsonSerializerOptions PreferencesJson = new() { MaxDepth = 128, WriteIndented = true };
+    private static readonly JsonSerializerOptions PreferencesJson = new()
+    {
+        MaxDepth = 128, WriteIndented = true,
+        Converters = { new Layka.IO.BrushFile.MaskReference(BrushResources.Resolve) }
+    };
 
     internal Settings CopyPreferences() => FromJson(JsonSerializer.Serialize(this, PreferencesJson));
 
@@ -396,6 +410,8 @@ public sealed class Settings
         value.ImageApiCutouts ??= [];
         value.ImageApiRates ??= [];
         value.EnhancerApiCatalogs ??= [];
+        if (value.BrushIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.BrushIndex = new();
+        if (value.EraserIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.EraserIndex = new();
         value.EraserPresets ??= [];
         value.BrushPresets ??= [];
         value.RecentCanvasPresets ??= [];
@@ -404,6 +420,8 @@ public sealed class Settings
         value.HiddenImageModels ??= [];
         if (!EditorSetup.Themes.Contains(value.Theme)) value.Theme = EditorTheme.Classic;
         value.Dock ??= [];
+        value.TutorialProgress ??= [];
+        value.LearnedTips ??= [];
         if (value.Dock.TryGetValue("AI Generation", out var retired) && retired != null)
             value.Dock["AI Generation"] = retired with { Visible = false };
 
@@ -464,6 +482,18 @@ public sealed class Settings
             var layout = MainWindow.BuiltinLayout(MainWindow.DefaultPreset);
             value.Dock = layout.Panels;
             if (!document.RootElement.TryGetProperty(nameof(ToolsPosition), out _)) value.ToolsPosition = layout.ToolsPosition;
+        }
+        if (!document.RootElement.TryGetProperty(nameof(TutorialRevision), out _) || value.TutorialRevision < 2)
+        {
+            // Keep completed courses. Partial v1 projects have different layers and step boundaries.
+            var progress = value.TutorialProgress;
+            foreach (var topic in Onboarding.TutorialCatalog.All)
+            {
+                if (!progress.TryGetValue(topic.Id, out int saved)) continue;
+                int oldLength = topic.Id switch { "05" => 5, "02в" => 4, _ => topic.Steps.Length };
+                progress[topic.Id] = saved >= oldLength ? topic.Steps.Length : 0;
+            }
+            value.TutorialRevision = 2;
         }
         if (!document.RootElement.TryGetProperty(nameof(PromptSelectionRevision), out _))
         {
@@ -569,7 +599,7 @@ public sealed class Settings
     {
         RecentFiles.Remove(path);
         RecentFiles.Insert(0, path);
-        if (RecentFiles.Count > 12) RecentFiles.RemoveRange(12, RecentFiles.Count - 12);
+        if (RecentFiles.Count > RecentFileLimit) RecentFiles.RemoveRange(RecentFileLimit, RecentFiles.Count - RecentFileLimit);
         Save();
     }
 }

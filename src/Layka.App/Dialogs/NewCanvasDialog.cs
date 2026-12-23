@@ -225,7 +225,7 @@ internal sealed class NewCanvasView : Grid
         colorMode = Ui.Combo(Enum.GetValues<CanvasColorMode>(), Options.ColorMode, v => v.ToString(),
             mode => Edit(Options with { ColorMode = mode }), double.NaN);
         colorMode.Name = "NewCanvasColorMode";
-        cmykNote = Ui.Label(Locale.T("Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile."), Palette.Secondary, 11);
+        cmykNote = Ui.Label(Locale.T("Editing uses RGB. For CMYK output, select TIFF, disable conversion to sRGB and choose an optional press ICC profile."), Palette.Secondary, 11);
         cmykNote.TextWrapping = TextWrapping.Wrap;
         precision = Ui.Combo(Enum.GetValues<ColorDepth>(), Options.Depth, d => d == ColorDepth.Eight ? "8" : "16",
             depth => Edit(Options with { Depth = depth }), double.NaN);
@@ -351,12 +351,12 @@ internal sealed class NewCanvasView : Grid
             w >= h ? $"{(double)w / h:0.##}:1" : $"1:{(double)h / w:0.##}";
         orientation.Text = $"{Locale.T(w == h ? "Square" : w > h ? "Landscape" : "Portrait")} · {ratio}";
         printSize.Text = Locale.Message($"{w * 25.4 / Options.Resolution:0.#} × {h * 25.4 / Options.Resolution:0.#} mm");
-        printSize.IsVisible = Options.Resolution >= 150 || Options.Layout.BleedMm > 0;
+        printSize.IsVisible = Options.Resolution >= 150 || Options.ColorMode == CanvasColorMode.CMYK && Options.Layout.BleedMm > 0;
         cmykNote.IsVisible = Options.ColorMode == CanvasColorMode.CMYK;
         swatch.Background = Options.Background is { } color ? new SolidColorBrush(color.ToAvalonia()) : Palette.Edge;
         backgroundText.Text = Options.Background is { } fill ? $"#{(uint)fill & 0xffffff:X6}" : Locale.T("Transparent");
         preview.Show(Options);
-        editor.Show(Options.Layout, w, h);
+        editor.Show(Options.Layout, w, h, Options.ColorMode == CanvasColorMode.CMYK);
         var active = tiles.FirstOrDefault(tile => ReferenceEquals(tile.Preset, selectedPreset) && tile.Preset.Options == Options);
         if (active.Button == null) active = tiles.FirstOrDefault(tile => tile.Preset.Options == Options);
         foreach (var (tile, _) in tiles)
@@ -368,7 +368,7 @@ internal sealed class NewCanvasView : Grid
         legend["Columns"].IsVisible = Options.Layout.Columns?.Count > 0;
         legend["Rows"].IsVisible = Options.Layout.Rows?.Count > 0;
         legend["Squares"].IsVisible = Options.Layout.SquareSize > 0;
-        legend["Bleed"].IsVisible = Options.Layout.BleedMm > 0;
+        legend["Bleed"].IsVisible = Options.ColorMode == CanvasColorMode.CMYK && Options.Layout.BleedMm > 0;
         Status.Text = Options.Fits
             ? Locale.Message($"{w} × {h} px · {Options.ColorMode} / {(int)Options.Depth}")
             : Locale.T("Choose a smaller canvas for this bit depth.");

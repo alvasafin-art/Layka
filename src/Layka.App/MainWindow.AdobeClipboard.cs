@@ -37,7 +37,7 @@ public partial class MainWindow
         try { return encode() is { Length: > 0 and <= MaxClipboardArtworkBytes } bytes ? bytes : null; }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException) { return null; }
     }
-    private async Task<Document?> ExternalClipboardArtwork(long budget)
+    private async Task<(Document Artwork, bool IsSvg)?> ExternalClipboardArtwork(long budget)
     {
         if (!OperatingSystem.IsWindows() || Clipboard is not { } clipboard) return null;
         try
@@ -50,7 +50,7 @@ public partial class MainWindow
                 if (await data.TryGetValueAsync(format) is not { Length: > 0 and <= MaxClipboardArtworkBytes } bytes) continue;
                 using var source = new MemoryStream(bytes, writable: false);
                 var document = await Task.Run(() => SvgImporter.ReadVectors(source, budget));
-                if (document != null) return document;
+                if (document != null) return (document, true);
             }
             var text = await data.TryGetValueAsync(DataFormat.Text);
             if (text is { Length: > 0 and <= MaxClipboardArtworkBytes } &&
@@ -59,14 +59,15 @@ public partial class MainWindow
             {
                 using var source = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
                 var document = await Task.Run(() => SvgImporter.ReadVectors(source, budget));
-                if (document != null) return document;
+                if (document != null) return (document, true);
             }
             foreach (var format in PdfClipboardFormats)
             {
                 if (await data.TryGetValueAsync(format) is not { Length: > 5 and <= MaxClipboardArtworkBytes } bytes
                     || !bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8)) continue;
                 using var source = new MemoryStream(bytes, writable: false);
-                return await Task.Run(() => PdfImporter.ClipboardPage(source, budget));
+                var page = await Task.Run(() => PdfImporter.ClipboardPage(source, budget));
+                return page == null ? null : (page, false);
             }
         }
         catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException or System.Xml.XmlException or System.Runtime.InteropServices.ExternalException)

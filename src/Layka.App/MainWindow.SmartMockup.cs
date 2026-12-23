@@ -101,7 +101,7 @@ public sealed partial class MainWindow
         mockups.Add(active, state);
         RefreshSmartMockupPresentation();
         ShowSmartMockupProperties();
-        if (analyze && original?.SmartMockup == null && MockupDepthAnalyzer.IsAvailable)
+        if (analyze && original?.SmartMockup == null && (ActiveTutorial?.Surface != null || MockupDepthAnalyzer.IsAvailable))
             _ = FitAtCurrentPlacement(state);
         return state.Draft;
     }
@@ -307,7 +307,15 @@ public sealed partial class MainWindow
         if (VisibleMockup is not { } state || !state.Draft.IsCurrent ||
             state.Draft.Parent.Document.Find(state.Draft.Current.Receiver) is not { Pixels: { } photo } receiver ||
             !receiver.Matrix.TryInvert(out var inverse)) return false;
-        if (DepthModelProblem is { } problem && !(refreshCoverage && state.Draft.Current.Geometry != null))
+        var recorded = ActiveTutorial?.Surface;
+        if (Onboarding.LessonSession.Find(state.Draft.Parent, out _) &&
+            (recorded == null || !SmartMockupDraft.PhotoMapMatches(photo, recorded)))
+        {
+            state.Status = Onboarding.LessonSession.Unavailable;
+            syncMockupProperties?.Invoke();
+            return false;
+        }
+        if (recorded == null && DepthModelProblem is { } problem && !(refreshCoverage && state.Draft.Current.Geometry != null))
         {
             state.Status = problem;
             syncMockupProperties?.Invoke();
@@ -339,7 +347,7 @@ public sealed partial class MainWindow
             preparation?.CompleteStage(1);
             var savedMap = refreshCoverage && start.Geometry is { SourceSha256.Length: 64 } candidate &&
                 await Task.Run(() => SmartMockupDraft.PhotoMapMatches(photo, candidate), cancellation.Token) ? candidate : null;
-            var maps = savedMap ?? await MockupDepthAnalyzer.Analyze(photo, cancellation.Token);
+            var maps = recorded ?? savedMap ?? await MockupDepthAnalyzer.Analyze(photo, cancellation.Token);
             if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent ||
                 state.Draft.Current.Receiver != receiver.Id) return false;
             if (fitSurface)
@@ -487,7 +495,7 @@ public sealed partial class MainWindow
     {
         var draft = state.Draft;
         var syncing = false;
-        var before = SceneComparison("MockupBefore", () => { state.Before = !state.Before; RefreshSmartMockupPresentation(); });
+        var before = SceneComparison("MockupBefore", held => { state.Before = held; RefreshSmartMockupPresentation(); });
         var more = new MenuFlyout();
         var replace = new MenuItem { Header = Locale.T("Replace artwork") };
         replace.Click += (_, _) => _ = PickMockupContent(state);

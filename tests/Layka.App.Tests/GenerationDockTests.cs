@@ -584,7 +584,7 @@ public class GenerationDockTests
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.Classic, 1280)]
     [InlineData("en", EditorTheme.LightNeutral, 900)]
-    public void Expansion_menu_groups_ratios_and_previews_a_centered_frame(string language, EditorTheme theme, int width)
+    public void Expansion_panel_groups_ratios_and_previews_a_centered_frame(string language, EditorTheme theme, int width)
     {
         var app = (App)Application.Current!;
         var before = (Locale.Language, app.CurrentTheme);
@@ -603,37 +603,28 @@ public class GenerationDockTests
             Pump();
             ClickToolbar(window, "AiToolsToggle");
             ClickToolbar(window, "AiExpand");
-            var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
-            var items = menu.Items.OfType<MenuItem>().ToArray();
-            Assert.Equal(new[] { "+20 %", Locale.T("To canvas edges"), Locale.T("Set bounds manually"), Locale.T("Advanced settings") },
-                items.Select(i => i.Header as string));
-            Assert.All(items, item => Assert.Null(item.Icon));
-            Assert.True(Screenshots.Save(window, $"ai-expand-menu-{language}"));
-            var more = items.Last();
-            more.IsSubMenuOpen = true;
-            Pump();
-            var formats = more.Items.OfType<MenuItem>().ToArray();
+            var panel = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiParameters");
+            Assert.True(panel.IsEffectivelyVisible);
+            var items = panel.GetVisualDescendants().OfType<Button>().Where(b => b.Name == null).ToArray();
+            var formats = panel.GetVisualDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("ExpandRatio") == true).ToArray();
             var ratios = new[] { (1, 1), (5, 4), (4, 3), (16, 9), (2, 1), (4, 5), (3, 4), (9, 16), (1, 2) };
             Assert.Equal(ratios.Length, formats.Length);
             Assert.True(Screenshots.Save(window, $"ai-expand-formats-{language}"));
             foreach (var (x, y) in ratios)
             {
-                var item = Assert.Single(formats, f => Equals(f.Header, $"{x} ∶ {y}"));
-                var icon = Assert.IsType<Border>(item.Icon);
-                Assert.Equal((double)x / y, icon.Width / icon.Height, 3);
-                Assert.True(icon.CornerRadius.TopLeft > 0);
-                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                var item = Assert.Single(formats, f => f.Name == $"ExpandRatio{x}x{y}");
+                item.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var rect = Assert.IsType<SKRect>(window.Canvas.CropRect);
                 Assert.True(rect.Width >= 480 && rect.Height >= 320);
                 Assert.Equal(rect.Width * y, rect.Height * x);
                 Assert.InRange(rect.MidX, 240f, 240.5f);
                 Assert.InRange(rect.MidY, 160f, 160.5f);
             }
-            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(new SKRect(-96, -64, 576, 384), window.Canvas.CropRect);
-            items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(new SKRect(0, 0, 480, 320), window.Canvas.CropRect);
-            items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(Tool.Crop, owner.Tool);
         }
         finally
@@ -829,6 +820,7 @@ public class GenerationDockTests
     [AvaloniaTheory]
     [InlineData(AiTaskKind.RemoveObject, "Remove Object", "dock")]
     [InlineData(AiTaskKind.GenerativeExpand, "Gen Expand", "dock")]
+    [InlineData(AiTaskKind.GenerativeExpand, "ApplyCrop", "preset")]
     [InlineData(AiTaskKind.RemoveObject, "Remove Object", "main")]
     [InlineData(AiTaskKind.GenerativeExpand, "Generative Expand", "main")]
     [InlineData(AiTaskKind.RemoveObject, "Remove Object", "quick")]
@@ -843,7 +835,7 @@ public class GenerationDockTests
         window.Show();
         var session = EditorSession.NewCanvas(160, 120, SKColors.White);
         window.AddSession(session);
-        session.SelectRect(new(30, 30, 90, 65));
+        if (entry != "preset") session.SelectRect(new(30, 30, 90, 65));
         var before = session.History.CurrentId;
         try
         {
@@ -851,8 +843,18 @@ public class GenerationDockTests
             var section = dock.Section("AI Generation"); dock.SetVisible(section, true);
             await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
             Pump();
-            MenuItem item; MenuFlyout? menu = null;
-            if (entry == "main")
+            Button? apply = null;
+            MenuItem? item = null; MenuFlyout? menu = null;
+            if (entry == "preset")
+            {
+                window.SelectTool(Tool.Crop);
+                window.Canvas.PreviewExpansion(new SKRectI(-24,-12,184,132));
+                Pump();
+                Assert.Empty(server.Graphs);
+                apply = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == label);
+                Assert.True(apply.IsEnabled && apply.IsEffectivelyVisible);
+            }
+            else if (entry == "main")
             {
                 var top = window.GetVisualDescendants().OfType<MenuItem>().Single(i => i.Header?.ToString()?.Replace("_", "") == "AI");
                 item = top.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
@@ -865,8 +867,14 @@ public class GenerationDockTests
                 menu.ShowAt(chooser); Pump();
                 item = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
             }
-            Assert.True(item.IsEnabled);
-            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); menu?.Hide(); Pump();
+            if (apply != null) apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            else
+            {
+                Assert.True(item!.IsEnabled);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                menu?.Hide();
+            }
+            Pump();
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (window.AiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running && DateTime.UtcNow < deadline)
             { await Task.Delay(10, TestContext.Current.CancellationToken); Pump(); }
@@ -874,6 +882,11 @@ public class GenerationDockTests
             Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
             Assert.Single(server.Graphs);
             Assert.Equal(new[] { "apiSource" }, server.Uploads);
+            if (entry == "preset")
+            {
+                Assert.False(window.Canvas.ExpansionMode);
+                Assert.Equal(208, session.Document.Width);
+            }
             Assert.NotEqual(before, session.History.CurrentId);
             session.Undo();
             Assert.Equal(before, session.History.CurrentId);
@@ -1545,6 +1558,88 @@ public class GenerationDockTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(1440, "ru", 0)]
+    [InlineData(940, "en", 2)]
+    public async Task Cutout_refinement_follows_the_active_pixel_plane(int width, string language, int theme)
+    {
+        if (!Layka.Vision.ModelRunner.CanRun(Layka.Vision.LocalSelectionModels.Openings)) return;
+        var app = (App)Application.Current!;
+        var original = app.CurrentTheme;
+        var before = Locale.Language;
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = width > 1000 ? 920 : 740 };
+        app.ApplyTheme((EditorTheme)theme);
+        window.Settings.AiToolbarLabels = true;
+        window.Show();
+        using var fixture = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "SelectionFixtures", "birefnet-source.png"));
+        var session = EditorSession.NewCanvas(fixture.Width, fixture.Height);
+        var photo = Layka.Rendering.Pixels.NewColor(fixture.Width, fixture.Height);
+        using (var canvas = new SKCanvas(photo)) canvas.DrawBitmap(fixture, 0, 0);
+        session.AddImageLayer("Coffee", photo, new SKPoint(photo.Width / 2f, photo.Height / 2f), fit: false);
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            Pump();
+            if (width > 1000) ClickToolbar(window, "AiToolsToggle");
+            Button? ActionButton(string name = "RefineCutoutEdges") => window.GetVisualDescendants().OfType<Button>()
+                .SingleOrDefault(b => b.Name == name && b.IsEffectivelyVisible);
+            Assert.Null(ActionButton());
+            Assert.Null(ActionButton("CancelBackgroundRemoval"));
+            var originalPixels = session.ActiveLayer!.Pixels;
+            Assert.True(await session.RemoveBackgroundAsync());
+            Pump();
+            var action = Assert.IsType<Button>(ActionButton());
+            var cancel = Assert.IsType<Button>(ActionButton("CancelBackgroundRemoval"));
+            var panel = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "ToolOptionsPanel");
+            Assert.True(panel.IsVisualAncestorOf(action) && panel.IsVisualAncestorOf(cancel));
+            Assert.Equal(Locale.T("Refine cutout edges"), action.Content);
+            Assert.Equal(Locale.T("Cancel"), cancel.Content);
+            Assert.True(cancel.TranslatePoint(default, panel)!.Value.X < action.TranslatePoint(default, panel)!.Value.X);
+            Assert.True(action.TranslatePoint(default, panel)!.Value.X + action.Bounds.Width <= panel.Bounds.Width);
+            Assert.Null(ActionButton("AiRefineCutout"));
+            Assert.True(Screenshots.Save(window, $"cutout-edges-{language}"));
+            ClickToolbar(window, "CancelBackgroundRemoval");
+            Pump();
+            Assert.Same(originalPixels, session.ActiveLayer!.Pixels);
+            Assert.Null(ActionButton());
+            Assert.Null(ActionButton("CancelBackgroundRemoval"));
+            session.Redo();
+            Pump();
+            Assert.NotNull(ActionButton());
+            session.SelectRect(new SKRect(20, 20, 120, 140));
+            Pump();
+            Assert.Null(ActionButton("CancelBackgroundRemoval"));
+            session.Undo();
+            Pump();
+            Assert.NotNull(ActionButton());
+            if (Layka.Vision.TrimapMatting.IsAvailable)
+            {
+                ClickToolbar(window, "RefineCutoutEdges");
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (session.History.UndoName != "Refine cutout edges" && timer.Elapsed < TimeSpan.FromSeconds(30))
+                {
+                    await Task.Delay(15, TestContext.Current.CancellationToken);
+                    Pump();
+                }
+                Assert.Equal("Refine cutout edges", session.History.UndoName);
+                Assert.Null(ActionButton());
+                Assert.Null(ActionButton("CancelBackgroundRemoval"));
+                session.Undo();
+                Pump();
+                Assert.NotNull(ActionButton());
+            }
+        }
+        finally
+        {
+            session.MarkSaved("cutout.lk");
+            window.Close();
+            app.ApplyTheme(original);
+            Locale.Language = before;
+        }
+    }
+
     [AvaloniaFact]
     public async Task Built_in_Siax_can_be_chosen_on_the_toolbar_without_a_connection()
     {
@@ -1567,7 +1662,8 @@ public class GenerationDockTests
             Click("AiToolsToggle");
             Assert.True(Screenshots.Save(window, "editor-ux-upscale-button"));
             Click("AiUpscale");
-            var pickerDialog = Assert.IsType<DialogWindow>(Assert.Single(window.OwnedWindows));
+            Assert.Empty(window.OwnedWindows);
+            var pickerDialog = window;
             var picker = pickerDialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleModelPicker");
             Assert.True(Assert.IsType<ImageModelChoice>(picker.SelectedItem).BuiltIn);
             var scale = pickerDialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleScale");
@@ -1575,7 +1671,7 @@ public class GenerationDockTests
                 scale.TranslatePoint(default, pickerDialog)!.Value.X, -.5, .5);
             scale.SelectedIndex = 1;
             Assert.True(Screenshots.Save(pickerDialog, "editor-ux-upscale-model-picker"));
-            pickerDialog.FooterButtons.Children.OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Click("ApplyAiParameters");
             for (var i = 0; i < 120 && !window.OwnedWindows.Any(w => w.Title == Locale.T("Install built-in model")); i++)
             {
                 await Task.Delay(15, TestContext.Current.CancellationToken);
@@ -1810,9 +1906,16 @@ public class GenerationDockTests
             prompt.Text = "Заменить выделение";
             Pump();
             Assert.NotNull(window.Canvas.AiContextBounds);
-            void Create()
+            ClickToolbar(window, "AiPrimary");
+            Assert.False(prompt.IsEffectivelyVisible);
+            Assert.NotNull(owner.Selection);
+            ClickToolbar(window, "AiPrimary");
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("Заменить выделение", prompt.Text);
+            Assert.NotNull(window.Canvas.AiContextBounds);
+            void Create(string anchor = "AiOperationChoice")
             {
-                ClickToolbar(window, "AiOperationChoice");
+                ClickToolbar(window, anchor);
                 var menu = window.GetVisualDescendants().OfType<MenuFlyoutPresenter>().Single();
                 var create = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Locale.T("AI create")));
                 var at = create.TranslatePoint(new Point(26, create.Bounds.Height / 2), window)!.Value;
@@ -1825,6 +1928,11 @@ public class GenerationDockTests
             Create();
             prompt.Text = "Создать градиент";
             Pump();
+            Create("AiMoreTools");
+            Assert.False(prompt.IsEffectivelyVisible);
+            Create("AiMoreTools");
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("Создать градиент", prompt.Text);
             foreach (var collapse in new[] { true, false })
             {
                 ClickToolbar(window, collapse ? "CollapseAiPrompt" : "CloseAiPrompt");
@@ -1840,8 +1948,10 @@ public class GenerationDockTests
         finally { owner.MarkSaved("selection.lk"); window.Close(); Locale.Language = language; }
     }
 
-    [AvaloniaFact]
-    public void Toolbar_blank_canvas_with_a_selection_offers_fill_and_uses_the_same_draft_when_collapsed()
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Toolbar_blank_canvas_with_a_selection_offers_fill_and_uses_the_same_draft_when_collapsed(bool compact)
     {
         var window = new MainWindow { Width = 1152, Height = 720 };
         window.Show();
@@ -1849,9 +1959,9 @@ public class GenerationDockTests
         try
         {
             window.AddSession(owner);
-            window.ApplyEditorArrangement(EditorLayoutPreset.Classic, AiPanelPlacement.Toolbar);
+            window.ApplyEditorArrangement(compact ? EditorLayoutPreset.Modern : EditorLayoutPreset.Classic, AiPanelPlacement.Toolbar);
             ConnectFixture(window);
-            window.Settings.AiToolbarLabels = true;
+            window.Settings.AiToolbarLabels = !compact;
             window.Canvas.Fit();
             Pump();
             void Click(string name)
@@ -1866,15 +1976,17 @@ public class GenerationDockTests
             prompt.Text = "a winter lake";
             Pump();
             Assert.True(window.Canvas.ToScreen(new SKPoint(300, 450)).Y < before.Y);
-            Click("CollapseAiPrompt");
+            Click(compact ? "AiPrimary" : "CollapseAiPrompt");
+            Assert.False(prompt.IsEffectivelyVisible);
             Click("AiPrimary");
+            Assert.True(prompt.IsEffectivelyVisible);
             Assert.Equal("a winter lake", prompt.Text);
             Click("CloseAiPrompt");
             owner.SelectRect(new SKRect(10, 10, 100, 100));
             Pump();
             var primary = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiPrimary" && b.IsEffectivelyVisible);
             Assert.Equal(Locale.T("AI fill"), AutomationProperties.GetName(primary));
-            Screenshots.Save(window, "ai-toolbar-side");
+            Screenshots.Save(window, compact ? "ai-toolbar-create-bottom" : "ai-toolbar-side");
             window.SetCanvasOnly(true);
             Pump();
             Assert.False(primary.IsEffectivelyVisible);
@@ -2025,5 +2137,42 @@ public class GenerationDockTests
     {
         window.AiTasks.ApiKey = () => "test-only";
         window.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
+    }
+
+    [AvaloniaFact]
+    public void Release_preview_shows_a_region_on_the_mask_lesson_photo()
+    {
+        var language = Locale.Language;
+        Locale.Language = "en";
+        var window = new MainWindow { Width = 2560, Height = 1440 };
+        window.Show();
+        try
+        {
+            var photo = Layka.IO.ProjectFile.Load(Onboarding.TutorialCatalog.PathOf("03-meadow.lk")).Layers.Single(l => l.Name == "Луг").Pixels!;
+            var doc = new Document(photo.Width, photo.Height);
+            doc.Layers.Add(Layer.Raster("Alpine meadow", photo));
+            var editor = new EditorSession(doc);
+            editor.MarkSaved("Alpine meadow.lk");
+            window.AddSession(editor);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            window.Settings.ShowToolTipsOnFirstUse = false;
+            OpenEditPrompt(window);
+            ClickToolbar(window, "AiPromptBoxes");
+            var box = editor.AddPromptRegion(new(30 * photo.Width / 100, 35 * photo.Height / 100, 72 * photo.Width / 100, 89 * photo.Height / 100))!;
+            editor.ChangePromptRegion(box with { Prompt = "lamb" });
+            window.Canvas.ZoomTo(1030d / photo.Height);
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(t => t.IsEffectivelyVisible);
+            prompt.Text = "lamb";
+            window.Canvas.Focus();
+            Pump();
+            Assert.True(Screenshots.Save(window, "layka-1-2"));
+        }
+        finally
+        {
+            window.Session?.MarkSaved("Alpine meadow.lk");
+            window.Close();
+            Locale.Language = language;
+        }
     }
 }

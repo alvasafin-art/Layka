@@ -43,7 +43,8 @@ public class PanelTypographyTests
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(window, "russian-eraser-presets"));
             var panel = Assert.IsType<StackPanel>(library.Content);
-            var save = panel.Children.OfType<Button>().Single();
+            var save = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SaveBrushPreset");
+            Assert.True(Screenshots.Save(TopLevel.GetTopLevel(panel)!, "brush-picker-ru"));
             save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);

@@ -45,7 +45,7 @@ Choose a folder	Выбрать папку
 Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промптам AVS
 ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
 More AI operations	Другие операции ИИ
-Smart Mockup	Умный мокап
+Smart Mockup	Смарт-мокап
 Built-in Siax	Встроенный Siax
 The result opens in a new tab.	Результат откроется в новой вкладке.
 Install built-in model	Установка встроенной модели
@@ -58,7 +58,9 @@ Scroll menu right	Прокрутить меню вправо
 Opening {0} requires ImageMagick 7 with support for this format. Install it in its default Program Files folder, restart Layka and reopen the file.	Для открытия {0} нужен ImageMagick 7 с поддержкой этого формата. Установите его в стандартную папку Program Files, перезапустите Layka и откройте файл снова.
 Get ImageMagick	Скачать ImageMagick
 The bundled image decoder could not load. Reinstall the complete Layka package or extract the entire Portable ZIP.	Не удалось загрузить встроенный декодер. Переустановите полную версию Layka или распакуйте весь архив Portable ZIP.
-Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile.	Редактирование идёт в RGB. Каналы CMYK доступны для предпросмотра. Для вывода CMYK без печатного ICC-профиля выберите TIFF и отключите преобразование в sRGB.
+Editing uses RGB. For CMYK output, select TIFF, disable conversion to sRGB and choose an optional press ICC profile.	Редактирование идёт в RGB. Для вывода CMYK выберите TIFF, отключите преобразование в sRGB и при необходимости укажите ICC-профиль типографии.
+Print…	Печать…
+Printing failed. You can also export to PDF.	Не удалось напечатать документ. Можно экспортировать его в PDF.
 CMYK TIFF with an opaque background and no press ICC profile.	TIFF в CMYK с непрозрачным фоном, без печатного ICC-профиля.
 This format and conversion setting export RGB.	Файл с текущими настройками будет сохранён в RGB.
 Install Photoshop scripts…	Установить скрипты Photoshop…
@@ -1003,6 +1005,9 @@ Tonal Contrast	Тональный контраст
 Lens Correction	Коррекция объектива
 Remove Background	Отделить объект от фона
 Removing background…	Удаление фона…
+Refine cutout edges	Уточнить края
+Refining cutout edges…	Уточнение краёв…
+Remove the background on this layer first.	Сначала удалите фон на этом слое.
 Painterly	Живопись
 High Pass	Высокие частоты
 Radius	Радиус
@@ -1205,6 +1210,13 @@ Refresh Models on ComfyUI to read available upscale models.	Обновите с�
 Relative	Относительно
 Release Clipping Mask	Отменить обтравочную маску
 Release notes	Описание обновления
+Include bleed	Учитывать выпуск за обрез
+Press ICC profile…	Профиль печати ICC…
+Select a valid CMYK output profile.	Выберите корректный профиль вывода CMYK.
+CMYK TIFF with press profile. Preview is RGB.	CMYK TIFF с профилем печати. Предпросмотр в RGB.
+What's new	Что нового
+Loading release notes…	Загружаем описание обновления…
+Could not load release notes.	Не удалось загрузить описание обновления.
 Relight…	Изменить освещение…
 Relink Smart Object…	Обновить ссылку на смарт-объект…
 Relink…	Изменить ссылку…
@@ -2188,6 +2200,7 @@ Connection by operation	Подключение по операциям
 Object Selection / Select Subject	Выделение объекта / субъекта
 Connection to configure	Настраиваемое подключение
 Built-in	Встроенный
+Built into Layka	Встроенные Layka
 Real-ESRGAN executable	Файл запуска Real-ESRGAN
 rembg executable	Файл запуска rembg
 Polza AI key · Topaz Upscale	Ключ Polza AI · Topaz Upscale
@@ -2258,7 +2271,19 @@ Requires a model that accepts input images	Нужна модель, приним
 Uses the selection and surrounding context	Учитывает выделение и окружающий контекст
 This operation is currently unavailable for this connection.	Операция пока недоступна через это подключение.
 Choose at most six reference images.	Выберите до шести референсов.
-The model returned a different aspect ratio. The edit was discarded.	Модель вернула изображение с другим соотношением сторон. Правка не применена.
+The model returned a different aspect ratio. Expected frame {0} × {1} and received {2} × {3}.	Модель вернула изображение с другим соотношением сторон. Ожидаемый кадр {0} × {1}, получено {2} × {3}.
+Open AI result	Открыть результат ИИ
+AI result	Результат ИИ
+The model returned no applicable change in the selection.	В результате модели нет правки, которую можно применить к выделению.
+Open in new tab	Открыть в новой вкладке
+Open in new tabs	Открыть в новых вкладках
+Apply available variants	Применить доступные варианты
+Available edits: {0}.	Доступно правок: {0}.
+Discard results	Отказаться
+Images received: {0} of {1} requested.	Получено изображений: {0} из {1}.
+Charge unreported for {0} request(s).	Списание не указано для запросов: {0}.
+Confirmed charge: {0}.	Подтверждённое списание: {0}.
+Unable to retain the generated image.	Не удалось сохранить полученное изображение в памяти.
 The image provider does not offer this endpoint or model at the configured address.	По указанному адресу провайдер не поддерживает этот метод или модель.
 The image API returned no generation identifier.	API изображений не вернул номер задачи.
 The image API returned no generation status.	API изображений не вернул статус задачи.
@@ -3221,7 +3246,6 @@ Click the image to select that color	Щёлкните по изображени�
 Click the image to take that color out of the selection (or Alt-click with any eyedropper)	Щёлкните по изображению, чтобы исключить цвет из выделения. С любой пипеткой можно удерживать Alt.
 Collapse	Свернуть
 Configure	Настроить
-A layer-based image editor for compositing and retouching, built with .NET, Avalonia and Skia. It is a from-scratch implementation of the open-source macOS app Compositor by Robbie Tilton (MIT license).	Редактор для композитинга и ретуши с поддержкой слоёв. Создан на .NET, Avalonia и Skia. Функции открытого редактора Compositor для macOS реализованы с нуля. Автор Compositor — Робби Тилтон (лицензия MIT).
 Layka {0} is the latest version.	Установлена последняя версия Layka ({0}).
 Layka {0} was installed through your package manager, which is where updates come from. Use it to upgrade, rather than downloading a build that it does not know about.	Layka {0} установлена через менеджер пакетов. Обновляйте её через этот менеджер.
 Connected	Подключено
@@ -3253,6 +3277,18 @@ No filesystem export permission requested.	Плагин не запрашива�
 Installing the Marigold runtime…	Установка среды Marigold…
 Light direction	Направление света
 Light mask	Маска света
+Mask and exposure	Маска и экспозиция
+Auto mask	Автомаска
+Subject + background	Объект + фон
+Depth only	Только глубина
+Background fill	Свет на фоне
+Light reach	Дальность света
+Scene exposure	Экспозиция сцены
+Link subject and background	Связать объект и фон
+Exposure mask	Маска экспозиции
+Mask + depth	Маска + глубина
+Subject depth	Глубина объекта
+The auto mask covers the whole scene. Choose Depth only to limit the light.	Автомаска охватывает всю сцену. Чтобы ограничить свет, выберите «Только глубина».
 Link mask: move it together with the layer	Связать маску со слоем для совместного перемещения
 Marigold model license	Лицензия модели Marigold
 Marigold weights are subject to the CreativeML Open RAIL++-M License. By continuing, you agree to its terms and use restrictions (Section 5 and Attachment A). The complete license is linked beside the model selector.	Веса Marigold распространяются по лицензии CreativeML Open RAIL++-M. Продолжая, вы принимаете условия и ограничения использования из раздела 5 и приложения A. Полный текст доступен по ссылке рядом с выбором модели.
@@ -3775,6 +3811,7 @@ Layka projects	Проекты Layka
 Support Development…	Поддержать разработку…
 Support is voluntary and does not affect access to features.	Поддержка добровольная и не влияет на доступ к функциям.
 A layer-based image editor for compositing and retouching.	Редактор изображений со слоями для композитинга и ретуши.
+Created by {0}	Автор — {0}
 Replace existing project?	Заменить существующий проект?
 A project already exists at {0}.	Проект по пути {0} уже существует.
 Catalog verified. Image models found: {0}.	Каталог проверен. Графических моделей: {0}.
@@ -3813,7 +3850,6 @@ The selected image transport does not accept a native mask.	Выбранный �
 The selected upscale factor is unavailable for this model.	Выбранный масштаб недоступен для этой модели.
 The image API returned no separate mask.	API изображений не вернул отдельную маску.
 The segmentation mask dimensions do not match the input image.	Размеры маски не совпадают с размерами исходного изображения.
-Enter the AI Studio model as art://folder/model.	Укажите ID модели AI Studio в формате art://folder/model.
 Guidance scale	Соответствие промпту
 Creativity	Креативность
 Watermark	Водяной знак
@@ -3822,3 +3858,132 @@ Change API URL	Изменить адрес API
 Custom API	Свой API
 Gemini-compatible	Совместимый с Gemini
 Service	Сервис
+This action has no offline example. Reopen the lesson or skip this step.	Для этого действия нет готового примера. Откройте урок заново или пропустите шаг.
+Restore the lesson image and prompt to try this example.	Верните исходное изображение и запрос из урока, чтобы попробовать этот пример.
+Lesson result	Результат урока
+Start tutorial	Запустить обучение
+The image provider requires organization verification for this model.	Для этой модели провайдер требует подтвердить организацию.
+The image provider does not offer this request in your region.	Эта операция у провайдера недоступна в вашем регионе.
+The prompt exceeds the image provider's length limit.	Длина промпта превышает ограничение провайдера.
+The image provider timed out while handling the request.	Провайдер не успел обработать запрос за отведённое время.
+The provider reported a cost for this request.	Провайдер сообщил стоимость этого запроса.
+Layka could not verify whether the provider charged for this request.	Layka не удалось проверить, списал ли провайдер средства за запрос.
+The image API did not return a response.	API изображений не вернул ответ.
+Could not read the image API response.	Не удалось прочитать ответ API изображений.
+Could not obtain the image API result.	Не удалось получить результат от API изображений.
+The image download redirect was blocked.	Переход по ссылке для скачивания изображения заблокирован.
+The image download address is not approved for the system proxy.	Адрес скачивания изображения не входит в список разрешённых для системного прокси.
+The image API returned an unsafe image download address.	API вернул небезопасный адрес скачивания изображения.
+The image API response exceeds the allowed size.	Ответ API изображений превышает допустимый объём.
+The image API returned an unsupported data URI.	API изображений вернул неподдерживаемый формат встроенных данных.
+The image API returned an invalid image response.	Ответ API изображений имеет неверный формат.
+The image API returned invalid image data.	API вернул повреждённые данные изображения.
+The generated image exceeds the response size limit.	Изображение превышает допустимый объём ответа API.
+The generator returned an unreadable image or unsupported dimensions.	Получено нечитаемое изображение или изображение неподдерживаемого размера.
+The generated image could not be decoded.	Не удалось декодировать созданное изображение.
+The image API returned no separate foreground mask.	API изображений не вернул отдельную маску переднего плана.
+The requested upscale exceeds the image API result size limit. Choose a smaller scale or source image.	Результат увеличения превысит ограничение API. Уменьшите масштаб или размер исходного изображения.
+The upscaler returned dimensions that do not match the requested scale.	Размер полученного изображения не соответствует запрошенному масштабу.
+Could not reach the segmentation API or read its response.	Не удалось подключиться к API сегментации или прочитать его ответ.
+The segmentation API returned no PNG mask.	API сегментации не вернул маску PNG.
+The selected AI operation timed out.	Истекло время ожидания результата операции ИИ.
+Gemini returned an invalid image response.	Ответ Gemini содержит некорректные данные изображения.
+Gemini returned more images than requested.	Gemini вернул больше изображений, чем было запрошено.
+Gemini returned no image.	Gemini не вернул изображение.
+Gemini returned too many image parts.	Gemini вернул слишком много частей изображения.
+Gemini returned an SVG that exceeds the response size limit.	Полученный от Gemini файл SVG превышает допустимый объём ответа.
+The image API returned no image.	API не вернул изображение.
+The image API did not return exactly one image.	В ответе API ожидалось одно изображение.
+The image chat API returned no single image.	В ответе API чата ожидалось одно изображение.
+The transfer exceeds its allowed size.	Объём передачи превышает допустимый предел.
+Open the result in a new tab?	Открыть результат в новой вкладке?
+Save PNG…	Сохранить PNG…
+The upscaler returned {0} × {1} px. The requested size was {2} × {3} px.	Сервис увеличения вернул {0} × {1} пикс. Запрошенный размер — {2} × {3} пикс.
+Reported cost for this result is {0}.	Провайдер указал стоимость результата — {0}.
+The system proxy route changed during the image download.	Во время скачивания изображения изменился маршрут системного прокси.
+Layka could not determine the system proxy route for the image download.	Layka не удалось определить маршрут системного прокси для скачивания изображения.
+The image download failed through the selected system proxy.	Не удалось скачать изображение через выбранный системный прокси.
+The result server refused access to the image.	Сервер выдачи отказал в доступе к изображению.
+The result server could not find the generated image.	Сервер выдачи не нашёл созданное изображение.
+Brush studio	Студия кистей
+Pen input	Перо
+Motion	Движение
+Test stroke	Пробный штрих
+Draw a stroke to compare settings.	Нарисуйте штрих и меняйте настройки.
+Example	Пример
+Minimum size	Мин. размер
+Size response	Отклик размера
+Flow response	Отклик подачи
+Pressure smoothing	Сглаживание нажима
+Size from tilt	Размер от наклона
+Pen sensitivity	Чувствительность пера
+Sensitivity applies to all brushes.	Чувствительность общая для всех кистей.
+Stabilizer	Стабилизация
+Pulled string	Натянутая нить
+Adaptive	Адаптивная
+Stroke direction	По движению
+Pen tilt	Наклон пера
+Barrel rotation	Вращение пера
+Scatter	Рассеивание
+Size jitter	Разброс размера
+Angle jitter	Разброс угла
+Grain depth	Глубина зерна
+Grain scale	Масштаб зерна
+Move with tip	Перемещать с кистью
+Load image…	Из файла…
+From selection	Из выделения
+From canvas	С холста
+Use alpha on load	При загрузке брать альфа-канал
+Unable to read this brush image.	Не удалось прочитать изображение кисти.
+Find a brush	Поиск кистей
+Show more	Показать ещё
+Export brush…	Экспорт кисти…
+Export set…	Экспорт набора…
+Import brushes	Импорт кистей
+Tip only	Только форма
+Basic settings	Основные параметры
+Brushes	Кисти
+Preview shows the first 40 brushes.	В списке показаны первые 40 кистей.
+Skipped	Пропущено
+Unable to read this brush set. Check the format and file size.	Не удалось прочитать набор кистей. Проверьте формат и размер файла.
+Studio ink	Тушь
+Broad nib	Широкое перо
+Dry bristles	Сухая щетина
+Charcoal	Уголь
+Fine spray	Мелкие брызги
+Import…	Импорт…
+Image	Изображение
+Invalid or unsupported brush library.	Повреждённый или неподдерживаемый набор кистей.
+Pressure	Нажим
+Delete preset?	Удалить кисть?
+Rename…	Переименовать…
+Delete…	Удалить…
+Low latency canvas	Низкая задержка холста
+Try faster canvas presentation after restarting Layka. Window transparency may change.	Новый режим вывода холста включится после перезапуска Layka. Прозрачность окон может измениться.
+Drag a point or use the arrow keys. Double-click to reset.	Перетаскивайте точки или используйте стрелки. Двойной щелчок сбрасывает кривую.
+Dual tip	Двойная кисть
+Mixing	Смешивание
+Mixes paint on the active RGB layer.	Смешивает краски на активном слое RGB.
+Color pickup	Подхват цвета
+Paint depletion	Расход краски
+Dilution	Разбавление
+Thin at speed	Сужение при ускорении
+Reduce flow at speed	Снижение потока
+Secondary size	Размер второй кисти
+Secondary angle	Угол второй кисти
+Combine	Сочетание
+Cut out	Вычитание
+Minimum	Минимум
+ABR conversion is approximate. Some dynamics, blending modes and bristle physics may differ.	Импорт ABR приблизительный. Динамика, режимы наложения и поведение щетины могут отличаться.
+Gouache	Гуашь
+Loaded flat	Плоская кисть с краской
+Broken chalk	Ломаный мел
+Speed ink	Динамическая тушь
+All brushes	Все кисти
+Favorites	Избранное
+No matching brushes	Кисти не найдены
+Add to favorites	В избранное
+Remove from favorites	Убрать из избранного
+Replace with current brush…	Заменить текущей кистью…
+Replace with current brush?	Заменить текущей кистью?
+Static tip	Статичный отпечаток

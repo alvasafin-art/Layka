@@ -18,6 +18,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
     private readonly Dictionary<CanvasGridKind, (Button Button, Rectangle Outline, Icons.Icon Icon)> kinds = [];
     private readonly StackPanel trackDetails;
     private readonly Control squareDetails;
+    private readonly Control bleedRow;
     private readonly NumericUpDown count, gap, margin, trackSize, trackOpacity, squareSize, squareOpacity, bleed;
     private readonly ComboBox sizing, alignment;
     private readonly TextBlock trackSizeLabel, computedSize, gridStatus;
@@ -144,12 +145,13 @@ internal sealed class CanvasLayoutEditor : StackPanel
         bleed.PlaceholderText = "0";
         Locale.Tip(bleed, "Show the bleed guide outside the canvas edge.");
         Children.Add(Ui.Separator(vertical: false));
-        Children.Add(Pair(Field("Bleed", bleed, "mm"), new Border()));
+        Children.Add(bleedRow = Pair(Field("Bleed", bleed, "mm"), new Border()));
         Show(CanvasLayout.Empty, 1920, 1080);
     }
 
-    public void Show(CanvasLayout value, int w, int h)
+    public void Show(CanvasLayout value, int w, int h, bool cmyk = false)
     {
+        bleedRow.IsVisible = cmyk;
         layout = value;
         width = w;
         height = h;
@@ -204,7 +206,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
     private void Change(CanvasLayout value)
     {
         var previous = layout;
-        Show(value, width, height);
+        Show(value, width, height, bleedRow.IsVisible);
         if (value != previous) changed(value);
     }
 

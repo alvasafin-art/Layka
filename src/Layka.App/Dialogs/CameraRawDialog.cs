@@ -739,10 +739,7 @@ internal static class CameraRawDialog
             });
             compare.Width = double.NaN;
             compare.Padding = new Thickness(9, 0);
-            void CompareLabel() => compare.Content = Ui.Row(6, Icons.Create(Icons.LayoutColumns, 16),
-                Ui.Label(Locale.T(ShowingOriginal() ? "Show result" : "Show original")));
-            CompareLabel();
-            compare.IsCheckedChanged += (_, _) => CompareLabel();
+            compare.Content = Ui.Row(6, Icons.Create(Icons.LayoutColumns, 16), Ui.Label(Locale.T("Compare")));
             return await show(groups, Ui.Row(6, compare, resetAll), scopes, () =>
             {
                 draft.Invalidate();

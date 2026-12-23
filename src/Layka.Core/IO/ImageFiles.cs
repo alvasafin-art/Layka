@@ -5,7 +5,7 @@ using Layka.ColorManagement;
 
 namespace Layka.IO;
 
-public enum ExportFormat { Png, Jpeg, Webp, Tiff }
+public enum ExportFormat { Png, Jpeg, Webp, Tiff, Svg, Pdf }
 
 public static class ImageFiles
 {
@@ -62,6 +62,29 @@ public static class ImageFiles
         return Upright(bitmap, codec.EncodedOrigin);
     }
 
+    /// <summary>Best-effort first frame for recent files. No external decoders or full-size document allocations.</summary>
+    public static SKBitmap? LoadPreview(string path, int maxSide)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (stream.Length > DocumentLimits.MaxPreviewDecodeBytes) return null;
+        using var codec = SKCodec.Create(stream);
+        if (codec == null || !DocumentLimits.FitsSurface(codec.Info.Width, codec.Info.Height)) return null;
+        var scale = Math.Min(1, (double)maxSide / Math.Max(codec.Info.Width, codec.Info.Height));
+        // JPEG and WebP can decode at reduced resolution. Some codecs (notably PNG) require a full frame.
+        var size = codec.GetScaledDimensions((float)scale);
+        if (!DocumentLimits.FitsSurface(size.Width, size.Height) ||
+            (long)size.Width * size.Height * 4 > DocumentLimits.MaxPreviewDecodeBytes) return null;
+        using var decoded = new SKBitmap(Pixels.ColorInfo(size.Width, size.Height));
+        if (codec.GetPixels(decoded.Info, decoded.GetPixels()) != SKCodecResult.Success) return null;
+        var sample = Pixels.NewColor(Math.Max(1, (int)Math.Round(codec.Info.Width * scale)),
+            Math.Max(1, (int)Math.Round(codec.Info.Height * scale)));
+        using (var canvas = new SKCanvas(sample))
+        using (var image = SKImage.FromBitmap(decoded))
+            canvas.DrawImage(image, new SKRect(0, 0, sample.Width, sample.Height),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        return Upright(sample, codec.EncodedOrigin);
+    }
+
     private static SKBitmap Upright(SKBitmap bitmap, SKEncodedOrigin origin)
     {
         if (origin is SKEncodedOrigin.TopLeft or SKEncodedOrigin.Default) return bitmap;
@@ -90,6 +113,8 @@ public static class ImageFiles
 
     public static byte[] Encode(SKBitmap bitmap, ExportFormat format, int quality = 90, SKColor? matte = null, double? resolution = 72, CanvasColorMode colorMode = CanvasColorMode.RGB)
     {
+        if (format is ExportFormat.Svg or ExportFormat.Pdf)
+            return PageExport.Encode(bitmap, format, resolution ?? 72);
         if (format == ExportFormat.Tiff)
         {
             using var tiff = new MemoryStream(); TiffCodec.Write(bitmap, tiff, resolution, cmyk: colorMode == CanvasColorMode.CMYK); return tiff.ToArray();
@@ -152,6 +177,8 @@ public static class ImageFiles
         ".jpg" or ".jpeg" => ExportFormat.Jpeg,
         ".webp" => ExportFormat.Webp,
         ".tif" or ".tiff" => ExportFormat.Tiff,
+        ".svg" => ExportFormat.Svg,
+        ".pdf" => ExportFormat.Pdf,
         _ => ExportFormat.Png
     };
 }

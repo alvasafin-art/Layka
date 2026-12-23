@@ -10,6 +10,7 @@ namespace Layka.App;
 public static class AppInfo
 {
     public const string Name = "Layka";
+    public static string Author { get; } = typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyCompanyAttribute>()!.Company;
 
     /// <summary>The release URL a user is sent to when a newer version exists.</summary>
     public const string GitHubRepository = "alvasafin-art/Layka";

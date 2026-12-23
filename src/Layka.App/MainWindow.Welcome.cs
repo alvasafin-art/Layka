@@ -19,6 +19,20 @@ public sealed partial class MainWindow
         finally { showingEditorWelcome = false; }
     }
 
+    private async Task<string?> ChooseRoute()
+    {
+        var configured = false;
+        while (true)
+        {
+            var route = await new Onboarding.RouteWindow(configured).ShowDialog<string?>(this);
+            if (route != "ai") return configured && route == "course" ? "configured" : route;
+            var back = false;
+            await ShowAiSettings(firstRun: true, firstRunBack: () => back = true,
+                firstRunAccepted: () => configured = true);
+            if (!back && !configured) return null;
+        }
+    }
+
     private async Task RunEditorWelcome()
     {
         var originalTheme = settings.Theme;
@@ -62,10 +76,17 @@ public sealed partial class MainWindow
             settings.Language = choice.Language;
             settings.InterfaceAccent = choice.Accent;
             settings.Theme = choice.Theme;
-            var back = false;
-            await ShowAiSettings(firstRun: true, firstRunBack: () => back = true);
-            if (back) continue;
+            var route = await ChooseRoute();
+            if (route == "back") continue;
             ApplyTools(choice.Tools);
+            if (route is "course" or "configured")
+            {
+                settings.EditorWelcomeSeen = true;
+                settings.EditorWelcomeRevision = CurrentEditorWelcomeRevision;
+                settings.Save();
+                await ShowTutorial(offerSetup: route == "course");
+                return;
+            }
             break;
         }
         settings.EditorWelcomeSeen = true;

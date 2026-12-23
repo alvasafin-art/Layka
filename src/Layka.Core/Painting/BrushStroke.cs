@@ -7,7 +7,7 @@ namespace Layka.Painting;
 
 public enum BrushMode { Paint, Erase, Clone, Heal, Blur, Smudge, Dodge, Burn, Liquify, Healing }
 
-public sealed record BrushSettings
+public sealed partial record BrushSettings
 {
     public const int MaxEditorDiameter = 3000;
     public BrushSettings ForEditor() => Size is >= 1 and <= MaxEditorDiameter ? this :
@@ -33,15 +33,15 @@ public sealed record BrushSettings
     public double Angle { get; init; }
     [JsonIgnore]
     public double TipAngle => double.IsFinite(Angle) ? Math.IEEERemainder(Angle, 360) : 0;
-    public double PressureRadius(double pressure) => PressureSize ? 0.15 + 0.85 * Math.Clamp(pressure, 0, 1) : 1;
+    public double PressureRadius(double pressure) => PressureSize ? MinimumSize + (1 - MinimumSize) * (SizeResponse?.Evaluate(pressure) ?? Response(Math.Clamp(pressure, 0, 1), PressureCurve)) : 1;
     public double CursorRadius(double pressure = 1) => Size / 2 * PressureRadius(pressure) *
-        (FullCursor ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
+        (FullCursor || Tip != null ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
     public const double DefaultStampSpacing = 0.08;
     public const double DefaultPaintSpacing = 0.01;
     /// <summary>Distance between dabs as a fraction of the diameter.</summary>
     public double Spacing { get; init; } = DefaultStampSpacing;
 
-    public static BrushSettings PaintDefaults { get; } = new() { Spacing = DefaultPaintSpacing };
+    public static BrushSettings PaintDefaults { get; } = new() { Spacing = DefaultPaintSpacing, Stabilizer = BrushStabilizer.Adaptive };
     /// <summary>
     /// 0…100. The brush trails the pointer on a string of this length (in screen points) and only moves once the
     /// pointer pulls it taut, so a shaky hand still draws a smooth line. 0 follows the pointer exactly.
@@ -79,7 +79,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     private SKPoint? last;
     private SKPoint? lastDab;
     private float spacingPhase;
-    private readonly EllipseTip? ellipse;
+    private EllipseTip? ellipse;
     private readonly float strokeScale;
     // One small radial table per stroke, not a diameter-sized stamp per pressure change.
     // Squared-radius lookup removes sqrt/cos from the soft brush's hot inner loop.
@@ -89,7 +89,10 @@ public sealed unsafe partial class BrushStroke : IDisposable
     private List<Stamp>? strokeStamps;
     private StampTiles? stampTiles;
     private readonly float hardness;
-    internal bool CanBatchSamples => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing;
+    // Wet deposits must read the previous dab, but tablet samples can still share one
+    // damage notification. Component edits need their channel constraints after each sample.
+    private bool CanBatchStamps => !mixing && mode is (BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing);
+    internal bool CanGroupSamples(bool componentEdit) => CanBatchStamps || mixing && !componentEdit;
     private bool BuildsCoverage => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Healing;
 
     /// <summary>The bitmap being painted; becomes the layer's new pixels when the stroke commits.</summary>
@@ -157,7 +160,12 @@ public sealed unsafe partial class BrushStroke : IDisposable
         coverage = new StrokeCoverage(width, height);
         strokeScale = (float)Math.Max(1e-6, scale);
         radius = fullRadius = (float)Math.Max(0.5, settings.Size / 2 / Math.Max(1e-6, scale));
-        if (settings.TipRoundness < 1 && mode is (BrushMode.Paint or BrushMode.Erase))
+        mixing = mode == BrushMode.Paint && !isMask && (settings.Pickup > 0 || settings.Dilution > 0 || settings.Depletion > 0);
+        material = mixing || mode is (BrushMode.Paint or BrushMode.Erase) &&
+            (settings.Tip != null || settings.Grain != null || settings.Secondary != null);
+        dynamics = mode is (BrushMode.Paint or BrushMode.Erase) && (settings.Orientation != BrushOrientation.Fixed ||
+            settings.RotationJitter > 0 || settings.Scatter > 0 || settings.TiltSize > 0 || settings.SizeJitter > 0);
+        if (material || dynamics || settings.TipRoundness < 1 && mode is (BrushMode.Paint or BrushMode.Erase))
             ellipse = new EllipseTip(settings, SKMatrix.Identity, 1);
         hardness = (float)Math.Clamp(settings.Hardness, 0, 1);
         for (var i = 0; i <= FalloffSteps; i++)
@@ -174,31 +182,35 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
     /// <summary>Extends the stroke to a point (bitmap coordinates). Returns the changed rectangle.</summary>
     /// <param name="pressure">Pen pressure 0…1; it scales the brush size. Mice report 1.</param>
-    public SKRectI AddPoint(SKPoint point, float pressure = 1) => FinishDamage(AddPoint(point, pressure, null));
+    public SKRectI AddPoint(SKPoint point, float pressure = 1) => AddSample(new(point, pressure));
 
-    internal SKRectI AddPoints(ReadOnlySpan<(SKPoint Point, float Pressure)> points)
+    public SKRectI AddSample(BrushSample sample) => FinishDamage(AddPoint(sample, null));
+    public void SetSeed(uint seed) => randomState = seed == 0 ? 1 : seed;
+
+    internal SKRectI AddPoints(ReadOnlySpan<BrushSample> points)
     {
         // Small dabs are cheaper to color in the per-segment path. Both
         // paths publish the combined damage once for the input event.
-        var stamps = CanBatchSamples && fullRadius >= StrokeCoverage.TileSize
+        var stamps = CanBatchStamps && fullRadius >= StrokeCoverage.TileSize
             ? strokeStamps ??= new List<Stamp>(StampsPerBatch) : null;
         var dirty = SKRectI.Empty;
-        foreach (var (point, pressure) in points)
-            dirty = Geometry.Union(dirty, AddPoint(point, pressure, stamps));
+        foreach (var point in points)
+            dirty = Geometry.Union(dirty, AddPoint(point, stamps));
         if (stamps != null) dirty = Geometry.Union(dirty, FlushStamps(stamps));
         return FinishDamage(dirty);
     }
 
-    private SKRectI AddPoint(SKPoint point, float pressure, List<Stamp>? collected)
+    private SKRectI AddPoint(BrushSample sample, List<Stamp>? collected)
     {
-        pressure = Math.Clamp(pressure, 0, 1);
+        var point = sample.Position;
+        var pressure = Math.Clamp(sample.Pressure, 0, 1);
         var dirty = SKRectI.Empty;
         if (last is not { } from)
         {
             lastPressure = pressure;
             dabPressure = pressure;
             radius = RadiusFor(pressure);
-            dirty = Dab(point);
+            dirty = Dab(dynamics ? ConfigureDab(point, sample, 1, 0, 0) : point);
             last = point;
             spacingPhase = 0;
         }
@@ -207,19 +219,26 @@ public sealed unsafe partial class BrushStroke : IDisposable
             var diameter = RadiusFor(Math.Min(pressure, lastPressure)) * 2;
             float dx = point.X - from.X, dy = point.Y - from.Y;
             var length = MathF.Sqrt(dx * dx + dy * dy);
-            if (length <= 0) return dirty;
+            if (length <= 0) { previousSample = sample; lastPressure = pressure; return dirty; }
+            if (settings.SpeedSize != 0 || settings.SpeedFlow != 0)
+            {
+                UpdateSpeed(sample.Time - previousSample.Time, length * strokeScale);
+                diameter *= speedSize;
+            }
             // Space an oval in the direction of travel so its narrow side stays connected.
             var span = ellipse is { } tip ? diameter * length / tip.Distance(dx, dy) : diameter;
+            if (dynamics && settings.Orientation == BrushOrientation.Direction)
+                span = diameter;
             var spacing = Math.Max(0.5f, span * (float)settings.Spacing);
             // Nearby dabs can share one color pass. For long moves, keep the work on the
             // tiles along the stroke so each pixel gets one color pass even on a diagonal.
             var deferColor = collected == null && length <= diameter
-                && CanBatchSamples;
+                && CanBatchStamps;
             // Carry a fraction of the current spacing. A change in pressure or direction
             // can shrink the next step but cannot place a dab behind this segment.
             var travelled = spacing * (1 - spacingPhase);
             var batch = collected;
-            if (batch == null && CanBatchSamples
+            if (batch == null && CanBatchStamps
                 && length - travelled >= (fullRadius >= StrokeCoverage.TileSize ? spacing : 3 * spacing)
                 && (fullRadius >= StrokeCoverage.TileSize || !deferColor))
                 batch = strokeStamps ??= new List<Stamp>(StampsPerBatch);
@@ -227,13 +246,14 @@ public sealed unsafe partial class BrushStroke : IDisposable
             {
                 var t = travelled / length;
                 dabPressure = lastPressure + (pressure - lastPressure) * t;
-                radius = RadiusFor(dabPressure);
+                radius = Math.Max(.5f, RadiusFor(dabPressure) * speedSize);
                 var center = new SKPoint(from.X + dx * t, from.Y + dy * t);
+                if (dynamics) center = ConfigureDab(center, sample, t, dx, dy);
                 if (batch == null) dirty = Geometry.Union(dirty, Dab(center, deferColor));
                 else
                 {
                     var bounds = StampBounds(center);
-                    if (!bounds.IsEmpty) batch.Add(new(center, radius, DabFlow(), bounds));
+                    if (!bounds.IsEmpty) batch.Add(new(center, radius, DabFlow(), bounds, ellipse));
                     if (batch.Count == StampsPerBatch) dirty = Geometry.Union(dirty, FlushStamps(batch));
                 }
                 travelled += spacing;
@@ -244,6 +264,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             last = point;
             lastPressure = pressure;
         }
+        previousSample = sample;
         return dirty;
     }
 
@@ -304,6 +325,11 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         var x = radius * (ellipse?.ExtentX ?? 1);
         var y = radius * (ellipse?.ExtentY ?? 1);
+        if (settings.Tip != null && ellipse is { } box)
+        {
+            x = radius * box.BoxX;
+            y = radius * box.BoxY;
+        }
         var bounds = Geometry.Intersect(new SKRectI(
             (int)MathF.Floor(center.X - x - 1), (int)MathF.Floor(center.Y - y - 1),
             (int)MathF.Ceiling(center.X + x + 1), (int)MathF.Ceiling(center.Y + y + 1)), new SKRectI(0, 0, width, height));
@@ -312,7 +338,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
         return Geometry.Intersect(bounds, clip);
     }
 
-    private float DabFlow() => (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? dabPressure : 1);
+    private float DabFlow() => speedFlow * (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? (float)(settings.FlowResponse?.Evaluate(dabPressure) ?? BrushSettings.Response(dabPressure, settings.FlowCurve)) : 1);
 
     // At these sizes the vectorized local work takes less time than moving brush
     // coverage and pixels between the editor and a separate OpenCL buffer.
@@ -333,6 +359,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
         var changed = false;
         var flow = DabFlow();
+        if (mixing) return PaintWet(center, rect, flow) ? rect : SKRectI.Empty;
         var painting = mode is BrushMode.Paint or BrushMode.Erase;
         var useCpuCoverage = PreferCpuCoverage;
         if (!deferColor && painting && useCpuCoverage && BrushBands(rect) > 1)
@@ -343,7 +370,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             Parallel.For(0, bands, band =>
             {
                 var area = Band(rect, band, bands);
-                if (!AccumulateBand(area, center, radius, flow, buildsUp: true)) return;
+                if (!AccumulateBand(area, center, radius, flow, true, ellipse)) return;
                 RecomputeBand(area);
                 Interlocked.Exchange(ref any, 1);
             });
@@ -372,21 +399,22 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         var buildsUp = BuildsCoverage;
         var bands = BrushBands(rect);
-        if (bands == 1) return AccumulateBand(rect, center, radius, flow, buildsUp);
+        if (bands == 1) return AccumulateBand(rect, center, radius, flow, buildsUp, ellipse);
 
         // Each worker owns complete rows of coverage tiles, including their lazy allocation.
         var changed = 0;
         Parallel.For(0, bands, band =>
         {
-            if (AccumulateBand(Band(rect, band, bands), center, radius, flow, buildsUp))
+            if (AccumulateBand(Band(rect, band, bands), center, radius, flow, buildsUp, ellipse))
                 Interlocked.Exchange(ref changed, 1);
         });
         return changed != 0;
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    private bool AccumulateBand(SKRectI rect, SKPoint center, float radius, float flow, bool buildsUp)
+    private bool AccumulateBand(SKRectI rect, SKPoint center, float radius, float flow, bool buildsUp, EllipseTip? tip)
     {
+        if (material) return AccumulateMaterial(rect, center, radius, flow, tip!.Value);
         var changed = false;
         var outer = radius + .5f;
         // Even the strongest part of the dab cannot change coverage once the
@@ -394,7 +422,6 @@ public sealed unsafe partial class BrushStroke : IDisposable
         var saturated = buildsUp && flow >= 0 ? ushort.MaxValue - Math.Min(ushort.MaxValue, (int)(.49f / Math.Max(flow, 1e-8f)))
             : ushort.MaxValue;
         if (saturated == 0) return false;
-        var tip = ellipse;
         var vectorize = tip == null && CanVectorizeCoverage(buildsUp, radius);
         var hardInterior = tip == null && hardness >= .995f && radius > 2 ? (radius - 1) * (radius - 1) : 0;
         for (var y = rect.Top; y < rect.Bottom; y++)
@@ -446,7 +473,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     }
 
     private const int StampsPerBatch = 64;
-    private readonly record struct Stamp(SKPoint Center, float Radius, float Flow, SKRectI Bounds);
+    private readonly record struct Stamp(SKPoint Center, float Radius, float Flow, SKRectI Bounds, EllipseTip? Tip);
     private sealed class StampTile
     {
         public List<Stamp> Stamps { get; } = [];
@@ -530,7 +557,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
         var dirty = SKRectI.Empty;
         var buildsUp = BuildsCoverage;
         foreach (var stamp in tile.Stamps)
-            if (AccumulateBand(stamp.Bounds, stamp.Center, stamp.Radius, stamp.Flow, buildsUp))
+            if (AccumulateBand(stamp.Bounds, stamp.Center, stamp.Radius, stamp.Flow, buildsUp, stamp.Tip))
                 dirty = Geometry.Union(dirty, stamp.Bounds);
         if (dirty.IsEmpty) return;
         RecomputeBand(dirty);

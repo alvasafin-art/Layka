@@ -94,6 +94,16 @@ public sealed partial class MainWindow
             original ??= kind == SceneDepthKind.RangeMask || active.ActiveLayer?.SceneDepth?.Kind == kind ? active.ActiveLayer : null;
         if (original != null && active.PixelsLocked(original)) return null;
         var workspace = new DepthWorkspace(new SceneDepthDraft(active, kind, original, directionalLight: newLight));
+        if (original == null && ActiveTutorial is { Analysis: { } saved } lesson)
+        {
+            if (lesson.Id == "03" && workspace.Draft.UsesRelativeDepth)
+            {
+                workspace.Draft.SetSource(saved.Registration.SourceLayer, false);
+                workspace.Draft.SetDetail(RelativeSceneDepth.DetailOf(saved.Map) ?? SceneDepthDetail.Standard);
+            }
+            if (lesson.Id == "11" && newLight)
+                workspace.Draft.SetControls(saved.Controls);
+        }
         depthWorkspaces.Add(active, workspace);
         ShowSceneDepthProperties();
         RefreshDepthPresentation();
@@ -172,6 +182,7 @@ public sealed partial class MainWindow
         workspace.Status = "Analyzing the photo on this device…";
         syncDepthProperties?.Invoke();
         var relative = workspace.Draft.UsesRelativeDepth;
+        var fogGrid = workspace.Draft.Kind == SceneDepthKind.Fog;
         var detail = workspace.Draft.Detail;
         MockupPreparationWindow? preparation = null;
         try
@@ -188,15 +199,29 @@ public sealed partial class MainWindow
                 if (document.SceneCamera is { } camera) candidates.Add(camera.Map);
                 candidates.AddRange(document.AllLayers().Select(layer => layer.SceneModel?.Map).OfType<MoGeMap>());
             }
+            var offlineLesson = Onboarding.LessonSession.Find(workspace.Draft.Parent, out _);
             MoGeMap? analysis = null;
-            if (candidates.Count > 0)
+            if (ActiveTutorial is { Analysis: { } saved } lesson && lesson.Editor == workspace.Draft.Parent &&
+                saved.Registration.SourceLayer == input.Source &&
+                (relative && RelativeSceneDepth.DetailOf(saved.Map) == detail ||
+                 directional && lesson.Id == "11" && saved.Kind == SceneDepthKind.SceneLight) &&
+                (await input.Fingerprint(cancellation.Token)).Matches(saved.Map))
+                analysis = saved.Map;
+            if (analysis == null && candidates.Count > 0)
             {
                 var current = await input.Fingerprint(cancellation.Token);
-                analysis = candidates.FirstOrDefault(map => (relative ? RelativeSceneDepth.DetailOf(map) == detail :
+                analysis = candidates.FirstOrDefault(map => (relative ?
+                    RelativeSceneDepth.DetailOf(map) == detail && (RelativeSceneDepth.IsFogGrid(map) == fogGrid ||
+                        offlineLesson && fogGrid && ReferenceEquals(map, workspace.Draft.Effect?.Map)) :
                     directional ? SceneLightAnalysis.UsesModel(map, normalModel) : MockupDepthAnalyzer.UsesSelectedModel(map)) && current.Matches(map));
             }
             if (analysis == null)
             {
+                if (offlineLesson)
+                {
+                    workspace.Status = Onboarding.LessonSession.Unavailable;
+                    return false;
+                }
                 var problem = relative ? !ModelRunner.CanRun(RelativeSceneDepth.Model)
                     ? "Install Depth Anything V2 Small in Settings → Operations → Built-in Layka operations." : null : directional ? SceneLightProblem(normalModel) : DepthModelProblem;
                 if (problem != null)
@@ -214,7 +239,7 @@ public sealed partial class MainWindow
                     _ = preparation.ShowDialog(this);
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => preparation.CompleteStage(1), Avalonia.Threading.DispatcherPriority.Background);
                 }
-                analysis = relative ? await input.AnalyzeRelative(detail, cancellation.Token, PanoramaSetup.UseOnnxGpu(settings)) :
+                analysis = relative ? await input.AnalyzeRelative(detail, cancellation.Token, PanoramaSetup.UseOnnxGpu(settings), fogGrid) :
                     directional ? await input.AnalyzeLight(normalModel, AiStorage.Root, settings.UseSelectionGpu, cancellation.Token,
                         PanoramaSetup.LightBackend(settings), normalModel == SceneLightNormalModel.Metric3D
                             ? PanoramaSetup.UseOnnxGpu(settings)
@@ -546,7 +571,12 @@ public sealed partial class MainWindow
             SceneDepthKind.SceneLight => "Place light",
             _ => "Pick fog start"
         }, "DepthPick", () => Tool(kind == SceneDepthKind.SceneLight ? SceneDepthPointer.PlaceLight : SceneDepthPointer.Pick));
-        var before = SceneComparison("DepthBefore", () => { workspace.Before = !workspace.Before; RefreshDepthPresentation(); });
+        var before = SceneComparison("DepthBefore", held =>
+        {
+            workspace.Before = held;
+            if (workspace.Before && ActiveTutorial is { Id: "11" } lesson) lesson.Compared = true;
+            RefreshDepthPresentation();
+        });
         var progress = SceneProgress("DepthProgress");
         var resetEffect = SceneReset("DepthReset", () =>
         {
@@ -645,11 +675,11 @@ public sealed partial class MainWindow
         if (presetButtons.Length != 0)
             body.Children.AddRange([SceneSection(kind == SceneDepthKind.FocusBlur ? "Aperture" : "Preset"), SceneButtons(presetButtons)]);
         var controls = new List<(SliderField Field, Func<SceneDepthControls, double> Read)>();
-        void Slider(string name, string id, double max, Func<SceneDepthControls, double> read, Func<SceneDepthControls, double, SceneDepthControls> write,
-            double step = 1, string format = "0")
+        SliderField Slider(string name, string id, double max, Func<SceneDepthControls, double> read, Func<SceneDepthControls, double, SceneDepthControls> write,
+            double step = 1, string format = "0", Panel? parent = null, double min = 0, string? unit = null)
         {
             var scrubbing = false;
-            var field = Ui.SliderField(name, read(draft.Controls), 0, max, value =>
+            var field = Ui.SliderField(name, read(draft.Controls), min, max, value =>
             {
                 if (syncing) return;
                 draft.SetControls(write(draft.Controls, value));
@@ -658,9 +688,10 @@ public sealed partial class MainWindow
             if (kind is SceneDepthKind.SceneLight or SceneDepthKind.Fog or SceneDepthKind.FocusBlur or SceneDepthKind.RangeMask)
                 field.ScrubStateChanged += down => { scrubbing = down; if (!down) RepaintDepth(workspace); };
             field.Name = id;
-            UseSceneSlider(field, id == "DepthRadius" ? " px" : kind == SceneDepthKind.SceneLight || id == "DepthFogFalloff" ? "" : "%");
-            body.Children.Add(field);
+            UseSceneSlider(field, unit ?? (id == "DepthRadius" ? " px" : kind == SceneDepthKind.SceneLight || id == "DepthFogFalloff" ? "" : "%"));
+            (parent ?? body).Children.Add(field);
             controls.Add((field, read));
+            return field;
         }
         Action? syncColor = null;
         Control ColorRow(string label, string id, Func<uint> current, Action<uint> write, Control? caption = null)
@@ -716,8 +747,10 @@ public sealed partial class MainWindow
             Slider("Falloff", "DepthFogFalloff", 3, s => s.FogFalloff, (s, value) => s with { FogFalloff = value }, .05, "0.00");
             Slider("Fade colors", "DepthFogDesaturation", 100, s => s.FogDesaturation * 100, (s, value) => s with { FogDesaturation = value / 100 });
         }
+        SliderField? edgeSmoothing = null;
         if (kind is SceneDepthKind.RangeMask or SceneDepthKind.Fog or SceneDepthKind.FocusBlur)
-            Slider("Smoothing", "DepthEdgeSmoothing", 100, s => s.EdgeSmoothing * 100, (s, value) => s with { EdgeSmoothing = value / 100 });
+            edgeSmoothing = Slider("Smoothing", "DepthEdgeSmoothing", 100, s => s.EdgeSmoothing * 100,
+                (s, value) => s with { EdgeSmoothing = value / 100 });
         CheckBox? autoFog = null;
         Control? fogColor = null;
         if (kind == SceneDepthKind.Fog)
@@ -739,6 +772,7 @@ public sealed partial class MainWindow
         ComboBox? lightChoices = null;
         SceneLightChoice[] lightSources = [];
         LightDirectionPad? directionPad = null;
+        Action? syncAdvancedLight = null;
         if (kind == SceneDepthKind.SceneLight)
         {
             var lightTemplate = new FuncDataTemplate<SceneLightChoice>((choice, _) =>
@@ -820,6 +854,7 @@ public sealed partial class MainWindow
                 (s, v) => s.WithLight(workspace.LightIndex, s.LightAt(workspace.LightIndex) with { Concentration = (float)v }), .01, "0.00");
             Slider("Surface texture", "SceneLightTexture", 100, s => s.LightAt(workspace.LightIndex).SurfaceTexture * 100,
                 (s, v) => s.WithLight(workspace.LightIndex, s.LightAt(workspace.LightIndex) with { SurfaceTexture = (float)v / 100 }));
+            syncAdvancedLight = AdvancedLight();
         }
         else if (kind == SceneDepthKind.SceneLight)
         {
@@ -877,12 +912,15 @@ public sealed partial class MainWindow
                 removeLight!.IsEnabled = draft.Controls.LightCount > 1;
             }
             foreach (var (field, read) in controls) field.Value = read(draft.Controls);
+            if (kind == SceneDepthKind.Fog && edgeSmoothing != null)
+                edgeSmoothing.IsVisible = draft.Effect is { } fog && !RelativeSceneDepth.IsFogGrid(fog.Map);
             for (int i = 0; i < quality.Length; i++) SelectSceneButton(quality[i], i == (int)draft.Detail);
             installDepth.IsVisible = workspace.Analysis == null && draft.IsCurrent && !workspace.CanApply &&
                 (draft.UsesRelativeDepth ? !RelativeSceneDepth.Model.IsInstalled :
                     directional ? SceneLightProblem(settings.SceneLightModel) != null : DepthModelProblem != null);
             if (autoFog != null) { autoFog.IsChecked = draft.Controls.AutoFogColor; fogColor!.IsEnabled = !draft.Controls.AutoFogColor; }
             syncColor?.Invoke();
+            syncAdvancedLight?.Invoke();
             if (directionPad != null)
             {
                 var light = workspace.ActiveLight;
@@ -919,5 +957,89 @@ public sealed partial class MainWindow
                 : workspace.Status ?? "Analyze the current depth source before applying.");
         };
         syncDepthProperties();
+
+        Action AdvancedLight()
+        {
+            var panel = Ui.Column(4);
+            body.Children.Add(StudioSettingsLayout.Disclosure("Mask and exposure", panel, out var toggle));
+            toggle.Name = "SceneLightAdvanced";
+
+            ComboBox Choice(string id, string title, string[] options, Func<SceneDepthControls, int, SceneDepthControls> change)
+            {
+                var choice = new ComboBox
+                {
+                    Name = id, ItemsSource = options.Select(label => Locale.T(label)).ToArray(),
+                    HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
+                    MinWidth = 0, MinHeight = 0, Height = 28, CornerRadius = Palette.Capsule
+                };
+                Avalonia.Automation.AutomationProperties.SetName(choice, Locale.T(title));
+                choice.SelectionChanged += (_, _) =>
+                {
+                    if (syncing || choice.SelectedIndex < 0) return;
+                    draft.SetControls(change(draft.Controls, choice.SelectedIndex));
+                    RepaintDepth(workspace);
+                };
+                panel.Children.Add(choice);
+                return choice;
+            }
+
+            SliderField Percent(string label, string id, Func<SceneDepthControls, float> read,
+                Func<SceneDepthControls, float, SceneDepthControls> write, bool softness = false) =>
+                Slider(label, id, softness ? 70 : 100, s => read(s) * 100, (s, n) => write(s, (float)n / 100),
+                    parent: panel, min: softness ? 1 : 0, unit: "%");
+
+            panel.Children.Add(SceneSection("Light mask"));
+            var coverage = Choice("SceneLightCoverage", "Light mask", ["Auto mask", "Subject + background", "Depth only"],
+                (s, n) => s.WithLight(workspace.LightIndex, workspace.ActiveLight with { Coverage = (LightCoverage)n }));
+            var noBackground = StudioSettingsLayout.Caption("The auto mask covers the whole scene. Choose Depth only to limit the light.");
+            panel.Children.Add(noBackground);
+            var fill = Percent("Background fill", "SceneLightFill", s => s.LightAt(workspace.LightIndex).BackgroundFill,
+                (s, n) => s.WithLight(workspace.LightIndex, workspace.ActiveLight with { BackgroundFill = n }));
+            var reach = Percent("Light reach", "SceneLightReach", s => s.LightAt(workspace.LightIndex).Reach,
+                (s, n) => s.WithLight(workspace.LightIndex, workspace.ActiveLight with { Reach = n }));
+            var softness = Percent("Softness", "SceneLightSoftness", s => s.LightAt(workspace.LightIndex).DepthSoftness,
+                (s, n) => s.WithLight(workspace.LightIndex, workspace.ActiveLight with { DepthSoftness = n }), true);
+
+            panel.Children.Add(SceneSection("Scene exposure"));
+            var link = PropertySwitch("Link subject and background");
+            link.Name = "SceneExposureLinked";
+            link.IsCheckedChanged += (_, _) =>
+            {
+                if (syncing) return;
+                var s = draft.Controls;
+                var exposure = s.Exposure with { Linked = link.IsChecked == true };
+                if (!exposure.Linked && exposure.Region == ExposureRegion.Automatic && draft.Effect?.Map.HasLightBackground == false)
+                    exposure = exposure with { Region = ExposureRegion.DepthOnly };
+                draft.SetControls(s with { Exposure = exposure });
+                RepaintDepth(workspace);
+            };
+            panel.Children.Add(link);
+            SliderField Stops(string title, string id, bool background = false) =>
+                Slider(title, id, 2, s => background ? s.Exposure.Background : s.Exposure.Subject,
+                    (s, n) => s with { Exposure = background ? s.Exposure with { Background = (float)n } :
+                        s.Exposure with { Subject = (float)n } }, .05, "0.00", panel, -4, " EV");
+            var shared = Stops("Exposure", "SceneExposure");
+            var subject = Stops("Object", "SceneExposureSubject");
+            var backdrop = Stops("Background", "SceneExposureBackground", true);
+            var region = Choice("SceneExposureRegion", "Exposure mask", ["Auto mask", "Mask + depth", "Depth only"],
+                (s, n) => s with { Exposure = s.Exposure with { Region = (ExposureRegion)n } });
+            var split = Percent("Subject depth", "SceneExposureSplit", s => s.Exposure.Split,
+                (s, n) => s with { Exposure = s.Exposure with { Split = n } });
+            var edge = Percent("Softness", "SceneExposureSoftness", s => s.Exposure.Softness,
+                (s, n) => s with { Exposure = s.Exposure with { Softness = n } }, true);
+            return () =>
+            {
+                var mode = workspace.ActiveLight.Coverage;
+                coverage.SelectedIndex = (int)mode;
+                noBackground.IsVisible = mode == LightCoverage.SubjectAndBackground && draft.Effect?.Map.HasLightBackground == false;
+                fill.IsVisible = mode == LightCoverage.SubjectAndBackground && !noBackground.IsVisible;
+                reach.IsVisible = softness.IsVisible = mode == LightCoverage.DepthOnly || fill.IsVisible;
+                var exposure = draft.Controls.Exposure;
+                link.IsChecked = shared.IsVisible = exposure.Linked;
+                subject.IsVisible = backdrop.IsVisible = region.IsVisible = !exposure.Linked;
+                region.SelectedIndex = (int)exposure.Region;
+                split.IsVisible = edge.IsVisible = !exposure.Linked && exposure.Region != ExposureRegion.Automatic;
+            };
+        }
     }
 }

@@ -20,6 +20,44 @@ namespace Layka.App.Tests;
 
 public class DialogTests
 {
+    [AvaloniaFact]
+    public void About_shows_the_Layka_author_in_both_languages()
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var previous = (Locale.Language, app.CurrentTheme, app.CurrentAccent);
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        try
+        {
+            foreach (var theme in EditorSetup.Themes)
+            foreach (var language in new[] { "en", "ru" })
+            {
+                app.ApplyTheme(theme);
+                window.Width = language == "ru" ? 820 : 1280;
+                Locale.Apply(language, window, null);
+                var title = language == "ru" ? "О программе Layka" : "About Layka";
+                window.GetLogicalDescendants().OfType<MenuItem>().Single(m => Equals(m.Header, title))
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                var dialog = Assert.Single(window.OwnedWindows);
+                Assert.Equal(title, dialog.Title);
+                var message = dialog.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(t => t.Text?.StartsWith($"Layka {AppInfo.Version}\n") == true).Text!;
+                Assert.Equal(language == "ru" ? "Автор — Alexander Safin · MIT" : "Created by Alexander Safin · MIT",
+                    message.Split("\n\n").Last());
+                Assert.True(Screenshots.Save(dialog, $"about-{language}-{theme}"));
+                dialog.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            window.Close();
+            Locale.Language = previous.Language;
+            app.ApplyTheme(previous.CurrentTheme, previous.CurrentAccent);
+        }
+    }
+
     private static void Capture(Window owner, string name)
     {
         Dispatcher.UIThread.RunJobs();

@@ -2,6 +2,8 @@ Third-party software in this build of Layka
 
 Layka is distributed under the MIT License, with component-specific terms noted below. See LICENSE for the original copyright notices.
 
+Layka was originally based on Composa (https://github.com/dvdstelt/Composa). Parts of its image-processing math follow the macOS editor Compositor (https://github.com/robbietilton/Compositor).
+
 The licenses/ directory includes licenses and notices for Avalonia, Inter, SkiaSharp, HarfBuzz, .NET, OpenCV, PDFium, Velopack, and other dependencies. The model-licenses/ directory includes notices for local inference runtimes and optional model files.
 
 Windows packages include Magick.NET 14.17.1 (Copyright Dirk Lemstra, Apache 2.0) and ImageMagick 7.1.2-31 (Copyright ImageMagick Studio LLC), with their native delegates. ImageMagick-NOTICE.txt contains the ImageMagick license and the delegate license texts and attribution. The Apache 2.0 text is in model-licenses/Apache-2.0.txt. See ImageMagick-SOURCE.md for corresponding source and native DLL replacement. Linux uses the distribution’s ImageMagick CLI.

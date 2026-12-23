@@ -410,6 +410,12 @@ public sealed class CanvasLayoutUiTests
             Click(editor, "RemoveLayoutGrid");
             Assert.Null(session.Document.Layout.SquareSize);
             var bleed = Find<NumericUpDown>(editor, "LayoutBleed");
+            session.SetCanvasColorMode(CanvasColorMode.RGB);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(bleed.IsEffectivelyVisible);
+            session.SetCanvasColorMode(CanvasColorMode.CMYK);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(bleed.IsEffectivelyVisible);
             Assert.Null(bleed.Value);
             Assert.Equal("0", bleed.PlaceholderText);
             bleed.Value = 3;

@@ -141,7 +141,17 @@ public static partial class AiDialogs
         service = live.SettingsPreview();
         using var lifetime = new CancellationTokenSource();
         DialogWindow? settingsDialog = null;
-        bool restartSetup = false, launchSetup = false;
+        bool restartSetup = false, launchSetup = false, tutorialRequested = false, launchTutorial = false;
+        var showTips = new Controls.EditorSwitch { Name = "ShowFirstUseTips", Content = Translated("Подсказки при первом использовании", "First-use tips"), IsChecked = settings.ShowToolTipsOnFirstUse };
+        var animateTips = new Controls.EditorSwitch { Name = "AnimateFirstUseTips", Content = Translated("Анимация подсказок", "Animate tips"), IsChecked = settings.AnimateToolTips };
+        bool resetTips = false;
+        var resetAdvice = SetupLink(Translated("Показать подсказки заново", "Show tips again"), () =>
+        {
+            resetTips = true;
+            showTips.IsChecked = true;
+        });
+        resetAdvice.Name = "ResetFirstUseTips";
+        resetAdvice.Click += (_, _) => resetAdvice.Content = Translated("Советы вернутся после сохранения", "Tips will reset when you save");
         var showContext = new Controls.EditorSwitch { Content = Locale.T("Show AI context bounds after selection"), IsChecked = settings.AiShowContextBounds };
         var contextPercent = Ui.Number(settings.AiSelectionContextPercent, AutomaticAiMask.MinimumContextPercent,
             AutomaticAiMask.MaximumContextPercent, _ => { }, step: 5, width: 130);
@@ -174,7 +184,8 @@ public static partial class AiDialogs
         preview = owner.DataContext is AiSetupWizard;
         if (preview) checkToken = new CancellationToken(canceled: true);
 #endif
-        var imageConnection = new ImageConnectionFields(settings, service, url, checkToken, firstRun);
+        var imageConnection = new ImageConnectionFields(settings, service, url, checkToken, firstRun,
+            focusField?.StartsWith("image:", StringComparison.Ordinal) == true ? focusField[6..] : null);
         var timeout = Ui.Number(settings.ComfyConnectionTimeoutSeconds, 1, 120, _ => { }, 1, "0", double.NaN);
         timeout.HorizontalAlignment = HorizontalAlignment.Stretch;
         var keyEnvironment = new TextBox { Text = settings.ComfyApiKeyEnvironment };
@@ -661,7 +672,9 @@ public static partial class AiDialogs
         var regionModes = new Dictionary<string, RegionDelivery>(settings.RegionModes);
         var fileProfiles = service.Engines.Profiles.SelectMany(FileProfiles).ToArray();
         ModelFileProfile? selectedFileProfile = null;
-        var library = "ComfyUI";
+        var requestedLocal = focusField?.StartsWith("builtin:", StringComparison.Ordinal) == true ? focusField[8..] : null;
+        var library = requestedLocal != null ? "Layka" : focusField?.StartsWith("visibility:\nDirectApi:", StringComparison.Ordinal) == true ? "API" :
+            focusField?.StartsWith("visibility:\n", StringComparison.Ordinal) == true ? "CLI" : "ComfyUI";
         static string LibraryFor(ModelFileProfile item) => item.DeliveryKey == null ? "ComfyUI" :
             item.DeliveryKey.StartsWith("DirectApi:", StringComparison.Ordinal) ? "API" : "CLI";
         IEnumerable<ModelFileProfile> FileProfiles(EngineProfile pack)
@@ -1090,6 +1103,16 @@ public static partial class AiDialogs
                 foreach (var slot in slots) slot.Child = light();
         }
         var serverConnectionPage = firstRun ? new ContentControl() : ConnectionPage(0, Ui.Column(0, inactive, serverPanel));
+        var tutorial = SetupLink(Locale.T("Start tutorial"), async () =>
+        {
+            if (settingsDialog == null || !await Prompts.Confirm(settingsDialog, Locale.T("Start tutorial"),
+                Translated("Сохранить настройки и открыть каталог уроков?", "Save settings and open the tutorial catalogue?"),
+                Translated("Сохранить и открыть", "Save and open"))) return;
+            tutorialRequested = true;
+            settingsDialog.SubmitGeneration();
+            tutorialRequested = false;
+        });
+        tutorial.Name = "StartTutorial";
         var editorPage = firstRun ? new ContentControl() : Page("Editor",
             Ui.Column(16, SettingsTitle("Appearance"),
                 EditorFields(Field("Language", SetupInput(languagePicker)), Field("Interface theme", SetupInput(themePicker)),
@@ -1097,7 +1120,8 @@ public static partial class AiDialogs
                 EditorFields(Field("Workspace layout", SetupInput(layoutPicker)), accentOptions)),
             SettingsPair(
                 SettingsGroup(Ui.Column(14, SettingsTitle("AI tools"), toolbarOptions, showContext, rememberPrompts)),
-                SettingsGroup(Ui.Column(14, SettingsTitle(Translated("Панели и файлы", "Panels and files")), groupedPanels, linkedSources, updates)), 720));
+                SettingsGroup(Ui.Column(14, SettingsTitle(Translated("Панели и файлы", "Panels and files")), groupedPanels, linkedSources, updates)), 720),
+            SettingsGroup(Ui.Column(12, SettingsTitle(Translated("Подсказки", "Tips")), showTips, animateTips, resetAdvice)));
         Control GenerationRow(string title, string help, Control field)
         {
             var copy = Ui.Column(7, Heading(title, 15), Caption(help));
@@ -1135,7 +1159,7 @@ public static partial class AiDialogs
         var manageConnection = SetupLink(Locale.T("Configure connections"),
             () => openRelated?.Invoke(library == "API" ? 5 : library == "CLI" ? 11 : 0), 13);
         manageConnection.HorizontalAlignment = HorizontalAlignment.Left;
-        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token);
+        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token, requestedLocal);
         var aiStorage = AiStorageSettings(owner, settings, () => localComfy.Resolve(ComfyServerAddress.Parse(url.Text ?? "").ToString()),
             lifetime.Token, out var saveAiStorage);
         if (!firstRun && !preview) builtInLibrary.Child = Ui.Column(16, localModels, aiStorage);
@@ -1411,6 +1435,7 @@ public static partial class AiDialogs
             ("Comfy credits API key", "ключ токен авторизация", 0, sessionKey, credentials, null),
             ("Operations", "назначение модель default", 6, operationTable, null, null),
             ("Models", "checkpoint vae encoder файлы веса", 1, models, null, null),
+            ("First-use tips", "подсказки советы обучение подсветка tips help", 3, showTips, null, null),
             ("Show AI context bounds", "output selection выделение контекст", 3, showContext, null, null),
             (contextPaddingLabel, "generations margin area выделение контекст отступ генерация", GenerationsPageIndex, contextPercent, null, null),
             ("Prompt provider", "улучшение промт cli api", 2, provider, null, null),
@@ -1900,6 +1925,7 @@ public static partial class AiDialogs
                                     QueueRefresh();
                                 });
                             visible.Name = "ShowImageModel";
+                            visible.Tag = visibility;
                             Locale.Tip(visible, ruCatalog ? "Показывать в списках моделей" : "Show in model lists");
                             if (endpoint == ManagedComfy.Endpoint && pack.DeliveryKey == null && !pack.Engine.PaidApi &&
                                 pack.Tool == null && ManagedComfy.Installation is { } managed &&
@@ -2106,10 +2132,13 @@ public static partial class AiDialogs
                 restartSetup = false;
             }, 12);
             restart.Name = "RunInitialSetup";
-            restart.Margin = new Thickness(6, 14, 0, 0);
+            restart.Margin = new Thickness(6, 26, 0, 0);
+            tutorial.Margin = new Thickness(6, 2, 0, 0);
+            tutorial.HorizontalAlignment = HorizontalAlignment.Left;
             restart.HorizontalAlignment = HorizontalAlignment.Left;
             Locale.Tip(restart, Locale.Language == "ru" ? "Сохранить изменения и открыть мастер настройки ИИ" : "Save changes and open AI setup");
             navigation.Children.Add(restart);
+            navigation.Children.Add(tutorial);
         }
         var sidebar = new Border
         {
@@ -2239,6 +2268,21 @@ public static partial class AiDialogs
                     button?.Focus();
                 }, Avalonia.Threading.DispatcherPriority.Loaded);
             }
+            else if (focusField?.StartsWith("visibility:", StringComparison.Ordinal) == true)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var targetSwitch = settingsDialog.GetVisualDescendants().OfType<Control>()
+                        .FirstOrDefault(c => c.Name == "ShowImageModel" && Equals(c.Tag,focusField[11..]));
+                    targetSwitch?.BringIntoView();
+                    targetSwitch?.Focus();
+                }, Avalonia.Threading.DispatcherPriority.Loaded);
+            }
+            else if (focusField?.StartsWith("image:", StringComparison.Ordinal) == true)
+            {
+                imageConnection.ApiInput.BringIntoView();
+                imageConnection.ApiInput.Focus();
+            }
             else if (focusField == "key") sessionKey.Focus();
             else if (focusField == "server") url.Focus();
             else if (page == 1) models.Focus();
@@ -2283,6 +2327,7 @@ public static partial class AiDialogs
                 tab = 5; field = imageConnection.ApiUrl;
                 imageConnection.Validate(out field, changes);
                 launchSetup = restartSetup;
+                launchTutorial = tutorialRequested;
                 return await ApiCredentialSave.ConfirmAsync(settingsDialog, changes);
             }
             catch (Exception error)
@@ -2355,6 +2400,13 @@ public static partial class AiDialogs
         settings.TabbedPanels = groupedPanels.IsChecked == true;
         settings.AutoUpdateLinkedSources = linkedSources.IsChecked == true;
         settings.CheckForUpdates = updates.IsChecked == true;
+        settings.ShowToolTipsOnFirstUse = showTips.IsChecked == true;
+        settings.AnimateToolTips = animateTips.IsChecked == true;
+        if (resetTips)
+        {
+            settings.LearnedTips.Clear();
+            if (owner is MainWindow editorWindow) editorWindow.ResetAdviceSession();
+        }
         settings.AiShowContextBounds = showContext.IsChecked == true;
         settings.AiSelectionContextPercent = (int)(contextPercent.Value ?? AutomaticAiMask.DefaultContextPercent);
         settings.AiReferenceMegapixels = referenceSize;
@@ -2377,6 +2429,7 @@ public static partial class AiDialogs
             editor.ApplyEditorArrangement(chosenLayout != initialSetup.Layout ? chosenLayout : null,
                 AiPanelPlacement.Toolbar);
         settings.SaveWithWorkflows(workflowDraft);
+        if (launchTutorial && owner is MainWindow host) await host.ShowTutorial();
         if (launchSetup && owner is MainWindow main)
             await main.ShowAiSettings(firstRun: true);
         return true;
@@ -2401,7 +2454,7 @@ public static partial class AiDialogs
     }
 
     internal static async Task<ImageModelChoice?> Upscale(Window owner, Settings settings, int width, int height, bool selection,
-        ImageModelChoice? current = null, ImageModelChoice[]? models = null, PixelSize? builtInCanvas = null)
+        ImageModelChoice? current = null, ImageModelChoice[]? models = null, PixelSize? builtInCanvas = null, Func<Control, Task<bool>>? showPanel = null)
     {
         models ??= [];
         var model = models.FirstOrDefault(candidate => candidate.SelectionKey == current?.SelectionKey)
@@ -2468,9 +2521,10 @@ public static partial class AiDialogs
         var form = CanvasDialogs.Form(("Model", modelField), ("Scale", output));
         outputLabel = form.Children.OfType<TextBlock>().Single(label => Grid.GetRow(label) == 1);
         RefreshOutput();
-        var dialog = new DialogWindow("AI Upscale", Ui.Column(12, form, target), "Upscale")
-        { CanAccept = model?.Available == true };
-        if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
+        var body = Ui.Column(12, form, target);
+        var accepted = showPanel != null ? await showPanel(body) :
+            await new DialogWindow("AI Upscale", body, "Upscale") { CanAccept = model?.Available == true }.Ask(owner);
+        if (!accepted || model is not { Available: true }) return null;
         settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with
         {
             ApiQuality = UsesResolution() ? quality : Profile().ApiQuality,

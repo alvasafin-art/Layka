@@ -59,8 +59,12 @@ public sealed partial class AiTaskService
     }
 
     private async Task<bool> RunQueuedAsync(EditorSession document, AiTaskRequest request, Func<bool>? available,
-        Func<AiTaskRequest, CancellationToken, Task<bool>> run, CancellationToken token)
+        Func<AiTaskRequest, CancellationToken, Task<bool>> run, CancellationToken token, bool localExample = false)
     {
+        // Automation and repeat commands can bypass the toolbar. Never enqueue a lesson
+        // for a real provider, even when the expected local result is unavailable.
+        if (Onboarding.LessonSession.Find(document, out _) != localExample)
+            throw new InvalidOperationException(Locale.T(Onboarding.LessonSession.Unavailable));
         var info = documentOperations.GetOrCreateValue(document);
         if (info.Cancellation != null) throw new InvalidOperationException("An AI operation is already queued for this document.");
         var revision = document.Revision;
@@ -101,7 +105,8 @@ public sealed partial class AiTaskService
         }
         catch (OperationCanceledException)
         {
-            info.State = new() { Status = AiOperationStatus.Cancelled, Stage = "Cancelled" };
+            if (info.State is not { Status: AiOperationStatus.Cancelled, DirectCharge: not null })
+                info.State = new() { Status = AiOperationStatus.Cancelled, Stage = "Cancelled" };
             if (ReferenceEquals(activeDocumentOperation, info)) Operation = info.State;
             throw;
         }

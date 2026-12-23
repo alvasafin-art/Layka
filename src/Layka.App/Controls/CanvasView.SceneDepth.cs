@@ -143,7 +143,7 @@ public sealed partial class CanvasView
         return (new(document.Width / 2f, document.Height / 2f), Math.Max(1, Math.Min(document.Width, document.Height) * .42f));
     }
 
-    private SKPoint DirectionMarkerPosition(SKPoint direction)
+    internal SKPoint DirectionMarkerPosition(SKPoint direction)
     {
         var (center, radius) = DirectionMarkerRange();
         return new(center.X + direction.X * radius, center.Y + direction.Y * radius);

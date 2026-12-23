@@ -20,10 +20,12 @@ public sealed partial class MainWindow
         _ => SubjectDetect.Any
     };
 
-    private sealed record ObjectModelChoice(ObjectSelectionSource Source, string Label, string? ServerModel = null, string? SlotKey = null,
-        ObjectSelectionProfile Profile = ObjectSelectionProfile.Normal, ImageGenerationRoute Route = ImageGenerationRoute.BuiltIn);
+    internal sealed record ObjectModelChoice(ObjectSelectionSource Source, string Label, string? ServerModel = null, string? SlotKey = null,
+        ObjectSelectionProfile Profile = ObjectSelectionProfile.Normal, ImageGenerationRoute Route = ImageGenerationRoute.BuiltIn)
+    {
+        public override string ToString() => Label;
+    }
     private ComboBox? objectModelsCombo;
-    private string? objectModelChoicesStamp;
     private bool refreshingObjectModels;
     private List<ObjectModelChoice> objectModelChoices = [];
 
@@ -39,20 +41,23 @@ public sealed partial class MainWindow
             new(ObjectSelectionSource.Local, Locale.T("Fine details and text"), Profile: ObjectSelectionProfile.FineDetailsAndText)
         };
         const AiTaskKind task = AiTaskKind.ObjectSelection;
-        foreach (var route in new[] { ImageGenerationRoute.LocalCodex, ImageGenerationRoute.DirectApi })
-            if ((DirectImageGenerator.For(settings, task) with { Route = route }).Availability(task) == null)
-                choices.Add(new(ObjectSelectionSource.Local, route == ImageGenerationRoute.LocalCodex ? "rembg · CLI" : "BiRefNet · fal API", Route: route));
         var engine = ObjectSelectionEngine();
         if (engine != null && aiTasks.ServerCapabilities is { } server && aiTasks.ConnectionState == ComfyConnectionState.Connected)
         {
             try
             {
-                if (ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString() != aiTasks.ConnectedServerUrl) return choices;
-                foreach (var model in ImageOperationModels.InstalledUtilityModels(aiTasks.Engines, engine, task, server))
-                    choices.Add(new(ObjectSelectionSource.ComfyUI, model.Identifier + " · ComfyUI", model.Identifier,
-                        model.FileSlot!.Key, Route: ImageGenerationRoute.ComfyWorkflow));
+                if (ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString() == aiTasks.ConnectedServerUrl)
+                    foreach (var model in ImageOperationModels.InstalledUtilityModels(aiTasks.Engines, engine, task, server))
+                        choices.Add(new(ObjectSelectionSource.ComfyUI, model.Identifier, model.Identifier,
+                            model.FileSlot!.Key, Route: ImageGenerationRoute.ComfyWorkflow));
             }
             catch (Exception error) when (error is IOException or FormatException or System.Text.Json.JsonException) { }
+        }
+        foreach (var route in new[] { ImageGenerationRoute.DirectApi, ImageGenerationRoute.LocalCodex })
+        {
+            var direct = DirectImageGenerator.For(settings, task) with { Route = route };
+            if (direct.Availability(task) == null)
+                choices.Add(new(ObjectSelectionSource.Local, ImageOperationModels.DirectChoice(direct).Name, Route: route));
         }
         return choices;
     }
@@ -63,28 +68,45 @@ public sealed partial class MainWindow
         var route = PanelRoute(AiTaskKind.ObjectSelection);
         var selectedWeight = PanelChoice(AiTaskKind.ObjectSelection)?.Identifier ?? settings.ObjectSelectionComfyModel;
         var choices = AvailableObjectModels();
-        var stamp = string.Join("\n", choices.Select(c => c.Label + c.SlotKey)) + route + selectedWeight + settings.LocalSelectionProfile;
-        if (objectModelChoicesStamp == stamp) return;
-        objectModelChoicesStamp = stamp; objectModelChoices = choices;
         refreshingObjectModels = true;
-        objectModelsCombo.ItemsSource = choices.Select(c => c.Label).ToArray();
-        objectModelsCombo.SelectedIndex = choices.FindIndex(c => c.Route == route && (route == ImageGenerationRoute.ComfyWorkflow
-            ? c.ServerModel == selectedWeight : route != ImageGenerationRoute.BuiltIn || c.Profile == settings.LocalSelectionProfile));
-        if (objectModelsCombo.SelectedIndex < 0 && route == ImageGenerationRoute.ComfyWorkflow)
-            objectModelsCombo.SelectedIndex = choices.FindIndex(c => c.Route == route);
-        objectModelsCombo.PlaceholderText = route == ImageGenerationRoute.ComfyWorkflow
-            ? selectedWeight ?? "Connect ComfyUI to list models" : Locale.T("Choose an installed model");
-        refreshingObjectModels = false;
+        try
+        {
+            if (!objectModelChoices.SequenceEqual(choices))
+            {
+                var items = new List<object>();
+                foreach (var group in choices.GroupBy(c => c.Route))
+                {
+                    items.Add(AiGenerationControls.ModelGroupHeader(group.Key switch
+                    {
+                        ImageGenerationRoute.BuiltIn => Locale.T("Built into Layka"),
+                        ImageGenerationRoute.ComfyWorkflow => "ComfyUI",
+                        ImageGenerationRoute.DirectApi => "API",
+                        _ => "CLI"
+                    }));
+                    items.AddRange(group);
+                }
+                objectModelsCombo.ItemsSource = items;
+                objectModelChoices = choices;
+            }
+            var selected = objectModelChoices.FirstOrDefault(c => c.Route == route && (route == ImageGenerationRoute.ComfyWorkflow
+                ? c.ServerModel == selectedWeight : route != ImageGenerationRoute.BuiltIn || c.Profile == settings.LocalSelectionProfile));
+            if (selected == null && route == ImageGenerationRoute.ComfyWorkflow)
+                selected = objectModelChoices.FirstOrDefault(c => c.Route == route);
+            objectModelsCombo.SelectedItem = selected;
+            objectModelsCombo.PlaceholderText = route == ImageGenerationRoute.ComfyWorkflow
+                ? selectedWeight ?? "Connect ComfyUI to list models" : Locale.T("Choose an installed model");
+        }
+        finally { refreshingObjectModels = false; }
     }
 
     private Control ObjectSelectionModelMenu()
     {
-        var combo = objectModelsCombo = new ComboBox { Width = 200, Name = "ObjectSelectionModel", Classes = { "model-field" } };
-        objectModelChoicesStamp = null;
+        var combo = objectModelsCombo = new ComboBox { Width = 200, MaxDropDownHeight = 480, Name = "ObjectSelectionModel", Classes = { "model-field" } };
+        objectModelChoices = [];
         combo.SelectionChanged += (_, _) =>
         {
-            if (refreshingObjectModels || combo.SelectedIndex < 0 || combo.SelectedIndex >= objectModelChoices.Count) return;
-            var choice = objectModelChoices[combo.SelectedIndex];
+            if (refreshingObjectModels || combo.SelectedItem is not ObjectModelChoice choice) return;
+            modelDrafts.Remove(AiTaskKind.ObjectSelection);
             settings.ImageOperationRoutes[AiTaskKind.ObjectSelection] = choice.Route;
             if (choice.Route == ImageGenerationRoute.BuiltIn)
             {

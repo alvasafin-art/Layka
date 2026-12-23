@@ -284,9 +284,11 @@ public sealed class SmartMockupUiTests
             Press(window, "MockupLinkedDraft");
             Assert.Equal(2, window.Sessions.Count);
             Assert.Same(retainedMask, draft.Current.Cover);
-            Press(window, "MockupBefore");
+            var beforeButton = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "MockupBefore");
+            var beforePoint = beforeButton.TranslatePoint(new Point(12,12), window)!.Value;
+            window.MouseDown(beforePoint, MouseButton.Left);
             Assert.True(Screenshots.Save(window, "mockup-draft-before-rgb16"));
-            Press(window, "MockupBefore");
+            window.MouseUp(beforePoint, MouseButton.Left);
             Press(window, "MockupPlane");
             Assert.True(Screenshots.Save(window, "mockup-linked-rgb16"));
             Press(window, "MockupApply");

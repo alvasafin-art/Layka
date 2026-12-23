@@ -1,16 +1,16 @@
 namespace Layka.App.AI;
 
-internal sealed record DirectImageWireProfile(bool InlineResult = false, string? Project = null,
+internal sealed record DirectImageWireProfile(bool InlineResult = false,
     string? ResultArray = null, string[]? Parameters = null);
 
 internal sealed partial class DirectImageApi
 {
-    private DirectImageWireProfile WireProfile(string? model = null)
+    private DirectImageWireProfile WireProfile()
     {
         DirectImageWireProfile? profile = null;
-        ResolveWireProfile(model, ref profile);
+        ResolveWireProfile(ref profile);
         return profile ?? new();
     }
 
-    partial void ResolveWireProfile(string? model, ref DirectImageWireProfile? profile);
+    partial void ResolveWireProfile(ref DirectImageWireProfile? profile);
 }

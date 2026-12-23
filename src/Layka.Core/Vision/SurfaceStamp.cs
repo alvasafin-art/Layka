@@ -96,10 +96,30 @@ internal sealed class StampProjection
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector2 UV(Vector2 p, out float coverage)
     {
-        coverage = 0;
-        if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || Vector2.DistanceSquared(p,center)>Extent*Extent ||
-            p.X<0 || p.Y<0 || p.X>field.Aspect || p.Y>1) return new(-1);
-        var uv = chart.Sample(p,out coverage)/span;
-        return new(.5f + cosine*uv.X + sine*uv.Y, .5f + (-sine*uv.X + cosine*uv.Y)*aspect);
+        var sample = Sample(p, null);
+        coverage = sample.Coverage;
+        return sample.Uv;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public StampSample Sample(Vector2 p, StampSilhouette? silhouette)
+    {
+        if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || Vector2.DistanceSquared(p,center)>Extent*Extent ||
+            p.X<0 || p.Y<0 || p.X>field.Aspect || p.Y>1) return StampSample.Outside;
+        var material = chart.Sample(p,out float coverage,out var cut);
+        if (coverage <= 0) return StampSample.Outside;
+        var uv = new Vector2(.5f) + DeltaToUv(material);
+        if (!cut.IsPartial) return new(uv, coverage);
+        if (silhouette != null) coverage = silhouette.Coverage(p, cut, coverage);
+        return new(uv, coverage, true, DeltaToUv(cut.Dx * field.Height), DeltaToUv(cut.Dy * field.Height));
+    }
+
+    private Vector2 DeltaToUv(Vector2 p) => new((cosine * p.X + sine * p.Y) / span,
+        (-sine * p.X + cosine * p.Y) * aspect / span);
+}
+
+internal readonly record struct StampSample(Vector2 Uv, float Coverage, bool HasCut = false, Vector2 Dx = default, Vector2 Dy = default)
+{
+    public static StampSample Outside => new(new(-1), 0);
+    public Vector2 Derivative(Vector2 step) => Dx * step.X + Dy * step.Y;
 }

@@ -66,10 +66,13 @@ public sealed partial class MainWindow
     }
 
     private void RefreshLibraryActions() =>
-        libraryPanel.CanSave = !capturingLibraryElement && session is { CanSaveLibraryElement: true, IsInTransaction: false };
+        libraryPanel.CanSave = ActiveTutorial == null && !capturingLibraryElement && session is { CanSaveLibraryElement: true, IsInTransaction: false };
 
     private async Task SaveLibrarySelection(LibraryEntry? replace = null, bool fromDrop = false)
     {
+        var lesson = ActiveTutorial;
+        if (lesson != null && (lesson is not { Id: "05", Step: 4 } || lesson.LayoutGroup == null ||
+            lesson.Editor.ActiveLayer != lesson.LayoutGroup || replace != null)) return;
         if (session is not { CanSaveLibraryElement: true, IsInTransaction: false } target || IsDragging || capturingLibraryElement) return;
         capturingLibraryElement = true;
         RefreshLibraryActions();
@@ -88,6 +91,15 @@ public sealed partial class MainWindow
                 replace == null ? "Save to Library" : "Update Library Resource", replace == null ? "Save" : "Update",
                 preview, missing, embedded, rename: replace == null);
             if (name == null || !sessions.Contains(target)) return;
+            if (lesson != null)
+            {
+                if (ActiveTutorial != lesson || target.IsInTransaction || IsDragging) return;
+                lesson.SecondPoster(snapshot, name);
+                libraryPanel.ShowSamples(lesson);
+                canvas.Fit();
+                CheckTutorial();
+                return;
+            }
             await WaitForSave(target);
             if (!sessions.Contains(target)) return;
 
@@ -128,6 +140,27 @@ public sealed partial class MainWindow
         if (session is not { IsInTransaction: false } target || IsDragging) return;
         try
         {
+            if (libraryPanel.IsSampleGroup(entry))
+            {
+                if (ActiveTutorial is { Id: "05", Resource: { } block, LayoutGroup: null })
+                    target.InsertLibraryElement(block, center ?? new SKPoint(255, 442));
+                return;
+            }
+            if (libraryPanel.IsApple(entry))
+            {
+                if (ActiveTutorial?.Topic.Id == "05" && !target.Document.Layers.Any(l => l.Name == entry.Name))
+                {
+                    var apple = Layka.IO.ImageFiles.Load(Onboarding.TutorialCatalog.PathOf("01-trim.png"));
+                    var resource = new Layka.Model.Document(apple.Width, apple.Height);
+                    var image = Layka.Model.Layer.Raster(entry.Name, apple);
+                    double width = target.Document.Width * .39;
+                    image.Transform = image.Transform with { Width = width, Height = width * apple.Height / apple.Width };
+                    resource.Layers.Add(image);
+                    target.InsertLibraryElement(resource, center);
+                    SelectTool(Tool.Move);
+                }
+                return;
+            }
             var profile = target.Document.Profile;
             var element = await Task.Run(() => EditorSession.PrepareLibraryElement(elementLibrary.Load(entry), profile));
             if (session != target || !sessions.Contains(target) || IsDragging || target.IsInTransaction) return;
@@ -196,6 +229,9 @@ public sealed partial class MainWindow
         if (missingFonts is { Length: > 0 }) Warn($"Missing fonts: {string.Join(", ", missingFonts)}");
         if (embedded) Warn("Linked smart objects will be saved as embedded copies of their cached contents.");
         var dialog = new DialogWindow(title, body, action);
+        if (ActiveTutorial is { Id: "05", Step: 4 })
+            GuideConfirmation(dialog, Onboarding.TutorialCatalog.T("Нажмите «Сохранить», чтобы использовать блок на второй афише.",
+                "Click Save to reuse the block on the second poster."));
         if (rename)
         {
             dialog.CanAccept = ElementLibrary.NormalizeName(field.Text) != null;

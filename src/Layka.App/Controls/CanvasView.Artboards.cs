@@ -147,6 +147,7 @@ public sealed partial class CanvasView
         ClearArtboardResize();
         origin += new Vector(offset.X * UnitsPerPixel, offset.Y * UnitsPerPixel);
         moveGroupScope = moveHover = null;
+        ExpansionMode = false;
         cropRect = null;
         brushOutsideArtboard = false;
         if (session?.ActiveArtboard == null) ClearArtboardPreview();

@@ -115,6 +115,7 @@ internal sealed class AiInlineRun
         more.HorizontalContentAlignment = HorizontalAlignment.Center;
         more.VerticalContentAlignment = VerticalAlignment.Center;
         variantMenu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        variantMenu.Opened += (_, _) => VariantsOpened?.Invoke();
         foreach (var count in new[] { 2, 3 })
         {
             var item = new MenuItem { Header = Locale.T(count == 2 ? "2 variants" : "3 variants"), Name = $"AiVariants{count}", Tag = count };
@@ -130,6 +131,7 @@ internal sealed class AiInlineRun
     }
 
     internal StackPanel View { get; }
+    internal event Action? VariantsOpened;
     internal bool Busy => phase is Phase.Queue or Phase.Wait or Phase.Progress or Phase.Apply or Phase.Cancel;
     internal bool Holding => phase != Phase.Ready;
 

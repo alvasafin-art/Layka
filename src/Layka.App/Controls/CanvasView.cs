@@ -218,6 +218,7 @@ public sealed partial class CanvasView : Decorator
                 session.ArtboardsChanged += OnArtboardsChanged;
             }
             // A crop rectangle belongs to the document it was drawn on.
+            ExpansionMode = false;
             cropRect = null;
             spaceDown = false;
             outlinedSelection = null;
@@ -334,7 +335,7 @@ public sealed partial class CanvasView : Decorator
 
     private double Scaling => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
     /// <summary>Control units per document pixel; at 100% one document pixel is one device pixel.</summary>
-    private double UnitsPerPixel => zoom / Scaling;
+    internal double UnitsPerPixel => zoom / Scaling;
 
     // Retain fractional pan input, but sample a reduced document on a stable
     // device-pixel phase even when a dock leaves the canvas an odd width.
@@ -702,6 +703,7 @@ public sealed partial class CanvasView : Decorator
         else if (strokePreviewFrame != null) ResetStrokePreview(viewportReplacingStroke: true);
 
 #if CANVAS_PERFORMANCE
+        if (frameReceipt != null) TraceStrokeFrame?.Invoke("recorded", frameReceipt.Version);
         CanvasPerformanceTrace.StageCompleted("canvas prepare", preparing);
 #endif
         modelPaint?.ModelSubmit();

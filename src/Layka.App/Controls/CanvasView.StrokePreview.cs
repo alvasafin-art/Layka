@@ -62,8 +62,8 @@ public sealed partial class CanvasView
         }
 
         internal bool CanRenderLocally(FramePlan plan) =>
-            fastFrames >= 2 && plan.Grid.Scale == 1 && plan.Regions is [var patch] &&
-            (long)patch.Width * patch.Height <= Math.Min(fastArea * 5 / 4, 65536);
+            fastFrames >= 2 && plan.Regions is [var patch] &&
+            (long)patch.Width * patch.Height <= Math.Min(fastArea * 5 / 4, plan.Grid.Scale == 1 ? 65536 : 16384);
 
         internal void Retain() => Interlocked.Increment(ref owners);
         internal void Release() { if (Interlocked.Decrement(ref owners) == 0) bitmap?.Dispose(); }
@@ -132,7 +132,10 @@ public sealed partial class CanvasView
         if (publishedFrameVersion != frameVersion || publishedFrame?.ViewStamp != CurrentFrameView || viewStale || !viewDirty.IsEmpty) return;
         if (source.IsEmpty || target.IsEmpty) return;
         var devicePixelSize = MathF.Round(target.Width * scaling / source.Width);
-        if (!strokePreview.Ready || !displayProfile.Equals(ColorManagement.RgbProfile.Srgb)
+        // Scratch and the immutable baseline use the same monitor profile. The tile
+        // pool only carries their display bytes. ViewportImage strips color metadata
+        // for both paths, so the compositor must not apply a second conversion.
+        if (!strokePreview.Ready
             || source.Left != MathF.Round(source.Left) || source.Top != MathF.Round(source.Top)
             || devicePixelSize < 1 || !nearest && (devicePixelSize != 1
                 || MathF.Abs(target.Left * scaling - MathF.Round(target.Left * scaling)) > .001f
@@ -243,6 +246,9 @@ public sealed partial class CanvasView
     private void SendStrokePresentation(FrameWork work, StrokePreviewFrame frame,
         Dictionary<SKPointI, StrokePreviewTile>? tiles, SKRectI bounds, long generation)
     {
+#if CANVAS_PERFORMANCE
+        TraceStrokeFrame?.Invoke("tiles", work.Version);
+#endif
         strokePreviewDisplayed = true;
         strokePreviewVersion = work.Version;
         var receipt = new StrokeReceipt(new(this),
@@ -317,6 +323,10 @@ public sealed partial class CanvasView
         public override void Render(Avalonia.Media.DrawingContext context)
         {
             if (latest is not { } update) return;
+#if CANVAS_PERFORMANCE
+            if (update.Receipt.Owner.TryGetTarget(out var source))
+                source.TraceStrokeFrame?.Invoke("recorded", update.Receipt.Frame.Version);
+#endif
             var recorded = tiles.Values.ToArray();
             var dirty = damage;
             var bounds = dirty;

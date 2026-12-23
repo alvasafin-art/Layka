@@ -51,6 +51,7 @@ public sealed class History
 
     /// <summary>The id of the state the document is in.</summary>
     public long CurrentId => undo.Count > 0 ? undo[^1].Id : baseId;
+    internal long? PreviousId => undo.Count == 0 ? null : undo.Count == 1 ? baseId : undo[^2].Id;
 
     /// <summary>
     /// Every state kept, oldest first: the one before the oldest step, then the state after each step. The document

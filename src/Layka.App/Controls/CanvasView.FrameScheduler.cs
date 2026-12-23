@@ -168,6 +168,11 @@ public sealed partial class CanvasView
     internal Exception? FrameError { get; private set; }
     internal Action? BeforeFrameRender { get; set; }
     internal Action<long, SKBitmap, SKSizeI>? FramePresentedForDiagnostics { get; set; }
+#if CANVAS_PERFORMANCE
+    internal uint? ReplaySeed { get; set; }
+    internal double? ReplayTime { get; set; }
+    internal Action<string, long>? TraceStrokeFrame { get; set; }
+#endif
     internal long PublishedFrameVersion => publishedFrameVersion;
     internal long DisplayedFrameVersion => Volatile.Read(ref presentedFrame)?.Version ?? -1;
     internal long RequestedFrameVersion => frameVersion;
@@ -246,6 +251,7 @@ public sealed partial class CanvasView
 
     private void ResetFrameScheduler(bool detach = false)
     {
+        strokeCursorDeadline?.Stop();
         ResetStrokePreview();
         frameEpoch++;
         frameVersion++;
@@ -346,8 +352,8 @@ public sealed partial class CanvasView
             var work = new FrameWork(capture, session!, session!.Document, plan, frameVersion, frameEpoch, frameInputAt, baseline, target, copy);
             frameWork = work;
             var gate = BeforeFrameRender;
-            if (preparing && plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan))
-                SubmitLocalStroke(work, gate);
+            if (preparing && gate == null && plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan))
+                SubmitLocalStroke(work);
             else _ = CompleteCanvasFrame(new(this), this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
         }
         return CachedFramePresentation(plan.View);
@@ -355,11 +361,11 @@ public sealed partial class CanvasView
 
     // Record small warm patches together with the pointer overlay so they
     // reach the compositor in the same transaction.
-    private void SubmitLocalStroke(FrameWork work, Action? before)
+    private void SubmitLocalStroke(FrameWork work)
     {
         FrameOutput? output = null;
         Exception? error = null;
-        try { output = RenderCanvasFrame(work, before); }
+        try { output = RenderCanvasFrame(work, null); }
         catch (OperationCanceledException) { }
         catch (Exception failure) { error = failure; }
         FinishCanvasFrame(work, output, error);
@@ -518,6 +524,9 @@ public sealed partial class CanvasView
 
     private void PublishCanvasFrame(CanvasFrameBuffers.Buffer buffer, FramePlan plan, long version, long inputAt, bool fullBands)
     {
+#if CANVAS_PERFORMANCE
+        TraceStrokeFrame?.Invoke("ready", version);
+#endif
         AcknowledgeFrame(plan, version);
         ReleaseViewportImage();
         viewCache = buffer.Pixels;
@@ -594,6 +603,7 @@ public sealed partial class CanvasView
             }
         }
         finally { output?.Dispose(); work.Cancellation.Dispose(); }
+        if (compatible && work.Capture.IsStroke && error == null) FlushStrokeCursor();
         if (tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
         if (!frameDetached && session != null)
         {
@@ -642,7 +652,12 @@ public sealed partial class CanvasView
             if (previous is { } shown && shown.Epoch == frame.Epoch && shown.View == frame.View && shown.Version > frame.Version) return;
             var observed = Interlocked.CompareExchange(ref presentedFrame, frame, previous);
             if (ReferenceEquals(observed, previous))
+            {
+#if CANVAS_PERFORMANCE
+                TraceStrokeFrame?.Invoke("presented", frame.Version);
+#endif
                 return;
+            }
             previous = observed;
         }
     }

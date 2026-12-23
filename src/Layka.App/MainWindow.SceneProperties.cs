@@ -72,12 +72,8 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private static ToggleButton SceneComparison(string name, Action action)
-    {
-        var button = PanelParameter.OriginalComparison(name);
-        button.Click += (_, _) => action();
-        return button;
-    }
+    private static ToggleButton SceneComparison(string name, Action<bool> preview) =>
+        PanelParameter.OriginalComparison(name, preview);
 
     private static Control SceneHeading(string title, params Button[] buttons)
     {

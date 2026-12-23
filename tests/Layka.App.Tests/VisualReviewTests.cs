@@ -87,9 +87,12 @@ public class VisualReviewTests
             Assert.InRange(footer.Right, 1, window.ClientSize.Width + 1);
             Assert.InRange(footer.Bottom, 1, window.ClientSize.Height + 1);
             var original = Named<ToggleButton>(window, "CameraRawBefore");
-            Click(window, original);
+            var point = original.TranslatePoint(new Point(12, 12), window)!.Value;
+            window.MouseDown(point, MouseButton.Left);
             Assert.True(original.IsChecked);
             Capture(window, output, "05-camera-original");
+            window.MouseUp(point, MouseButton.Left);
+            Assert.False(original.IsChecked);
             PropertiesTest.Press(pane, "Cancel");
             await filter.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
             Assert.Equal(initial, session.History.CurrentId);

@@ -41,6 +41,7 @@ public partial class MainWindow
         EditorSession? opened = null;
         foreach (var (page, document) in import.Pages)
             AddSession(opened = new EditorSession(document) { SuggestedName = $"{Path.GetFileNameWithoutExtension(path)} – {Locale.T("Page")} {page + 1}" });
+        if (Previews != null && import.Pages.Count > 0) _ = Previews.Remember(path, import.Pages[0].Document.Clone());
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
         if (import.Notes.Count > 0) await Prompts.Alert(this, "Import PDF", string.Join("\n", import.Notes.Take(8)));

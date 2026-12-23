@@ -148,6 +148,8 @@ public sealed class EditorWelcomeTests
                 Assert.True(dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name).Bounds.Height >= 32);
             Press(dialog, "WelcomeNext");
             Pump();
+            Press(Assert.Single(window.OwnedWindows.OfType<Onboarding.RouteWindow>()), "RouteAI");
+            Pump();
             var connections = Assert.Single(window.OwnedWindows.OfType<StudioSettingsWindow>());
             Assert.True(Screenshots.Save(connections, "studio-settings-03-first-run-ru"));
             Assert.DoesNotContain(connections.GetVisualDescendants().OfType<Button>(), b => b.Name == "Quick");
@@ -160,9 +162,14 @@ public sealed class EditorWelcomeTests
             Press(connections, "Back");
             Press(connections, "Back");
             Press(connections, "Back");
+            Pump();
+            Press(Assert.Single(window.OwnedWindows.OfType<Onboarding.RouteWindow>()), "RouteBack");
+            Pump();
             dialog = Assert.Single(window.OwnedWindows.OfType<EditorWelcomeWindow>());
             Assert.Contains(Options(dialog), option => Equals(option.Tag, EditorWelcomeWindow.ToolPlacement.Side) && option.IsChecked == true);
             Press(dialog, "WelcomeNext");
+            Pump();
+            Press(Assert.Single(window.OwnedWindows.OfType<Onboarding.RouteWindow>()), "RouteAI");
             Assert.Single(window.OwnedWindows.OfType<StudioSettingsWindow>()).Close(false);
             await show.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -300,6 +307,14 @@ public sealed class EditorWelcomeTests
             var dialog = Assert.Single(window.OwnedWindows);
             var elements = dialog.GetVisualDescendants().ToArray();
             var master = elements.OfType<ToggleSwitch>().Single(control => control.Name == "UseHardwareAcceleration");
+            var latency = elements.OfType<ToggleSwitch>().SingleOrDefault(control => control.Name == "LowLatencyCanvas");
+            Assert.Equal(OperatingSystem.IsWindows(), latency != null);
+            if (latency != null)
+            {
+                Assert.False(latency.IsChecked);
+                latency.IsChecked = true;
+                Assert.False(defaults.LowLatencyCanvas);
+            }
             var engines = elements.OfType<ComboBox>().Where(control =>
                 control.Name is "OnnxGeometryBackend" or "MoGe3Backend" or "MarigoldBackend").ToArray();
             Assert.Equal(3, engines.Length);
@@ -370,6 +385,10 @@ public sealed class EditorWelcomeTests
                 var dialog = Assert.Single(window.OwnedWindows);
                 var restart = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "RunInitialSetup");
                 Assert.True(restart.IsEffectivelyVisible);
+                var tutorial = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "StartTutorial");
+                Assert.True(tutorial.IsEffectivelyVisible);
+                Assert.Same(restart.Parent, tutorial.Parent);
+                Assert.True(tutorial.Bounds.Top >= restart.Bounds.Bottom);
                 if (attempt == 0) Assert.True(Screenshots.Save(dialog, "studio-settings-restart"));
                 restart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 for (var i = 0; i < 20 && !window.OwnedWindows.Any(); i++) { await Task.Delay(10); Pump(); }

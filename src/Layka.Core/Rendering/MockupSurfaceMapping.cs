@@ -131,10 +131,11 @@ internal sealed class MockupSurfaceMapping
     }
 
     public WarpedPixels RenderLit(SKBitmap texture, SKRectI canvasBounds, bool interactive, MockupIllumination? illumination,
-        SKMatrix photoPlacement, double strength, double textureStrength = 0, MockupMasking? masking = null, MoGeMap? geometry = null)
+        SKMatrix photoPlacement, double strength, double textureStrength = 0, MockupMasking? masking = null, MoGeMap? geometry = null,
+        SKBitmap? receiverPhoto = null)
     {
         var mapped = details.Photo is { Stamp: { } stamp } mesh && geometry != null
-            ? SurfaceStampRenderer.Render(texture, canvasBounds, interactive, stamp, mesh.ManualAngle, geometry)
+            ? SurfaceStampRenderer.Render(texture, canvasBounds, interactive, stamp, mesh.ManualAngle, geometry, receiverPhoto)
             : Render(texture, canvasBounds, interactive);
         if (illumination == null || strength <= 0 && textureStrength <= 0 && masking?.Active != true) return mapped;
         try

@@ -438,6 +438,67 @@ public partial class CanvasFrameSchedulerTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(.625, "Studio ink", ColorDepth.Eight)]
+    [InlineData(.85, "Gouache", ColorDepth.Sixteen)]
+    [InlineData(1, "Broken chalk", ColorDepth.Eight)]
+    [InlineData(2, "Dry bristles", ColorDepth.Sixteen)]
+    public async Task Brush_tiles_preserve_monitor_colors_and_match_the_full_composite(double zoom, string name, ColorDepth depth)
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(false, false);
+        var s = EditorSession.NewCanvas(620, 460, new SKColor(180, 80, 25, 167), depth);
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show();
+        window.AddSession(s);
+        var canvas = window.Canvas;
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Foreground = new SKColor(9, 83, 220);
+            s.Brush = BrushPresets.All.Single(p => p.Name == name).Settings;
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.DisplayProfile = Layka.ColorManagement.RgbProfile.DisplayP3;
+            canvas.ZoomTo(zoom);
+            canvas.CenterOn(new SKPoint(310, 230));
+            await Ready(canvas);
+            var region = new SKRect(205, 154, 414, 304);
+            var original = CanvasRegion(window, region);
+            var count = canvas.StrokeTileFrames;
+            var copied = canvas.FrameCopiedPixels;
+            Assert.True(s.BeginStroke(new SKPoint(256, 214), out _, seed: 71, backgroundFrames: true));
+            await Ready(canvas);
+            for (var i = 1; i <= 6; i++)
+            {
+                s.ContinueBrushSample(new(new(256 + i * 16, 214 + i * 4), .75f, 15, -10, Time: i * 5));
+                await Ready(canvas);
+            }
+            Assert.Equal(count + 7, canvas.StrokeTileFrames);
+            Assert.Equal(copied, canvas.FrameCopiedPixels);
+            var painted = CanvasRegion(window, region);
+            Assert.False(original.SequenceEqual(painted));
+            s.InvalidateAll();
+            await Ready(canvas);
+            Assert.Equal(painted, CanvasRegion(window, region));
+            s.EndStroke();
+            await Ready(canvas);
+            var committed = CanvasRegion(window, region);
+            s.Undo();
+            await Ready(canvas);
+            Assert.Equal(original, CanvasRegion(window, region));
+            s.Redo();
+            await Ready(canvas);
+            Assert.Equal(committed, CanvasRegion(window, region));
+        }
+        finally
+        {
+            s.CancelStroke();
+            s.MarkSaved("display-brush.lk", s.History.CurrentId);
+            window.Close();
+            Pump();
+        }
+    }
+
     private static byte[] CanvasRegion(MainWindow window, SKRect region)
     {
         using var frame = window.GetLastRenderedFrame() ?? throw new InvalidOperationException("No canvas presentation");

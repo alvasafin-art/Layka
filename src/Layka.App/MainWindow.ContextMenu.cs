@@ -106,6 +106,7 @@ public sealed partial class MainWindow
             if (flyout is Flyout) canvas.PreviewContextBrush(null);
             canvas.PreviewContextLayer(null);
             editorContextFlyout = null;
+            canvas.SetCanvasMenuOpen(false);
             Dispatcher.UIThread.Post(() =>
             {
                 if (session != current || editorContextFlyout != null) return;
@@ -122,6 +123,7 @@ public sealed partial class MainWindow
         flyout.VerticalOffset = 8;
         if (point == null) flyout.Placement = PlacementMode.Center;
         flyout.ShowAt(canvas, point != null);
+        canvas.SetCanvasMenuOpen(flyout.IsOpen);
         if (!flyout.IsOpen) editorContextFlyout = null;
         else if (flyout is Flyout && current.Tool != Tool.Patch) canvas.PreviewContextBrush(point);
         else if (highlight != null) canvas.PreviewContextLayer(highlight);

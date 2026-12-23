@@ -6,12 +6,20 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.Editing;
 using Layka.IO;
+using Layka.Model;
 using SkiaSharp;
 
 namespace Layka.App.Tests;
 
 public class QuickExportTests
 {
+    [Fact]
+    public void Printing_respects_physical_size_and_shrinks_to_printable_area()
+    {
+        Assert.Equal((600, 300), MainWindow.PrintSize(300, 300, 300, 600, 300, 5000, 5000));
+        Assert.Equal((1200, 600), MainWindow.PrintSize(3000, 1500, 300, 600, 600, 1200, 1200));
+    }
+
     [AvaloniaTheory]
     [InlineData("ru")]
     [InlineData("en")]
@@ -80,6 +88,54 @@ public class QuickExportTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(ColorDepth.Eight, 0)]
+    [InlineData(ColorDepth.Sixteen, 128)]
+    public async Task Configurable_export_preserves_transparency_without_changing_any_options(ColorDepth depth, byte alpha)
+    {
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        var session = EditorSession.NewCanvas(480, 320, new SKColor(60, 100, 160, alpha), depth);
+        session.AddImageLayer("Layka", ImageFiles.Load(Path.Combine(Screenshots.Root, "packaging/icons/layka-256.png")));
+        session.MarkSaved("Icon.lk");
+        window.AddSession(session);
+        var path = Path.Combine(Path.GetTempPath(), $"alpha-{Guid.NewGuid():N}.png");
+        try
+        {
+            string? extension = null;
+            var pending = window.ExportImage(false, picker =>
+            {
+                extension = picker.DefaultExtension;
+                return Task.FromResult<string?>(extension == "png" ? path : null);
+            });
+            Window? dialog = null;
+            for (var i = 0; i < 300 && dialog == null; i++)
+            {
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+                Dispatcher.UIThread.RunJobs();
+                dialog = window.OwnedWindows.FirstOrDefault(w =>
+                    w.GetVisualDescendants().OfType<Image>().Any(c => c.Name == "ExportPreview" && c.Source != null));
+            }
+            Assert.NotNull(dialog);
+            var format = Assert.Single(dialog.GetVisualDescendants().OfType<RadioButton>(),
+                r => r.GroupName == "ExportFormat" && r.IsChecked == true);
+            Assert.Equal("PNG", format.Content);
+            if (alpha == 0) Assert.True(Screenshots.Save(dialog, "export-transparent-png"));
+            dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.Equal("png", extension);
+            using var image = ImageFiles.Load(path);
+            Assert.Equal(alpha, image.GetPixel(0, 0).Alpha);
+            Assert.Equal(255, image.GetPixel(240, 160).Alpha);
+        }
+        finally
+        {
+            window.Close();
+            File.Delete(path);
+        }
+    }
+
     [AvaloniaFact]
     public async Task Configurable_export_shows_all_formats_before_the_file_picker()
     {
@@ -101,7 +157,7 @@ public class QuickExportTests
             }
             Assert.NotNull(dialog);
             var formats = dialog.GetVisualDescendants().OfType<RadioButton>().Where(r => r.GroupName == "ExportFormat").ToArray();
-            Assert.Equal(new[] { "PNG", "JPEG", "WebP", "TIFF" }, formats.Select(r => r.Content as string));
+            Assert.Equal(new[] { "PNG", "JPEG", "WebP", "TIFF", "SVG", "PDF" }, formats.Select(r => r.Content as string));
             Assert.True(formats[1].IsChecked);
             Assert.True(Screenshots.Save(dialog, "export-image-shortcut"));
             var cancel = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, Locale.T("Cancel")));

@@ -119,11 +119,23 @@ public sealed partial class CanvasView
     public bool HasCrop => CropRect != null;
     public SKRect? CropRect => artboardDrawing || drag == Drag.Artboard ? null : cropRect;
 
+    internal bool ExpansionMode { get; private set; }
+    internal event Action? ExpansionRequested;
+
     internal void PreviewExpansion(SKRectI frame)
     {
-        if (session?.Tool != Tool.Crop || frame.IsEmpty) return;
+        if (session?.Tool != Tool.Crop) return;
+        ExpansionMode = true;
+        if (frame.IsEmpty) { ToolStateChanged?.Invoke(); return; }
         cropRect = new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom);
         cropFramePristine = false;
+        if (FitArtboardBounds(frame))
+        {
+            fitPending = false;
+            fittedView = null;
+            NoteFrameViewChange();
+            ViewChanged?.Invoke();
+        }
         InvalidateCanvas();
         ToolStateChanged?.Invoke();
     }
@@ -131,6 +143,7 @@ public sealed partial class CanvasView
     public void ResetCropToCanvas()
     {
         if (session?.Tool != Tool.Crop) return;
+        ExpansionMode = false;
         cropRect = SKRect.Create(0, 0, session.Document.Width, session.Document.Height);
         cropFramePristine = true;
         Fit();
@@ -149,7 +162,7 @@ public sealed partial class CanvasView
             PenMode = PenEditMode.Draw;
         }
         CancelInteraction();
-        if (session?.Tool != Tool.Crop) { cropRect = null; cropFramePristine = false; }
+        if (session?.Tool != Tool.Crop) { ExpansionMode = false; cropRect = null; cropFramePristine = false; }
         // With a selection, the crop starts at its bounds, as Photoshop's does: C, then Enter, crops to it.
         else if (cropRect == null && session.Selection is { } selection && SelectionMask.Bounds(selection) is { IsEmpty: false } bounds)
             cropRect = ConstrainCrop(new SKRect(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
@@ -536,7 +549,20 @@ public sealed partial class CanvasView
                 }
                 session.ViewZoom = UnitsPerPixel;
                 if (session.BeginStroke(pressDocument, out var problem, lineFromLast: shift && session.LastStrokeEnd != null,
-                    pressure: e.Pointer.Type == PointerType.Pen ? point.Properties.Pressure : 1, backgroundFrames: true)) drag = Drag.Stroke;
+                    mode: session.Tool == Tool.Brush && e.Pointer.Type == PointerType.Pen &&
+                        (point.Properties.IsEraser || point.Properties.IsInverted) ? BrushMode.Erase : null,
+#if CANVAS_PERFORMANCE
+                    seed: ReplaySeed,
+                    pen: TabletInput.Read(point, pressDocument, ReplayTime ?? e.Timestamp, TabletPressure),
+#else
+                    pen: TabletInput.Read(point, pressDocument, e.Timestamp, TabletPressure),
+#endif
+                    backgroundFrames: true))
+                {
+                    strokePointer = e.Pointer.Id;
+                    sampleTime = e.Timestamp;
+                    drag = Drag.Stroke;
+                }
                 else if (problem != null) Problem?.Invoke(problem);
                 break;
             case Tool.Gradient:
@@ -676,6 +702,7 @@ public sealed partial class CanvasView
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        if (drag == Drag.Stroke && e.Pointer.Id != strokePointer) return;
         var position = e.GetPosition(this);
         var delta = position - cursorScreen;
         cursorScreen = position;
@@ -792,7 +819,7 @@ public sealed partial class CanvasView
         {
             if (session.ActiveArtboard != null)
             {
-                var radius = session.Brush.CursorRadius(session.BrushPressure);
+                var radius = session.Brush.CursorRadius(session.BrushPressure) * session.Brush.TiltScale(session.BrushInputSample);
                 var sx = currentDocument.X - Math.Clamp(currentDocument.X, 0, session.Document.Width);
                 var sy = currentDocument.Y - Math.Clamp(currentDocument.Y, 0, session.Document.Height);
                 var outside = sx * sx + sy * sy > radius * radius;
@@ -806,36 +833,38 @@ public sealed partial class CanvasView
             InvalidateCanvas();
     }
 
+    internal double TabletPressure { get; set; } = 1;
+    private int strokePointer;
+    private double sampleTime;
+
     private void ContinueBrushDrag(PointerEventArgs e)
     {
-        var isPen = e.Pointer.Type == PointerType.Pen;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-        {
-            var current = e.GetCurrentPoint(this);
-            session!.ContinueStroke(ConstrainAngle(ToDocument(current.Position), true), isPen ? current.Properties.Pressure : 1);
-            return;
-        }
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var points = e.GetIntermediatePoints(this);
-        if (points.Count == 1)
-        {
-            var point = points[0];
-            session!.ContinueStroke(ToDocument(point.Position), isPen ? point.Properties.Pressure : 1);
-            return;
-        }
-
-        Span<(SKPoint Point, float Pressure)> samples = points.Count <= 64
-            ? stackalloc (SKPoint, float)[points.Count] : new (SKPoint, float)[points.Count];
+        if (points.Count == 0) return;
+        Span<BrushSample> samples = points.Count <= 64
+            ? stackalloc BrushSample[points.Count] : new BrushSample[points.Count];
+        // Avalonia exposes one timestamp for the entire routed event.
+        var interval = Math.Max(0, e.Timestamp - sampleTime) / points.Count;
         for (var i = 0; i < points.Count; i++)
         {
             var point = points[i];
-            samples[i] = (ToDocument(point.Position), isPen ? point.Properties.Pressure : 1);
+            var position = ToDocument(point.Position);
+            if (shift) position = ConstrainAngle(position, true);
+            var timestamp = e.Timestamp - interval * (points.Count - 1 - i);
+#if CANVAS_PERFORMANCE
+            timestamp = ReplayTime ?? timestamp;
+#endif
+            samples[i] = TabletInput.Read(point, position, timestamp, TabletPressure);
         }
-        session!.ContinueStrokeSamples(samples);
+        sampleTime = e.Timestamp;
+        session!.ContinueBrushSamples(samples);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (drag == Drag.Stroke && e.Pointer.Id != strokePointer) return;
         // Only the button that started a drag ends it; a stray right or middle click mid-stroke changes nothing.
         if (session == null) return;
         if (drag != Drag.None && e.InitialPressMouseButton != dragButton)
@@ -904,7 +933,7 @@ public sealed partial class CanvasView
             currentDocument = ToDocument(release);
             // Button-up can carry a new position and zero pen pressure. Extend it
             // using the latest pressure received while the tip was still down.
-            session.ContinueStroke(ConstrainAngle(currentDocument, shift), session.BrushPressure);
+            session.ContinueBrushSample(session.BrushInputSample with { Position = ConstrainAngle(currentDocument, shift), Time = e.Timestamp });
         }
         if ((drag is Drag.LayoutGap or Drag.LayoutReorder) && !copyToLibrary) UpdateLayoutGesture(releasePosition);
         if (drag == Drag.PenErase) ErasePenTo(ToDocument(releasePosition));
@@ -942,7 +971,14 @@ public sealed partial class CanvasView
             case Drag.Harmonize: EndHarmonizePointer(keep: true); break;
             case Drag.SceneModel: EndModelPointer(keep: true); break;
             case Drag.Pan: UpdateCursor(); break;
-            case Drag.Stroke: session.EndStroke(); QueueBrushPreparation(); break;
+            case Drag.Stroke:
+                var beforeStroke = session.History.CurrentId;
+                session.EndStroke();
+                if (session.Selection != null && session.History.CurrentId == beforeStroke &&
+                    session.Tool is Tool.Brush or Tool.Eraser && !session.IsEditingChannel)
+                    Problem?.Invoke("The active selection limits painting.");
+                QueueBrushPreparation();
+                break;
             case Drag.PenNode:
                 guides.Clear();
                 if (!penDraftDrag && penLayer != null)
@@ -1073,6 +1109,7 @@ public sealed partial class CanvasView
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        if (drag == Drag.Stroke && e.Pointer.Id != strokePointer) return;
         if (recapture)
         {
             recapture = false;
@@ -1316,6 +1353,7 @@ public sealed partial class CanvasView
     public void ApplyCrop()
     {
         if (session == null || CropRect is not { } crop) return;
+        if (ExpansionMode) { ExpansionRequested?.Invoke(); return; }
         var rect = new SKRectI((int)Math.Round(crop.Left), (int)Math.Round(crop.Top), (int)Math.Round(crop.Right), (int)Math.Round(crop.Bottom));
         cropRect = null;
         if (rect.Width >= 1 && rect.Height >= 1) session.Crop(rect);
@@ -1325,6 +1363,7 @@ public sealed partial class CanvasView
 
     public void CancelCrop()
     {
+        ExpansionMode = false;
         cropRect = null;
         InvalidateCanvas();
         ToolStateChanged?.Invoke();

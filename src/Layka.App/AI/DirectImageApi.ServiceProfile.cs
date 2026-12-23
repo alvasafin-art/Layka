@@ -2,10 +2,9 @@ namespace Layka.App.AI;
 
 internal sealed partial class DirectImageApi
 {
-    partial void ResolveWireProfile(string? model, ref DirectImageWireProfile? profile)
+    partial void ResolveWireProfile(ref DirectImageWireProfile? profile)
     {
         if (ImageApiProviders.Match(CatalogEndpoint) is not { } service || service.Provider != Provider) return;
-        profile = new(service.InlineResult, model == null ? null : ImageApiProviders.Project(service, model),
-            service.ResultArray, service.Parameters);
+        profile = new(service.InlineResult, service.ResultArray, service.Parameters);
     }
 }

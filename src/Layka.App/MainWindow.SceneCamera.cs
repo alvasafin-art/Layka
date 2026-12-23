@@ -614,7 +614,7 @@ public sealed partial class MainWindow
         }
         var status = Ui.Label("", Palette.Secondary, 11);
         status.TextWrapping = TextWrapping.Wrap;
-        var before = SceneComparison("CameraBefore", () => { camera.Before = !camera.Before; QueueCameraFrame(camera); });
+        var before = SceneComparison("CameraBefore", held => { camera.Before = held; QueueCameraFrame(camera); });
         var planet = Button("Set anchor", "CameraAnchor", () => ChooseCameraTool(camera, CameraCanvasTool.Anchor));
         var move = Button("Shift camera", "CameraMoveMode", () => ChooseCameraTool(camera, CameraCanvasTool.Move));
         var rotate = Button("Around anchor", "CameraOrbitMode", () => ChooseCameraTool(camera, CameraCanvasTool.Orbit));

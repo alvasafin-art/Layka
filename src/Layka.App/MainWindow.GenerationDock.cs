@@ -36,7 +36,9 @@ public sealed partial class MainWindow
     private AiTaskKind? presentedTask;
 
     private string DocumentAiPrompt(EditorSession? owner, AiTaskKind task) =>
-        settings.RememberAiPrompts && owner != null ? documentAiPrompts.GetValueOrDefault((owner, task)) ?? "" : "";
+        tutorial is { IsEdit: true } run && run.Editor == owner && Onboarding.LessonEdits.TaskFor(run.Operation) == task
+            ? Onboarding.LessonEdits.Prompt(run.Operation)
+            : settings.RememberAiPrompts && owner != null ? documentAiPrompts.GetValueOrDefault((owner, task)) ?? "" : "";
 
     private void RememberDocumentAiPrompt(EditorSession? owner, AiTaskKind task, string prompt)
     {

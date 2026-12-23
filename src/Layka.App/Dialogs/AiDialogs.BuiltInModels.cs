@@ -26,7 +26,7 @@ public static partial class AiDialogs
         return terms;
     }
 
-    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token)
+    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, string? requestedLocal)
     {
         var rows = Ui.Column(12);
         var inventory = Ui.Column(0);
@@ -74,7 +74,7 @@ public static partial class AiDialogs
             var optional = UninstalledGpu();
             foreach (var (group, state, action) in controls)
             {
-                var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
+                var missing = group.MissingFiles(installed).DistinctBy(file => file.Sha256).Sum(file => file.Bytes);
                 var version = DepthVersion(group);
                 var light = LightVersion(group);
                 var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
@@ -82,8 +82,11 @@ public static partial class AiDialogs
                 var runtimeMissing = (NeedsRuntime(version) && !PanoramaSetup.Runtime(settings, version).IsAvailable)
                     || (marigold && !MarigoldNormals.IsInstalled(AiStorage.Root, settings.UseSelectionGpu, MarigoldBackend(), PanoramaSetup.LightPython(settings)));
                 state.Text = checking ? Locale.T("Checking installed models…") :
-                    missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : "Installed") :
-                    Locale.Message($"{missing / 1_000_000d:F0} MB");
+                    missing == 0 && !runtimeMissing ? Locale.T("Installed") :
+                    InstallProgress.Summary(missing, runtimeMissing);
+                state.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+                state.IsVisible = checking ? !AiSetupWizard.IsBaseSelection(group.Name) :
+                    missing == 0 || runtimeMissing || group.Files.Skip(1).Any();
                 action.IsVisible = !checking && (missing > 0 || runtimeMissing ||
                     (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms));
                 action.IsEnabled = !checking && !SettingsTransfer.IsBusy &&
@@ -133,7 +136,7 @@ public static partial class AiDialogs
                     settings.AcceptedMarigoldTerms = true;
                     settings.Save();
                 }
-                var files = group.MissingFiles(installed).ToArray();
+                var files = group.MissingFiles(installed).DistinctBy(file => file.Sha256).ToArray();
                 var installRuntime = NeedsRuntime(version) && !PanoramaSetup.Runtime(settings, version).IsAvailable;
                 var runtimeBackend = version is { } depthVersion ? RuntimeBackend(depthVersion) : GeometryBackend.Cpu;
                 var lightBackend = MarigoldBackend();
@@ -143,19 +146,21 @@ public static partial class AiDialogs
                     Task.Run(async () =>
                     {
                         var sum = files.Sum(file => file.Bytes);
-                        long completed = 0;
+                        var runtime = installRuntime && await LocalPython.ResolveAsync(settings, runtimeBackend, cancel) == null;
+                        var normals = installMarigold && await LocalPython.ResolveAsync(settings, lightBackend, cancel, marigold: true) == null;
+                        var plan = new InstallProgress(observer, sum, files.Length + (runtime ? 1 : 0) + (normals ? 1 : 0));
                         foreach (var model in files)
                         {
                             var stage = "Downloading model… · " + model.Name;
-                            observer.Report(new(stage, completed, sum));
-                            await LocalModelStore.DownloadAsync(model, TransferProgress.CountBytes(observer, stage, sum, completed), cancel);
+                            var part = plan.Next(model.Bytes);
+                            part.Report(new(stage));
+                            await LocalModelStore.DownloadAsync(model, TransferProgress.CountBytes(part, stage, model.Bytes), cancel);
                             File.Delete(BuiltInModels.RemovalMarker(model));
-                            completed += model.Bytes;
                         }
-                        if (installRuntime && await LocalPython.ResolveAsync(settings, runtimeBackend, cancel) == null)
-                            await LocalGeometryRuntime.InstallAsync(AiStorage.Root, runtimeBackend, cancel, observer);
-                        if (installMarigold && await LocalPython.ResolveAsync(settings, lightBackend, cancel, marigold: true) == null)
-                            await MarigoldNormals.InstallAsync(AiStorage.Root, preferGpu, cancel, lightBackend, observer);
+                        if (runtime)
+                            await LocalGeometryRuntime.InstallAsync(AiStorage.Root, runtimeBackend, cancel, plan.Next(null));
+                        if (normals)
+                            await MarigoldNormals.InstallAsync(AiStorage.Root, preferGpu, cancel, lightBackend, plan.Next(null));
                     }, cancel))) return;
                 if (version is { } selected && !token.IsCancellationRequested)
                     settings.DepthModel = selected;
@@ -196,8 +201,8 @@ public static partial class AiDialogs
             {
                 remove.IsVisible = !checking && Removable().Length > 0;
                 remove.IsEnabled = !SettingsTransfer.IsBusy;
-                state.IsVisible = checking ? !AiSetupWizard.IsBaseSelection(group.Name) : !group.MissingFiles(installed).Any();
             });
+            state.MaxWidth = 185;
             actions.Add(group, Ui.Row(8, state, button));
             var locked = AiSetupWizard.IsBaseSelection(group.Name);
             var modelName = Caption(group.Name);
@@ -259,7 +264,7 @@ public static partial class AiDialogs
             var variants = section.ToArray();
             BuiltInModels.Group Selected() => variants.FirstOrDefault(group => DepthVersion(group) == settings.DepthModel ||
                 LightVersion(group) == settings.SceneLightModel) ?? variants[0];
-            var chosen = Selected();
+            var chosen = variants.FirstOrDefault(g => g.Files.Any(f => f.Id == requestedLocal)) ?? Selected();
             var picker = new ComboBox { ItemsSource = variants.Select(Label).ToArray(), SelectedIndex = Array.IndexOf(variants, chosen),
                 HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = variants.Length > 1 };
             var actionHost = new ContentControl { Content = actions[chosen] };

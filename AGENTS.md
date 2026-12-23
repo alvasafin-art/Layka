@@ -1,12 +1,14 @@
 # Agent notes for Layka
 
+Use English only for all pull request titles and descriptions, and for all release titles and release notes.
+
 Use `alvasafin-art/Layka` (base branch `main`) for development, testing, PRs and releases. Check the remote before publishing. Composa is a read-only historical test project unless explicitly requested. Adapt any ports to the current Layka UI, retain its features and settings, and verify the combined behavior in Layka.
 
 Ship four x64 app downloads per release: Windows installer and portable ZIP, Linux DEB and portable AppImage. Keep the updater metadata and packages, checksums and required corresponding sources alongside them.
 
 ## What this is
 
-Layka is a from-scratch implementation of the macOS image editor [Compositor](https://github.com/robbietilton/Compositor). The upstream app is Swift on AppKit, SwiftUI, CoreImage, Metal and Vision, none of which are portable, so nothing is shared at the source level: this repository reimplements the same feature set in C# on .NET 10, Avalonia 12 and SkiaSharp 3. It is developed on Linux and released for Linux and Windows; macOS is planned, so keep new code free of platform assumptions. CI runs the whole suite on Windows as well.
+Layka was originally based on [Composa](https://github.com/dvdstelt/Composa). It also draws on the macOS image editor [Compositor](https://github.com/robbietilton/Compositor). Layka uses C# on .NET 10, Avalonia 12 and SkiaSharp 3. It is developed on Linux and released for Linux and Windows; macOS is planned, so keep new code free of platform assumptions. CI runs the whole suite on Windows as well.
 
 ## Layout
 
@@ -14,6 +16,11 @@ Layka is a from-scratch implementation of the macOS image editor [Compositor](ht
 - `src/Layka.App`: the Avalonia desktop app. UI is built in C# (no XAML). `CanvasView` owns viewport, overlays and pointer tools (text editing in `CanvasView.Text`, rulers and guides in `CanvasView.Guides`); `LayersPanel` the layer stack and effect rows; `SideDock` the dockable sections on both sides (Layers and Assets on the left and Properties on the right by default, with saved layouts respected); `MainWindow.*` the menus, shortcuts (a `Shortcut` table for menu commands and tool keys, rebindable through `ShortcutsDialog`), tabs, options bar and file handling.
 - `tests/Layka.Core.Tests`: xUnit tests that drive `EditorSession` directly.
 - `tests/Layka.App.Tests`: Avalonia headless tests with real Skia rendering. They save screenshots to `artifacts/screenshots/` (git-ignored), which is the way to check UI changes visually without a display. Every screenshot goes through `Screenshots.Save`, never `CaptureRenderedFrame().Save`: Avalonia encodes through an image that only points at the frame's pixels, so a frame nothing holds on to can be collected during the encode and the test process dies with a segmentation fault. A zero-byte screenshot in the CI artifact marks the test that was saving when that happened.
+
+## Onboarding and updates
+
+- Consult the [approved lessons](docs/onboarding/lessons.md) and [source inventory](docs/onboarding/materials/README.md) when changing a user-facing tool. Check entry points, disabled states and recovery paths, RU/EN labels, hints, and lessons that refer to the action. Propose a short “What’s new” entry for notable features. Keep previous progress and dismissed tips. Internal compatibility operations are not user-facing tools.
+- Keep lessons local. A missing or mismatched example must never fall through to a model, a download, or a paid request. Test the affected lesson with no models and a mock provider. Keep fonts as system references. Do not distribute local font files or unapproved reference images.
 
 ## Interface design
 

@@ -46,17 +46,29 @@ internal static class DirectImageUtilities
         Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
         IReadOnlyDictionary<string, object?>? settings = null, HttpClient? transport = null)
     {
+        var result = await UpscaleForReviewAsync(connection, source, factor, token, onCharge, progress, settings, transport);
+        if (result.UnappliedReason == null) return result.Image;
+        result.Image.Dispose();
+        throw new InvalidDataException(result.UnappliedReason);
+    }
+
+    internal readonly record struct UpscaleResult(SKBitmap Image, string? UnappliedReason = null);
+
+    internal static async Task<UpscaleResult> UpscaleForReviewAsync(DirectImageGenerator connection, SKBitmap source, int factor,
+        CancellationToken token, Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress,
+        IReadOnlyDictionary<string, object?>? settings, HttpClient? transport)
+    {
         RequireConfiguredOperation(connection, AiTaskKind.Upscale);
         if (factor is not (2 or 4)) throw new ArgumentException("Choose an upscale factor of ×2 or ×4.");
         var width = checked(source.Width * factor);
         var height = checked(source.Height * factor);
         if (!DocumentLimits.FitsSurface(width, height))
             throw new InvalidOperationException("The selected upscale factor exceeds the maximum image size.");
-        var png = DirectImageEdit.EncodePng(source);
+        bool apiUpscale = false, costReported = false;
         SKBitmap result;
         if (connection.Route == ImageGenerationRoute.LocalCodex)
-            result = await RunCliAsync("realesrgan-ncnn-vulkan", connection.UtilityPath, png, (input, output) =>
-                ["-i", input, "-o", output, "-s", factor.ToString(System.Globalization.CultureInfo.InvariantCulture), "-f", "png"], token);
+            result = await RunCliAsync("realesrgan-ncnn-vulkan", connection.UtilityPath, DirectImageEdit.EncodePng(source),
+                (input, output) => ["-i", input, "-o", output, "-s", factor.ToString(System.Globalization.CultureInfo.InvariantCulture), "-f", "png"], token);
         else if (connection.UsesConfiguredUpscaler)
         {
             var api = connection.Api;
@@ -69,18 +81,46 @@ internal static class DirectImageUtilities
                 var geminiSettings = new Dictionary<string, object?>(settings ?? new Dictionary<string, object?>())
                     { ["apiQuality"] = factor == 4 ? "4K" : "2K" };
                 using var reply = await connection.RunGeminiAsync(AiTaskKind.Upscale, "", source.Width, source.Height,
-                    new([png]), geminiSettings, token, progress, key, transport, onCharge, contract);
+                    new([DirectImageEdit.EncodePng(source)]), geminiSettings, token, progress, key, transport, onCharge, contract);
                 result = reply.TakeFirst();
             }
             else
-                result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge,
-                    progress, connection.AdvertisedParameters, contract.Protocol, settings, transport);
+            {
+                apiUpscale = true;
+                ValidateApiUpscaleSize(width, height, api.UpscaleResponseLimit(connection.Model, contract.Protocol));
+                result = await api.UpscaleAsync(key, connection.Model, DirectImageEdit.EncodePng(source), factor, width, height,
+                    token, ReportApiCharge, progress, connection.AdvertisedParameters, contract.Protocol, settings, transport);
+            }
         }
         else
-            result = await DirectImageApi.Parse(PolzaAddress).UpscaleAsync(ApiKey(upscale: true)!, png, factor, token, progress);
-        if (result.Width == width && result.Height == height) return result;
+        {
+            apiUpscale = true;
+            ValidateApiUpscaleSize(width, height);
+            result = await DirectImageApi.Parse(PolzaAddress).UpscaleAsync(ApiKey(upscale: true)!, DirectImageEdit.EncodePng(source),
+                factor, token, progress, ReportApiCharge);
+        }
+        if (result.Width == width && result.Height == height) return new(result);
+        if (apiUpscale && connection.Route == ImageGenerationRoute.DirectApi)
+        {
+            var message = string.Format(Locale.T("The upscaler returned {0} × {1} px. The requested size was {2} × {3} px."),
+                result.Width, result.Height, width, height);
+            return new(result, DirectImageHttp.WithChargeStatus(message, costReported));
+        }
         result.Dispose();
-        throw new InvalidDataException("The upscaler returned dimensions that do not match the requested scale.");
+        const string sizeMismatch = "The upscaler returned dimensions that do not match the requested scale.";
+        throw new InvalidDataException(apiUpscale ? DirectImageHttp.WithChargeStatus(sizeMismatch, costReported) : sizeMismatch);
+
+        void ReportApiCharge(ImageApiRate rate)
+        {
+            costReported = true;
+            onCharge?.Invoke(rate);
+        }
+    }
+
+    internal static void ValidateApiUpscaleSize(int width, int height, int maximumBytes = DirectImageApi.MaximumResponseBytes)
+    {
+        if (!DirectImageGenerator.FitsDecodedImage(width, height, maximumBytes))
+            throw new InvalidOperationException("The requested upscale exceeds the image API result size limit. Choose a smaller scale or source image.");
     }
 
     internal static async Task<SKBitmap> SelectAsync(DirectImageGenerator connection, SKBitmap source, CancellationToken token,
@@ -227,32 +267,38 @@ internal static class DirectImageUtilities
     private static async Task<SKBitmap> SelectThroughApiAsync(byte[] png, string key, CancellationToken token,
         IProgress<TransferProgress>? progress, HttpClient? transport)
     {
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = ComfyServerAddress.UseProxy(FalEndpoint) })
-            { MaxResponseContentBufferSize = DirectImageApi.MaximumResponseBytes, Timeout = Timeout.InfiniteTimeSpan };
         var bodyContent = CreateSegmentationBody(png);
         using var request = new HttpRequestMessage(HttpMethod.Post, FalEndpoint)
         {
-            Content = progress == null ? bodyContent : new MeasuredHttpContent(bodyContent, progress, "Waiting for image provider…")
+            Content = new MeasuredHttpContent(bodyContent, progress, "Waiting for image provider…", singleUpload: true)
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Key", key.Trim());
+        request.Headers.Authorization = new AuthenticationHeaderValue("Key", DirectImageHttp.RequireKey(key));
         request.Headers.Add("X-Fal-Store-IO", "0");
         using var deadline = DirectImageHttp.StartDeadline(token);
+        var stage = "Could not reach the segmentation API or read its response.";
         try
         {
-            using var response = await (transport ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            using var response = await (transport ?? DirectImageHttp.ApiClient(FalEndpoint)).SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
                 throw await DirectImageHttp.FailureAsync(response, deadline.Token);
             await using var body = await DirectImageHttp.ReadBoundedAsync(response.Content, progress, DirectImageApi.MaximumResponseBytes, deadline.Token);
             using var json = await JsonDocument.ParseAsync(body, cancellationToken: deadline.Token);
-            if (!json.RootElement.TryGetProperty("image", out var image) || !image.TryGetProperty("url", out var url)
+            stage = "Could not obtain the image API result.";
+            if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("image", out var image) ||
+                image.ValueKind != JsonValueKind.Object || !image.TryGetProperty("url", out var url) || url.ValueKind != JsonValueKind.String
                 || url.GetString() is not { } data)
                 throw new InvalidDataException("The segmentation API returned no PNG mask.");
             return await DirectImageHttp.ReadImageAsync(data, FalEndpoint, DirectImageApi.MaximumResponseBytes, progress, deadline.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new TimeoutException("The selected AI operation timed out."); }
-        catch (HttpRequestException)
-        { throw new InvalidOperationException("Could not reach the segmentation API or read its response."); }
+        { throw new TimeoutException(Locale.T("The selected AI operation timed out.") + " " + DirectImageHttp.WithChargeStatus(stage)); }
+        catch (Exception error) when (error is HttpRequestException or IOException)
+        { throw new InvalidOperationException(DirectImageHttp.WithChargeStatus(stage)); }
+        catch (JsonException)
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus("The image API returned an invalid image response.")); }
+        catch (InvalidDataException error)
+        { throw new InvalidDataException(DirectImageHttp.WithChargeStatus(error.Message)); }
     }
 
     private static string? FindExecutable(string command, string selectedPath)

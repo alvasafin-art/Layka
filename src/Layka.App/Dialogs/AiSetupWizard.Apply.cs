@@ -77,23 +77,29 @@ internal sealed partial class AiSetupWizard
     private long RequiredBytes => MissingBytes(Selection.Concat(tools)) +
         (source == "comfy" && comfy == "install" ? (Package(Device)?.Size ?? 0) * 4 + DownloadBytes(PortablePlan) : 0);
 
-    private bool MayNeedExtraRuntime => tools.Contains(Geometry) && MoGeDepth.RequiresGeometryRuntime(DepthChoice) ||
-        tools.Contains(Light) && lightChoice > 0;
+    private bool NeedsGeometry => tools.Contains(Geometry) && MoGeDepth.RequiresGeometryRuntime(DepthChoice) &&
+        !PanoramaSetup.Runtime(destination, DepthChoice).IsAvailable;
+    private bool NeedsNormals => tools.Contains(Light) && lightChoice > 0 &&
+        !MarigoldNormals.IsInstalled(AiStorage.Root, destination.UseSelectionGpu, PanoramaSetup.LightBackend(destination), PanoramaSetup.LightPython(destination));
+    private bool MayNeedExtraRuntime => demo ? tools.Contains(Geometry) || tools.Contains(Light) : NeedsGeometry || NeedsNormals;
+
+    private long ServerBytes => (ManagedComfy.Installation == null ? Package(Device)?.Size ?? 0 : 0) + DownloadBytes(PortablePlan);
 
     private static long FreeBytes => new DriveInfo(Path.GetPathRoot(AiStorage.Root)!).AvailableFreeSpace;
 
-    private async Task InstallServer(IProgress<TransferProgress> observer, CancellationToken cancel)
+    private async Task InstallServer(IProgress<TransferProgress> observer, InstallProgress plan, CancellationToken cancel)
     {
         var package = Package(Device) ?? throw new PlatformNotSupportedException();
         if (!ManagedComfy.IsRunning) ManagedComfy.CheckPortAvailable(8188);
-        await ManagedComfy.InstallAsync(package, observer, cancel);
+        if (ManagedComfy.Installation == null) await ManagedComfy.InstallAsync(package, plan.Next(package.Size), cancel);
         var installation = ManagedComfy.Installation ?? throw new IOException("ComfyUI was not installed.");
         foreach (var (slot, file) in PortablePlan.DistinctBy(item => item.File))
         {
             var model = ComfyModelInstallation.KnownDownload(slot, file)
                 ?? throw new IOException("No verified download for " + file);
-            observer.Report(new("Downloading the ComfyUI model… · " + file));
-            await ComfyModelInstallation.InstallLocalAsync(installation, slot, model, observer, cancel, readToken);
+            var part = plan.Next(ComfyModelInstallation.Weights[file].Bytes);
+            part.Report(new("Downloading the ComfyUI model… · " + file));
+            await ComfyModelInstallation.InstallLocalAsync(installation, slot, model, part, cancel, readToken);
         }
         cancel.ThrowIfCancellationRequested();
         observer.Report(new("ComfyUI is starting…"));
@@ -320,7 +326,7 @@ internal sealed partial class AiSetupWizard
             if (SettingsTransfer.IsBusy)
                 throw new InvalidOperationException(T("Дождитесь завершения загрузки.", "Wait for the current download to finish."));
             if (RequiredBytes > 0 && RequiredBytes > FreeBytes)
-                throw new IOException(T("Недостаточно места. Требуется ", "Not enough disk space. Required ") + Size(RequiredBytes));
+                throw new IOException(T("Недостаточно места. Освободите ещё ", "Not enough disk space. Free another ") + Size(Math.Max(0, RequiredBytes - FreeBytes)) + " · " + Path.GetPathRoot(AiStorage.Root));
             if (removals.Count > 0 && !await Prompts.Confirm(wizard, T("Удалить установленные модели?", "Remove installed models?"),
                 T("После установки будут удалены выбранные файлы. Общие компоненты сохранятся.", "Selected files will be removed after installation. Shared files will be kept.") +
                 "\n" + string.Join("\n", removals), Locale.T("Delete"))) return;
@@ -538,33 +544,38 @@ internal sealed partial class AiSetupWizard
             var groups = SelectedGroups.ToArray();
             var present = groups.SelectMany(g => g.Files.Append(g.Compatible)).OfType<OnnxModel>().Distinct()
                 .Where(file => file.Verify()).ToHashSet();
-            var files = groups.SelectMany(group => group.MissingFiles(present)).Distinct().ToArray();
+            var files = groups.SelectMany(group => group.MissingFiles(present)).DistinctBy(file => file.Sha256).ToArray();
             var sum = files.Sum(file => file.Bytes);
-            long completed = 0;
+            var geometry = NeedsGeometry;
+            var normals = NeedsNormals;
+            var count = files.Length + (geometry ? 1 : 0) + (normals ? 1 : 0) +
+                (install ? PortablePlan.DistinctBy(item => item.File).Count() + (ManagedComfy.Installation == null ? 1 : 0) : 0);
+            var plan = new InstallProgress(observer, sum + (install ? ServerBytes : 0), count);
             foreach (var file in files)
             {
                 cancel.ThrowIfCancellationRequested();
                 var stage = "Downloading model… · " + file.Name;
-                observer.Report(new(stage, completed, sum));
-                await LocalModelStore.DownloadAsync(file, TransferProgress.CountBytes(observer, stage, sum, completed), cancel);
+                var part = plan.Next(file.Bytes);
+                part.Report(new(stage));
+                await LocalModelStore.DownloadAsync(file, TransferProgress.CountBytes(part, stage, file.Bytes), cancel);
                 File.Delete(BuiltInModels.RemovalMarker(file));
-                completed += file.Bytes;
             }
-            if (tools.Contains(Geometry) && MoGeDepth.RequiresGeometryRuntime(DepthChoice) && !PanoramaSetup.Runtime(destination, DepthChoice).IsAvailable)
+            if (geometry)
             {
                 var backend = PanoramaSetup.DepthBackend(destination, DepthChoice);
                 if (backend == GeometryBackend.Vulkan) backend = GeometryBackend.Cpu;
+                var part = plan.Next(null);
                 if (await LocalPython.ResolveAsync(destination, backend, cancel) == null)
-                    await LocalGeometryRuntime.InstallAsync(AiStorage.Root, backend, cancel, observer);
+                    await LocalGeometryRuntime.InstallAsync(AiStorage.Root, backend, cancel, part);
             }
-            if (tools.Contains(Light) && lightChoice > 0)
+            if (normals)
             {
                 var backend = PanoramaSetup.LightBackend(destination);
-                if (!MarigoldNormals.IsInstalled(AiStorage.Root, destination.UseSelectionGpu, backend, PanoramaSetup.LightPython(destination)) &&
-                    await LocalPython.ResolveAsync(destination, backend, cancel, marigold: true) == null)
-                    await MarigoldNormals.InstallAsync(AiStorage.Root, destination.UseSelectionGpu, cancel, backend, observer);
+                var part = plan.Next(null);
+                if (await LocalPython.ResolveAsync(destination, backend, cancel, marigold: true) == null)
+                    await MarigoldNormals.InstallAsync(AiStorage.Root, destination.UseSelectionGpu, cancel, backend, part);
             }
-            if (install) await InstallServer(observer, cancel);
+            if (install) await InstallServer(observer, plan, cancel);
             if (OnnxModels.UserDirectory != null && OnnxModels.Directory == OnnxModels.UserDirectory)
                 foreach (var file in RemovalPlan())
                 {
