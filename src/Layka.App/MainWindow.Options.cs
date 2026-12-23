@@ -264,6 +264,26 @@ public sealed partial class MainWindow
         toolActions.IsVisible = toolActions.Children.Any(c => c.IsVisible);
     }
 
+    private void BuildCutoutActions()
+    {
+        var cancel = Flat("Cancel", () =>
+        {
+            if (!removingBackground && session is { CanCancelBackgroundRemoval: true } target) target.Undo();
+        });
+        cancel.Name = "CancelBackgroundRemoval";
+        var refine = Ui.TextButton("Refine cutout edges", () => _ = RunRemoveBackground(refine: true), accent: true);
+        refine.Name = "RefineCutoutEdges";
+        cutoutActions.Children.AddRange([cancel, refine]);
+        cutoutActions.IsVisible = false;
+    }
+
+    private void RefreshCutoutActions()
+    {
+        cutoutActions.IsVisible = session?.CanCancelBackgroundRemoval == true && HasStandardOptions &&
+            !editingFilterProperties && !canvas.HasCrop;
+        cutoutActions.IsEnabled = !removingBackground;
+    }
+
     private void InstallToolOptions(Control? control)
     {
         CloseExtraOptions();

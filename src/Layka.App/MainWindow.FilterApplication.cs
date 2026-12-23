@@ -12,17 +12,22 @@ public sealed partial class MainWindow
     private bool lastFilterSmart;
     private bool removingBackground;
     private bool CanRemoveBackground() => !removingBackground && session?.CanRemoveBackground == true;
+    private bool CanRefineCutout() => !removingBackground && session?.CanRefineCutout == true;
 
-    private async Task RunRemoveBackground()
+    private async Task RunRemoveBackground(bool refine = false)
     {
-        if (!CanRemoveBackground() || session is not { } target) return;
+        if (session is not { } target || !(refine ? CanRefineCutout() : CanRemoveBackground())) return;
         removingBackground = true;
+        RefreshCutoutActions();
         try
         {
             var current = CaptureLocalModelTarget(target);
-            if (!await EnsureBuiltInModels([Layka.Vision.LocalSelectionModels.Openings]) || !current()) return;
-            if (await ProgressWindow.Run(this, "Removing background…",
-                    token => target.RemoveBackgroundAsync(token, () => session == target && sessions.Contains(target))))
+            var model = refine ? Layka.Vision.LocalSelectionModels.Matting : Layka.Vision.LocalSelectionModels.Openings;
+            if (!await EnsureBuiltInModels([model]) || !current()) return;
+            bool CanApply() => session == target && sessions.Contains(target);
+            if (refine)
+                await ProgressWindow.Run(this, "Refining cutout edges…", token => target.RefineCutoutAsync(token, CanApply));
+            else if (await ProgressWindow.Run(this, "Removing background…", token => target.RemoveBackgroundAsync(token, CanApply)))
             {
                 lastFilter = FilterSettings.Defaults(FilterKind.RemoveBackground, 0);
                 lastFilterSmart = false;

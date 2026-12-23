@@ -229,6 +229,8 @@ public sealed partial class MainWindow
             }
 
             return [.. layeredFilters.Select(Entry), Line(), .. otherSharedFilters.Select(Entry),
+                Item("Refine cutout edges", () => _ = RunRemoveBackground(refine: true), enabled: CanRefineCutout,
+                    unavailableReason: "Remove the background on this layer first."),
                 Line(), .. laykaFilters.Select(Entry)];
         }
 

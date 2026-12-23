@@ -82,19 +82,54 @@ public static class ObjectSelection
     }
 
     /// <summary>The 4-connected run of set mask pixels around a seed, as a new mask.</summary>
-    internal static unsafe SKBitmap ConnectedPiece(SKBitmap mask, int seedX, int seedY, byte threshold = 128, CancellationToken cancellation = default)
+    internal static SKBitmap ConnectedPiece(SKBitmap mask, int seedX, int seedY, byte threshold = 128, CancellationToken cancellation = default)
+    {
+        var result = Pixels.NewMask(mask.Width, mask.Height);
+        try
+        {
+            Flood(mask, result, seedX, seedY, threshold, cancellation);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
+    // An instance can be split by an occluder. Reconstruct complete predicted components
+    // intersecting the clicked part's extent, without bridging the occluder or growing
+    // that extent recursively into neighbouring instances.
+    internal static SKBitmap? PromptedInstance(SKBitmap mask, SKPointI point, CancellationToken cancellation)
+    {
+        if (mask.GetPixel(point.X, point.Y).Alpha < 128) return null;
+        var result = ConnectedPiece(mask, point.X, point.Y, cancellation: cancellation);
+        try
+        {
+            var extent = SelectionMask.Bounds(result);
+            var src = mask.GetPixelSpan();
+            var dst = result.GetPixelSpan();
+            for (var y = extent.Top; y < extent.Bottom; y++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                for (var x = extent.Left; x < extent.Right; x++)
+                    if (src[y * mask.RowBytes + x] >= 128 && dst[y * result.RowBytes + x] == 0)
+                        Flood(mask, result, x, y, 128, cancellation);
+            }
+            Pixels.Invalidate(result);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
+    private static unsafe void Flood(SKBitmap mask, SKBitmap result, int seedX, int seedY, byte threshold, CancellationToken cancellation)
     {
         int width = mask.Width, height = mask.Height;
-        var result = Pixels.NewMask(width, height);
         byte* src = (byte*)mask.GetPixels(), dst = (byte*)result.GetPixels();
         int srcStride = mask.RowBytes, dstStride = result.RowBytes;
         bool Set(int px, int py) => src[(long)py * srcStride + px] >= threshold;
-        if (!Set(seedX, seedY)) return result;
+        if (!Set(seedX, seedY)) return;
         var stack = new Stack<(int X, int Y)>();
         stack.Push((seedX, seedY));
         while (stack.Count > 0)
         {
-            if (cancellation.IsCancellationRequested) { result.Dispose(); cancellation.ThrowIfCancellationRequested(); }
+            cancellation.ThrowIfCancellationRequested();
             var (x, y) = stack.Pop();
             var d = dst + (long)y * dstStride;
             if (d[x] != 0 || !Set(x, y)) continue;
@@ -115,7 +150,6 @@ public static class ObjectSelection
                 }
             }
         }
-        return result;
     }
 
     private static unsafe void RemoveTransparent(SKBitmap source, SKBitmap mask)
