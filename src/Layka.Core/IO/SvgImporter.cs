@@ -4,18 +4,16 @@ using SkiaSharp;
 namespace Layka.IO;
 
 /// <summary>
-/// SVG files, drawn once into pixels by ImageMagick's SVG renderer (librsvg in every build that carries one). Skia
-/// has no SVG parser of its own, so this is the same road HEIC and TIFF take. What comes in is an ordinary image
-/// layer: it does not stay vector.
+/// Imports SVG artwork as editable layers. ImageMagick supplies the appearance of unsupported drawings.
 /// </summary>
 public static partial class SvgImporter
 {
     public static readonly string[] Extensions = [".svg"];
 
-    public static Document LoadSmartObject(string path, out bool rasterFallback, long budget)
+    public static Document LoadSmartObject(string path, out bool rasterFallback, long budget, SKSizeI? fitting = null)
     {
         using (var stream = File.OpenRead(path))
-            if (ReadVectors(stream, budget) is { } vector)
+            if (ReadVectors(stream, budget, fitting) is { } vector)
             {
                 rasterFallback = false;
                 return vector;

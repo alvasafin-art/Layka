@@ -2,7 +2,7 @@
 
 ## Opening
 
-File > Open (Ctrl+O) opens one or more files. Each project opens in its own tab. Each image becomes a new, unsaved document with a single layer named after the file. A file that is already open just becomes the active tab. File > Open Recent lists the last twelve files you opened or saved.
+File > Open (Ctrl+O) opens one or more files. Each project opens in its own tab. Each raster image becomes a new, unsaved document with a single layer named after the file. A file that is already open just becomes the active tab. File > Open Recent lists the last twelve files you opened or saved.
 
 Files can also be dropped onto the window. Dropped projects open in tabs. Dropped images are placed as layers into the document you are working on, centered where you dropped them if that is inside the canvas; with no document open, or when projects are dropped at the same time, images open as documents instead.
 
@@ -10,7 +10,7 @@ Files can also be dropped onto the window. Dropped projects open in tabs. Droppe
 
 - **Layka projects**: `.lk` files, with all their layers.
 - **Images**: PNG, JPEG, WebP, BMP, GIF and ICO, plus HEIC, HEIF, AVIF and TIFF when ImageMagick is available. The orientation stored by a camera is honoured.
-- **SVG**: drawn at the size the file declares. The result is pixels; it does not stay a vector drawing.
+- **SVG** opens at the declared size with editable paths, groups, simple text and linear gradients. Select a shape and use the Pen tool to edit its nodes. Embedded bitmap images stay raster layers. Save as a Layka project to keep edits. When an SVG uses unsupported features such as filters or masks, Layka warns you and uses ImageMagick to preserve its appearance in a smart object. For source files up to 8 MiB, use Save Original SVG to retrieve the embedded file.
 - **Photoshop**: `.psd` and `.psb` files, 8-bit or 16-bit RGB; 16-bit channels are converted to the editor's 8-bit channels with a report. See [Photoshop files](#photoshop-files).
 - **Camera RAW**: DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF and most other RAW formats, when ImageMagick is available. See [Camera RAW files](#camera-raw-files).
 
@@ -18,7 +18,7 @@ A single image or layer can be up to 30,000 pixels on a side and 200 megapixels.
 
 ## Placing
 
-File > Place Images as Layers adds image files to the current document as layers, scaled down to fit the canvas if they are larger and centered, and switches to the Move tool so you can position them. An SVG placed this way is drawn to fit the canvas, so a small icon comes in sharp rather than enlarged. A Photoshop file placed into a document arrives as a folder named after the file, with its layers inside.
+File > Place Images as Layers adds image files to the current document as layers, scaled down to fit the canvas if they are larger and centered, and switches to the Move tool so you can position them. Layka fits an SVG to the canvas using its full viewport, including transparent margins. A single shape stays directly editable. Multiple elements arrive in a group and can be undone together. A Photoshop file placed into a document arrives as a folder named after the file, with its layers inside.
 
 ## Saving
 

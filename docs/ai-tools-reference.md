@@ -30,7 +30,7 @@ Most tools take a `document` parameter: the tab number as `list_documents` repor
 
 **new_layer**: adds an empty, transparent layer the size of the canvas above the active layer and makes it active. Parameters: `name`, left out for the next free "Layer n".
 
-**place_image**: places an image file as a layer above the active one. PNG, JPEG, WebP, BMP, GIF, SVG, and HEIC, AVIF or TIFF when ImageMagick is available. Parameters: `path`; `x` and `y` for the center of the image, left out to center it on the canvas; `fit`, true by default, scales the image down to fit the canvas but never up; `scale` multiplies the placed size, so 0.5 places it at half the size it would otherwise get.
+**place_image** places an image above the active layer. Supported formats include PNG, JPEG, WebP, BMP, GIF and SVG, plus HEIC, AVIF or TIFF when ImageMagick is available. Supported SVG elements become editable layers. Provide `path` and optionally `x` and `y` for the center of the image. With `fit` enabled by default, Layka fits SVG artwork to the canvas and scales down oversized raster images. Set `fit` to false for the declared size. The `scale` parameter multiplies the placed size, so 0.5 places it at half the size it would otherwise get.
 
 **select_layer**: makes a layer the active one. Parameters: `layer`.
 

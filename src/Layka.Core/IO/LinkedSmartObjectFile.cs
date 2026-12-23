@@ -74,9 +74,10 @@ public sealed class LinkedSmartObjectFile : IDisposable
             var import = mergedAppearance ? PsdImport.LoadAppearance(path, budget, preserveProfile: true) : PsdImport.Load(path, budget, preserveProfile: true);
             document = import.ToDocument(); conversions = import.Conversions;
         }
+        else if (SvgImporter.IsSvg(path)) document = SvgImporter.LoadSmartObject(path, out _, budget);
         else
         {
-            var pixels = SvgImporter.IsSvg(path) ? SvgImporter.Render(path) : ImageFiles.Load(path, preserveProfile: true);
+            var pixels = ImageFiles.Load(path, preserveProfile: true);
             document = new(pixels.Width, pixels.Height) { Depth = Pixels.DepthOf(pixels), Profile = Pixels.ProfileOf(pixels) };
             document.InsertAboveActive(Layer.Raster(Path.GetFileNameWithoutExtension(path), pixels));
         }

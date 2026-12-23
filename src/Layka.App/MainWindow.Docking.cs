@@ -13,7 +13,7 @@ namespace Layka.App;
 public sealed partial class MainWindow
 {
     private readonly Grid workspaceGrid = new();
-    private readonly Border toolSurface = new() { Background = Palette.Panel };
+    private readonly Border toolSurface = new() { Name = "EditorTools", Background = Palette.Panel };
     private Control toolChrome = null!;
     private readonly ScrollViewer propertiesView = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private Action? cancelDockDrag;
