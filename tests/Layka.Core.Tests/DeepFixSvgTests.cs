@@ -1,4 +1,5 @@
 using System.Text;
+using Layka.Editing;
 using Layka.IO;
 using Layka.Model;
 using Layka.Rendering;
@@ -8,6 +9,80 @@ namespace Layka.Core.Tests;
 
 public class DeepFixSvgTests
 {
+    [Fact]
+    public void Icon_strokes_and_class_paints_remain_editable_after_placing_and_reopening()
+    {
+        using var svg = new MemoryStream(Encoding.UTF8.GetBytes("""
+            <svg width="100%" height="100%" viewBox="0 0 24 24" color="#114477">
+              <style>/* artwork */ .st0,.st1 { fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round }</style>
+              <g id="icon" transform="translate(2 1)">
+                <path id="outline" class="st0" stroke-linecap="round" d="M2 10 L8 16 L18 6"/>
+                <rect id="dot" class="st1" style="fill:rgb(255, 0, 0);stroke:none;" x="9" y="4" width="2" height="2"/>
+              </g>
+              <circle cx="12" cy="21" r="1" fill="#009944"/>
+            </svg>
+            """));
+        var artwork = Assert.IsType<Document>(SvgImporter.ReadVectors(svg, 1000000, new SKSizeI(240, 300)));
+        var session = EditorSession.NewCanvas(600, 500);
+        var root = session.PlaceSvg(artwork, "Check", new SKPoint(200, 150));
+        Assert.True(root.IsGroup);
+        Assert.Equal("icon", root.Children[0].Name);
+        var outline = root.Children[0].Children[0];
+        Assert.Equal(StrokeJoin.Round, outline.Shape!.StrokeOptions!.Join);
+        Assert.Equal(StrokeCap.Round, outline.Shape.StrokeOptions.Cap);
+        Assert.Equal(20, outline.Shape.StrokeWidth);
+        using var frame = DocumentRenderer.Flatten(session.Document);
+        Assert.Equal(new SKColor(0x11, 0x44, 0x77), frame.GetPixel(180, 200));
+        Assert.Equal(SKColors.Red, frame.GetPixel(200, 90));
+        var path = EditorSession.EditableShapePath(outline)!;
+        var nodes = path.Nodes.ToArray();
+        nodes[1] = BezierNode.Corner(.5, .45);
+        session.Begin("Edit path");
+        session.PreviewVectorPath(outline, path with { Nodes = nodes }, mask: false);
+        session.CommitPathPreview();
+        using var data = new MemoryStream();
+        ProjectFile.Write(session.Document, data);
+        data.Position = 0;
+        var loaded = ProjectFile.Read(data);
+        var edited = loaded.AllLayers().Single(l => l.Name == "outline");
+        Assert.Equal(.45, edited.Shape!.Path!.Nodes[1].Y, 5);
+        Assert.Equal(StrokeJoin.Round, edited.Shape.StrokeOptions!.Join);
+        Assert.Equal(3, loaded.AllLayers().Count(l => l.Shape?.Path != null));
+        session.Undo();
+        session.Undo();
+        Assert.Single(session.Document.Layers);
+    }
+
+    [Fact]
+    public void Linked_svg_uses_the_vector_reader_and_preserves_gradient_stops()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"layka-{Guid.NewGuid():N}.svg");
+        try
+        {
+            File.WriteAllText(path, """
+                <svg xmlns="http://www.w3.org/2000/svg" width="72pt" height="36pt" viewBox="0 0 24 12">
+                  <defs><linearGradient id="shade"><stop style="stop-color:red"/><stop offset="1" style="stop-color:blue"/></linearGradient></defs>
+                  <rect width="24" height="12" fill="url(#shade)"/>
+                </svg>
+                """);
+            using var linked = LinkedSmartObjectFile.Load(path);
+            Assert.Equal((96, 48), (linked.Document.Width, linked.Document.Height));
+            var shape = Assert.Single(linked.Document.Layers).Shape;
+            Assert.NotNull(shape?.FillGradient);
+            Assert.NotNull(shape.Path);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Unsupported_appearance_is_not_silently_dropped_and_scaled_layers_obey_the_budget()
+    {
+        using var filter = new MemoryStream("<svg viewBox='0 0 16 16'><rect width='16' height='16' filter='url(#blur)'/></svg>"u8.ToArray());
+        Assert.Null(SvgImporter.ReadVectors(filter));
+        using var large = new MemoryStream("<svg viewBox='0 0 16 16'><rect width='16' height='16'/></svg>"u8.ToArray());
+        Assert.Throws<InvalidDataException>(() => SvgImporter.ReadVectors(large, 30000, new SKSizeI(160, 160)));
+    }
+
     private static Document Import(string shape)
     {
         using var source = new MemoryStream(Encoding.UTF8.GetBytes(

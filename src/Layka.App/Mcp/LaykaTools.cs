@@ -133,18 +133,44 @@ public sealed partial class LaykaTools(MainWindow window, EditorSession? automat
         [Description("Absolute path of the image file")] string path,
         [Description("Canvas x of the image's center; leave both out to center it on the canvas")] double? x = null,
         [Description("Canvas y of the image's center")] double? y = null,
-        [Description("Scale the image down to fit the canvas (never up)")] bool fit = true,
+        [Description("Fit SVG artwork to the canvas, or scale oversized raster images down to fit")] bool fit = true,
         [Description("Multiplies the placed size: 0.5 places it at half the size it would otherwise get")] double scale = 1,
         int? document = null)
     {
         if (!File.Exists(path)) throw new McpException($"There is no file at {path}.");
         if (PsdImport.IsPsd(path) || RawImporter.IsRaw(path)) throw new McpException("Photoshop and camera RAW files need a dialog; open them from the File menu.");
         if (scale is <= 0 or > 16 || double.IsNaN(scale)) throw new McpException("scale must be above 0 and at most 16.");
-        var (canvas, budget) = await OnUi(() => { var s = Editable(document); return (new SKSizeI(s.Document.Width, s.Document.Height), DocumentLimits.DocumentPixelBudget - s.Document.RasterPixels()); });
+        var (target, canvas, budget) = await OnUi(() =>
+        {
+            var s = Editable(document);
+            return (s, new SKSizeI(s.Document.Width, s.Document.Height), DocumentLimits.DocumentPixelBudget - s.Document.RasterPixels());
+        });
         // Decoding is the slow part and needs no document, so it runs off the UI thread, as the window's own import does.
-        // An SVG is drawn at the size it will be placed at, so a scaled one is as sharp as a full-size one.
+        var svg = SvgImporter.IsSvg(path);
+        var center = x is { } cx && y is { } cy ? new SKPoint((float)cx, (float)cy) : (SKPoint?)null;
+        if (svg)
+        {
+            var artwork = await Task.Run(() =>
+            {
+                using var stream = File.OpenRead(path);
+                return SvgImporter.ReadVectors(stream, budget, fit ? canvas : null, scale);
+            });
+            if (artwork != null)
+            {
+                try
+                {
+                    return await OnUi(() =>
+                    {
+                        if (Editable(document) != target) throw new McpException("The target document changed while the SVG was loading.");
+                        var layer = target.PlaceSvg(artwork, Path.GetFileNameWithoutExtension(path), center);
+                        return $"Placed \"{layer.Name}\" ({artwork.Width}×{artwork.Height} px) as editable SVG layers, now active.";
+                    });
+                }
+                catch { foreach (var layer in artwork.AllLayers()) layer.Pixels?.Dispose(); throw; }
+            }
+        }
         var svgFit = new SKSizeI(Math.Max(1, (int)Math.Round(canvas.Width * Math.Min(scale, 1))), Math.Max(1, (int)Math.Round(canvas.Height * Math.Min(scale, 1))));
-        var pixels = await Task.Run(() => SvgImporter.IsSvg(path) ? SvgImporter.Render(path, svgFit, budget) : ImageFiles.Load(path, preserveProfile: true));
+        var pixels = await Task.Run(() => svg ? SvgImporter.Render(path, fit ? svgFit : null, budget) : ImageFiles.Load(path, preserveProfile: true));
         if (((long)pixels.ByteCount + 3) / 4 > budget)
         {
             pixels.Dispose();
@@ -153,9 +179,8 @@ public sealed partial class LaykaTools(MainWindow window, EditorSession? automat
         return await OnUi(() =>
         {
             var s = Editable(document);
-            var center = x is { } cx && y is { } cy ? new SKPoint((float)cx, (float)cy) : (SKPoint?)null;
             // The SVG was already drawn at the scaled size; scaling it again would shrink it twice.
-            var layer = s.AddImageLayer(Path.GetFileNameWithoutExtension(path), pixels, center, fit, SvgImporter.IsSvg(path) && scale <= 1 ? 1 : scale);
+            var layer = s.AddImageLayer(Path.GetFileNameWithoutExtension(path), pixels, center, fit, svg && fit && scale <= 1 ? 1 : scale);
             var b = layer.Bounds;
             return $"Placed \"{layer.Name}\" ({pixels.Width}×{pixels.Height} px) as a layer at {b.Left:0},{b.Top:0} size {b.Width:0}×{b.Height:0}, now active.";
         });

@@ -1002,20 +1002,22 @@ public sealed partial class MainWindow
         }
         else if (SvgImporter.IsSvg(path))
         {
-            var (contents, fallback) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
+            var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
             var name = Path.GetFileNameWithoutExtension(path);
-            var document = new Document(contents.Width, contents.Height);
-            try
+            var document = contents;
+            if (original != null)
             {
-                var source = SmartObjectSource.Create(contents);
+                document = new Document(contents.Width, contents.Height);
+                SmartObjectSource source;
+                try { source = SmartObjectSource.Create(contents, originalSvg: original); }
+                catch { DiscardPdfPage(contents); throw; }
                 var layer = Layer.Raster(name, source.Preview);
                 layer.SmartObject = source;
                 document.Layers.Add(layer);
                 document.SetActive(layer.Id);
             }
-            catch { DiscardPdfPage(contents); throw; }
             AddSession(opened = new EditorSession(document) { SuggestedName = name });
-            if (fallback) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+            if (original != null) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
         }
         else
         {
@@ -1095,10 +1097,18 @@ public sealed partial class MainWindow
         }
     }
 
-    private static (Document Contents, bool Fallback) ReadSvgObject(string path, long budget)
+    private static (Document Contents, byte[]? Original) ReadSvgObject(string path, long budget, SKSizeI? fitting = null)
     {
-        var document = SvgImporter.LoadSmartObject(path, out var fallback, budget);
-        return (document, fallback);
+        using var stable = File.OpenRead(path);
+        var document = SvgImporter.LoadSmartObject(path, out var fallback, budget, fitting);
+        if (!fallback) return (document, null);
+        try
+        {
+            var original = stable.Length <= SmartObjectSource.MaxOriginalSvgBytes ? new byte[stable.Length] : [];
+            stable.ReadExactly(original);
+            return (document, original);
+        }
+        catch { DiscardPdfPage(document); throw; }
     }
 
     private async Task PlaceImages()
@@ -1145,11 +1155,16 @@ public sealed partial class MainWindow
                 {
                     var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
                     var revision = target.Revision;
-                    var (contents, fallback) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget)));
+                    var fitting = new SKSizeI(target.Document.Width, target.Document.Height);
+                    var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget, fitting)));
                     if (target != session || target.Revision != revision) { DiscardPdfPage(contents); continue; }
-                    try { target.PlaceSmartObject(contents, name, center: at, enlargeToFit: !fallback); }
+                    try
+                    {
+                        if (original == null) target.PlaceSvg(contents, name, at);
+                        else target.PlaceSmartObject(contents, name, center: at, originalSvg: original);
+                    }
                     catch { DiscardPdfPage(contents); throw; }
-                    if (fallback) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+                    if (original != null) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
                 }
                 else
                 {
@@ -1655,14 +1670,19 @@ public sealed partial class MainWindow
         if (kind == PasteKind.Normal && !target.IsEditingAlphaChannel && !target.IsEditingComponent && !target.IsEditingMask)
         {
             var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
-            if (await ExternalClipboardArtwork(budget) is { } artwork)
+            if (await ExternalClipboardArtwork(budget) is { } clipboardArtwork)
             {
+                var (artwork, isSvg) = clipboardArtwork;
                 if (session != target || target.Revision != revision || token != copyToken || canvas.IsDragging || target.IsInteracting)
                 {
                     DiscardPdfPage(artwork);
                     return;
                 }
-                try { target.PlaceSmartObject(artwork, "Pasted Artwork", fit: false); }
+                try
+                {
+                    if (isSvg) target.PlaceSvg(artwork, "Pasted Artwork");
+                    else target.PlaceSmartObject(artwork, "Pasted Artwork", fit: false);
+                }
                 catch (Exception error) { DiscardPdfPage(artwork); ShowProblem(error.Message); return; }
                 SelectTool(Tool.Move);
                 return;
