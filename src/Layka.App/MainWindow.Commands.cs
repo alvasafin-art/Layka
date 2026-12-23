@@ -429,8 +429,8 @@ public sealed partial class MainWindow
             Line(),
             Item("Support Development…", () => _ = SupportDevelopment(), needsDocument: false, viewOnly: true),
             Item("About Layka", () => _ = Prompts.Alert(this, "About Layka",
-            $"{AppInfo.Name} {AppInfo.Version}\n\n" + Locale.T("A layer-based image editor for compositing and retouching.") +
-            "\n\n© Dennis van der Stelt · © Wonder Assembly LLC · MIT"), needsDocument: false));
+                $"{AppInfo.Name} {AppInfo.Version}\n\nA layer-based image editor for compositing and retouching.\n\n" +
+                $"Created by {AppInfo.Author} · MIT"), needsDocument: false));
         BuildToolKeys();
         ApplyShortcutOverrides();
         return menu;

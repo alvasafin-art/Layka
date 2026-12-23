@@ -1,6 +1,6 @@
 # Layka
 
-Created and maintained by [alvasafin-art](https://github.com/alvasafin-art).
+Created and maintained by [Alexander Safin](https://github.com/alvasafin-art).
 
 Layka is a layer-based image editor for compositing and retouching. It keeps projects editable with layers, masks, artboards, nondestructive adjustments, and PSD interchange.
 
@@ -73,5 +73,11 @@ dotnet run --project src/Layka.App
 Run the test suite with `dotnet test Layka.slnx`. [Packaging and release instructions](https://github.com/alvasafin-art/Layka/blob/main/RELEASING.md)
 
 [User guide](https://github.com/alvasafin-art/Layka/tree/main/docs) · [Keyboard shortcuts](https://github.com/alvasafin-art/Layka/blob/main/docs/shortcuts.md) · [Changelog](https://github.com/alvasafin-art/Layka/blob/main/CHANGELOG.md) · [License](https://github.com/alvasafin-art/Layka/blob/main/LICENSE)
+
+## Credits and licenses
+
+Layka was originally based on [Composa](https://github.com/dvdstelt/Composa). It also draws on the macOS editor [Compositor](https://github.com/robbietilton/Compositor).
+
+See the [MIT license and upstream copyright notices](https://github.com/alvasafin-art/Layka/blob/main/LICENSE) and [third-party software notices](https://github.com/alvasafin-art/Layka/blob/main/packaging/THIRD-PARTY-NOTICES.txt).
 
 Built with Codex.
