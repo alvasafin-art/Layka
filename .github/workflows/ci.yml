@@ -141,7 +141,7 @@ jobs:
           # ONNX Runtime retains model arenas for the life of the host. Release
           # each before loading another model or exercising large RGB16 images.
           # Generate the complementary filter so new tests always run by default.
-          isolated=(LocalSelectionGeometryTests PreciseObjectSelectionTests SubjectModelTests PromptSegmentationTests SceneDepthTests ViewportOcclusionTests PyramidPatchTests LayerEffectsPerformanceTests)
+          isolated=(LocalSelectionGeometryTests PreciseObjectSelectionTests BackgroundMattingTests TrimapMattingTests SubjectModelTests PromptSegmentationTests SceneDepthTests ViewportOcclusionTests PyramidPatchTests LayerEffectsPerformanceTests)
           remaining=''
           result=0
           run_tests() {
@@ -152,6 +152,13 @@ jobs:
             pattern="Layka.Core.Tests.$suite."
             run_tests "FullyQualifiedName~$pattern"
             remaining="${remaining:+$remaining&}FullyQualifiedName!~$pattern"
+          done
+          # Keep model sessions out of the general-purpose Skia and high-depth tests.
+          # Each filter excludes only classes already run in a preceding host.
+          for family in HighPrecision Scene Viewport; do
+            pattern="Layka.Core.Tests.$family"
+            run_tests "$remaining&FullyQualifiedName~$pattern"
+            remaining="$remaining&FullyQualifiedName!~$pattern"
           done
           run_tests "$remaining"
           exit "$result"
