@@ -29,6 +29,7 @@ public sealed record SceneDepthControls
     public double BlurHighlights { get; init; } = .20;
     public double BlurHighlightThreshold { get; init; } = .75;
     public const int MaxLights = 8;
+    public SceneExposure Exposure { get; init; } = new();
     public SceneLightControls? Light { get; init; }
     public IReadOnlyList<SceneLightControls> AdditionalLights { get; init; } = [];
 
@@ -59,6 +60,7 @@ public sealed record SceneDepthControls
             Radius = Limit(Radius, 22, 0, 96), FogStart = Limit(FogStart, .3), Density = Limit(Density, 1.45, 0, 5),
             FogFalloff = Limit(FogFalloff, 1, .3, 3), FogDesaturation = Limit(FogDesaturation, .3),
             BlurHighlights = Limit(BlurHighlights, .2), BlurHighlightThreshold = Limit(BlurHighlightThreshold, .75, .5),
+            Exposure = Exposure?.Validated() ?? new(),
             FogColor = FogColor | 0xff000000, Light = Light?.Validated(),
             AdditionalLights = Light == null || lights.Length == 0 ? [] :
                 AdditionalLights != null && lights.SequenceEqual(AdditionalLights) ? AdditionalLights : lights

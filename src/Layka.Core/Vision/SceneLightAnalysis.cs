@@ -15,8 +15,8 @@ public static class SceneLightAnalysis
 
     public static bool UsesModel(MoGeMap map, SceneLightNormalModel model) => map.ModelSha256 == Fingerprint(model);
 
-    internal static string Fingerprint(SceneLightNormalModel model) => Convert.ToHexStringLower(SHA256.HashData(
-        Encoding.UTF8.GetBytes("scene-light-v1:" + RelativeLightDepth.Hash + ":" + SceneLightModels.Normal(model).Sha256)));
+    internal static string Fingerprint(SceneLightNormalModel model, int version = 3) => Convert.ToHexStringLower(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"scene-light-v{version}:" + RelativeLightDepth.Hash + ":" + SceneLightModels.Normal(model).Sha256)));
 
     public static string? Problem(SceneLightNormalModel model, string cache, bool preferGpu, GeometryBackend? backend = null, string? externalPython = null)
     {
@@ -35,13 +35,15 @@ public static class SceneLightAnalysis
         try
         {
             using var input = PrepareInput(photo);
-            var depth = await Task.Run(() => RelativeLightDepth.Analyze(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false);
+            var (grid, hasInfinity) = await Task.Run(() => RelativeLightDepth.Analyze(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false);
             var normal = model == SceneLightNormalModel.Metric3D
                 ? await Task.Run(() => MetricNormals(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false)
                 : await MarigoldNormals.Analyze(input, model, cache, preferGpu, cancellation, backend, externalPython).ConfigureAwait(false);
             Normalize(normal);
+            var (depth, validity) = SceneLightValidity.Analyze(input, grid, normal, hasInfinity, cancellation);
             return new MoGeMap(input.Width, input.Height, Math.Max(input.Width, input.Height) / (2 * MathF.Tan(MathF.PI / 6)), depth, normal)
             {
+                LightValidity = validity,
                 ModelSha256 = Fingerprint(model), SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness
             };
         }
