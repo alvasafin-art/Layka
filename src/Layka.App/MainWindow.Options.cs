@@ -461,6 +461,7 @@ public sealed partial class MainWindow
                 refreshOptions += () =>
                 {
                     size.Value = Math.Min(BrushSettings.MaxEditorDiameter, s.Brush.Size);
+                    hardness.IsEnabled = s.Brush.Tip == null || s.Tool is not (Tool.Brush or Tool.Eraser);
                     hardness.Value = s.Brush.Hardness * 100;
                     setOpacity?.Invoke(s.Brush.Opacity * 100);
                 };

@@ -92,7 +92,7 @@ public class BrushPresetUiTests
 
             var library = Open(window, out var flyout);
             var factory = Entries(library);
-            Assert.Equal(2, factory.Length);
+            Assert.Equal(BrushPresets.All.Count, factory.Length);
             Click(factory[1]);
             Dispatcher.UIThread.RunJobs();
             Assert.True(flyout.IsOpen);
@@ -122,10 +122,10 @@ public class BrushPresetUiTests
 
             library = Open(window, out flyout);
             var entries = Entries(library);
-            Assert.Equal(3, entries.Length);
+            Assert.Equal(factory.Length + 1, entries.Length);
             Click(entries[0]);
             Assert.Equal(BrushPresets.All[0].Settings, session.Brush);
-            Click(entries[2]);
+            Click(entries[^1]);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(saved, session.Brush);
             Assert.Equal(25, Roundness(library).Value);
@@ -161,7 +161,7 @@ public class BrushPresetUiTests
                 var restored = Entries(afterRestart);
                 Click(restored[1]);
                 Assert.Equal(BrushPresets.All[1].Settings, fresh.Brush);
-                Click(restored[2]);
+                Click(restored[^1]);
                 Assert.Equal(saved, fresh.Brush);
                 restoredFlyout.Hide();
 

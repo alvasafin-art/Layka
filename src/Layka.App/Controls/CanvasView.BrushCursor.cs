@@ -43,10 +43,10 @@ public sealed partial class CanvasView
     private BrushOutlineShape BrushOutline(EditorSession painting, float pressure)
     {
         var brush = painting.Brush;
-        var radius = (float)(brush.CursorRadius(pressure) * zoom);
+        var radius = (float)(brush.CursorRadius(pressure) * zoom * brush.TiltScale(painting.BrushInputSample));
         var shaped = painting.Tool is Tool.Brush or Tool.Eraser;
         return new BrushOutlineShape(radius, shaped ? (float)brush.TipRoundness : 1,
-            shaped ? (float)brush.TipAngle : 0, (float)Scaling);
+            shaped ? (float)painting.BrushAngle : 0, (float)Scaling);
     }
 
     private BrushOutlineShape? CurrentNativeBrushShape()

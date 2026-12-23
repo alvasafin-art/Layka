@@ -24,7 +24,14 @@ public sealed partial class MainWindow
         };
         flyout.Opening += (_, _) =>
         {
-            var spacing = Ui.SliderField("Spacing", target.Brush.Spacing * 100, 1, 100,
+            var original = target.Brush;
+            flyout.Closed += Persist;
+            void Persist(object? sender, EventArgs args)
+            {
+                flyout.Closed -= Persist;
+                if (target.Brush != original) RememberToolSettings();
+            }
+            var spacing = Ui.SliderField("Spacing", target.Brush.Spacing * 100, 1, 1000,
                 v => target.Brush = target.Brush with { Spacing = v / 100 }, width: 260, reset: BrushSettings.DefaultPaintSpacing * 100);
             var smoothing = Ui.SliderField("Smoothing", target.Brush.Smoothing, 0, 100,
                 v => target.Brush = target.Brush with { Smoothing = v }, width: 260);
@@ -35,7 +42,11 @@ public sealed partial class MainWindow
                 Width = 260, Spacing = 6,
                 Children =
                 {
-                    spacing, smoothing, Ui.Separator(false),
+                    spacing, smoothing,
+                    Ui.Combo(Enum.GetValues<BrushStabilizer>(), target.Brush.Stabilizer,
+                        m => m == BrushStabilizer.Adaptive ? "Adaptive" : "Pulled string",
+                        m => target.Brush = target.Brush with { Stabilizer = m }, 260),
+                    Ui.Separator(false),
                     Ui.Label(Locale.T("Dynamics"), Palette.Secondary, 11),
                     Ui.Switch("Pressure size", target.Brush.PressureSize, v => target.Brush = target.Brush with { PressureSize = v }),
                     Ui.Switch("Pressure flow", target.Brush.PressureFlow, v => target.Brush = target.Brush with { PressureFlow = v }),
@@ -43,7 +54,8 @@ public sealed partial class MainWindow
                     {
                         target.Brush = target.Brush with { FullCursor = v };
                         canvas.InvalidateBrushCursor();
-                    })
+                    }),
+                    Ui.TextButton("Brush studio…", () => { flyout.Hide(); _ = EditBrush(target); })
                 }
             };
         };
@@ -73,14 +85,10 @@ public sealed partial class MainWindow
             InvalidateVisual();
         }
 
-        private BrushSettings ForSample(BrushSettings settings) => new()
+        private BrushSettings ForSample(BrushSettings settings) => settings with
         {
             Size = Math.Clamp(settings.Size, 1, side - 4),
-            Hardness = settings.Hardness,
-            Flow = settings.Flow,
-            Opacity = settings.Opacity,
-            Roundness = settings.TipRoundness,
-            Angle = settings.TipAngle
+            Scatter = 0, SizeJitter = 0, RotationJitter = 0
         };
 
         public override void Render(DrawingContext context)
@@ -161,6 +169,39 @@ public sealed partial class MainWindow
             void Entry(BrushPreset preset, bool saved)
             {
                 var (entry, status) = BrushPresetRow(preset, saved);
+                if (saved)
+                {
+                    var rename = new MenuItem { Header = Locale.T("Rename…") };
+                    var delete = new MenuItem { Header = Locale.T("Delete…") };
+                    rename.Click += async (_, _) =>
+                    {
+                        flyout.Hide();
+                        var name = new TextBox { Text = preset.Name, Width = 250, MaxLength = 100 };
+                        var error = Ui.Label("", Palette.Secondary, 12);
+                        var dialog = new DialogWindow("Rename…", Ui.Column(6, name, error));
+                        dialog.ValidateAccept = () =>
+                        {
+                            var value = name.Text?.Trim();
+                            error.Text = string.IsNullOrEmpty(value) ? Locale.T("Enter a name") :
+                                custom.Keys.Any(k => k != preset.Name && k.Equals(value, StringComparison.OrdinalIgnoreCase))
+                                ? Locale.T("This name is already in use") : "";
+                            return error.Text.Length == 0;
+                        };
+                        if (!await dialog.Ask(this)) return;
+                        custom.Remove(preset.Name);
+                        custom[name.Text!.Trim()] = preset.Settings;
+                        settings.SaveInBackground();
+                    };
+                    delete.Click += async (_, _) =>
+                    {
+                        flyout.Hide();
+                        if (!await Prompts.Confirm(this, "Delete preset?", preset.Name, "Delete")) return;
+                        custom.Remove(preset.Name);
+                        settings.SaveInBackground();
+                    };
+                    var menu = new ContextMenu { Items = { rename, delete } };
+                    entry.ContextMenu = menu;
+                }
                 entry.Click += (_, _) =>
                 {
                     target.Brush = preset.Settings.ForEditor();
@@ -174,11 +215,33 @@ public sealed partial class MainWindow
                 list.Children.Add(entry);
             }
 
-            list.Children.Add(Ui.Label(Locale.T("Built-in presets"), Palette.Secondary, 11));
-            foreach (var preset in BrushPresets.All) Entry(preset, false);
-            if (custom.Count > 0) list.Children.Add(Ui.Label(Locale.T("My presets"), Palette.Secondary, 11));
-            foreach (var pair in custom.OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase))
-                Entry(new BrushPreset(pair.Key, pair.Value), true);
+            var search = new TextBox { PlaceholderText = Locale.T("Find a brush"), MaxLength = 100 };
+            var available = BrushPresets.All.Select(p => (Preset: p, Saved: false))
+                .Concat(custom.OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase)
+                    .Select(p => (new BrushPreset(p.Key, p.Value), true))).ToArray();
+            void Populate(int offset = 0)
+            {
+                if (offset == 0) { entries.Clear(); list.Children.Clear(); }
+                var matches = available.Where(p => (p.Item2 ? p.Item1.Name : Locale.T(p.Item1.Name))
+                    .Contains(search.Text?.Trim() ?? "", StringComparison.CurrentCultureIgnoreCase)).Skip(offset).Take(41).ToArray();
+                bool? group = null;
+                foreach (var (preset, saved) in matches.Take(40))
+                {
+                    if (group != saved)
+                        list.Children.Add(Ui.Label(Locale.T(saved ? "My presets" : "Built-in presets"), Palette.Secondary, 11));
+                    group = saved;
+                    Entry(preset, saved);
+                }
+                if (matches.Length > 40)
+                    list.Children.Add(Ui.TextButton("Show more", () =>
+                    {
+                        list.Children.RemoveAt(list.Children.Count - 1);
+                        Populate(offset + 40);
+                    }));
+                Refresh();
+            }
+            search.TextChanged += (_, _) => Populate();
+            Populate();
 
             BuildTipFields();
             refreshOpen = () =>
@@ -192,9 +255,11 @@ public sealed partial class MainWindow
             Refresh();
             var save = Ui.TextButton("Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target.Brush, eraser); });
             flyout.Content = Ui.Column(8, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold),
-                new ScrollViewer { Content = list, MaxHeight = 185 },
+                search, new ScrollViewer { Content = list, MaxHeight = 185 },
                 Ui.Separator(vertical: false), Ui.Label(Locale.T("Brush tip"), weight: FontWeight.SemiBold),
-                Ui.Row(10, preview, tipFields), save);
+                Ui.Row(10, preview, tipFields), save,
+                Ui.Row(6, Ui.TextButton("Brush studio…", () => { flyout.Hide(); _ = EditBrush(target); }),
+                    Ui.TextButton("Import…", () => { flyout.Hide(); _ = ImportBrushes(target); })));
             ((Control)flyout.Content).Width = 270;
         };
         flyout.Closed += (_, _) =>
@@ -252,7 +317,7 @@ public sealed partial class MainWindow
     {
         var selected = preset == current;
         button.Background = selected ? Palette.Selected : Brushes.Transparent;
-        status.Text = selected ? "✓" : $"{preset.Hardness:P0}";
+        status.Text = selected ? "✓" : preset.Tip != null ? $"{preset.Size:0} px" : $"{preset.Hardness:P0}";
     }
 
     private async Task SaveBrushPreset(BrushSettings brush, bool eraser)

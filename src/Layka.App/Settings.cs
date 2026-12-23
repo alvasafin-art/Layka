@@ -64,6 +64,7 @@ public sealed class Settings
     public int PromptSelectionRevision { get; set; } = 1;
     public string? ObjectSelectionComfyModel { get; set; }
     public Layka.Editing.ViewOptions View { get; set; } = new();
+    public double TabletPressure { get; set; } = 1;
     public BrushSettings Brush { get; set; } = BrushSettings.PaintDefaults;
     public bool BrushSpacingDefaultsUpdated { get; init; } = true;
     public bool SelectionSampleAllLayers { get; set; }
@@ -371,7 +372,11 @@ public sealed class Settings
         catch { return new Settings { StorageNotice = "Preferences could not be read. Using defaults.", recoveredPreferences = true }; }
     }
 
-    private static readonly JsonSerializerOptions PreferencesJson = new() { MaxDepth = 128, WriteIndented = true };
+    private static readonly JsonSerializerOptions PreferencesJson = new()
+    {
+        MaxDepth = 128, WriteIndented = true,
+        Converters = { new Layka.IO.BrushFile.MaskReference(BrushResources.Resolve) }
+    };
 
     internal Settings CopyPreferences() => FromJson(JsonSerializer.Serialize(this, PreferencesJson));
 

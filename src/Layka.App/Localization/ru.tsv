@@ -3822,3 +3822,57 @@ Change API URL	Изменить адрес API
 Custom API	Свой API
 Gemini-compatible	Совместимый с Gemini
 Service	Сервис
+Brush studio	Студия кистей
+Pen input	Перо
+Motion	Движение
+Test stroke	Пробный штрих
+Draw a stroke to compare settings.	Нарисуйте штрих и меняйте настройки.
+Example	Пример
+Minimum size	Мин. размер
+Size response	Отклик размера
+Flow response	Отклик подачи
+Pressure smoothing	Сглаживание нажима
+Size from tilt	Размер от наклона
+Pen sensitivity	Чувствительность пера
+Sensitivity applies to all brushes.	Чувствительность общая для всех кистей.
+Stabilizer	Стабилизация
+Pulled string	Натянутая нить
+Adaptive	Адаптивная
+Stroke direction	По движению
+Pen tilt	Наклон пера
+Barrel rotation	Вращение пера
+Scatter	Рассеивание
+Size jitter	Разброс размера
+Angle jitter	Разброс угла
+Grain depth	Глубина зерна
+Grain scale	Масштаб зерна
+Move with tip	Перемещать с кистью
+Load image…	Из файла…
+From selection	Из выделения
+From canvas	С холста
+Use alpha on load	При загрузке брать альфа-канал
+Unable to read this brush image.	Не удалось прочитать изображение кисти.
+Find a brush	Поиск кистей
+Show more	Показать ещё
+Export brush…	Экспорт кисти…
+Export set…	Экспорт набора…
+Import brushes	Импорт кистей
+Tip only	Только форма
+Basic settings	Основные параметры
+Brushes	Кисти
+Preview shows the first 40 brushes.	В списке показаны первые 40 кистей.
+ABR conversion is approximate. Textures, dual brushes and some dynamics are not transferred.	Кисти ABR могут выглядеть иначе. Текстуры, двойные кисти и часть динамики не переносятся.
+Skipped	Пропущено
+Unable to read this brush set. Check the format and file size.	Не удалось прочитать набор кистей. Проверьте формат и размер файла.
+Studio ink	Тушь
+Broad nib	Широкое перо
+Dry bristles	Сухая щетина
+Charcoal	Уголь
+Fine spray	Мелкие брызги
+Import…	Импорт…
+Image	Изображение
+Invalid or unsupported brush library.	Повреждённый или неподдерживаемый набор кистей.
+Pressure	Нажим
+Delete preset?	Удалить кисть?
+Rename…	Переименовать…
+Delete…	Удалить…
