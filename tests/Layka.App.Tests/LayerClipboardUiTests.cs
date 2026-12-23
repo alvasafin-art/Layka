@@ -129,7 +129,7 @@ public class LayerClipboardUiTests
     }
 
     [AvaloniaFact]
-    public async Task Windows_clipboard_pastes_svg_as_an_editable_object_and_copies_it_as_pdf_and_png()
+    public async Task Windows_clipboard_pastes_svg_as_an_editable_path_and_copies_it_as_pdf_and_png()
     {
         if (!OperatingSystem.IsWindows()) return;
         var window = new MainWindow { Width = 900, Height = 700 };
@@ -152,10 +152,13 @@ public class LayerClipboardUiTests
             window.SelectTool(Tool.Move);
             window.Canvas.Focus();
             Key(window, PhysicalKey.V);
-            await Until(() => session.ActiveLayer?.SmartObject != null);
+            await Until(() => session.ActiveLayer?.Shape?.Path != null);
             var pasted = session.ActiveLayer!;
-            Assert.NotNull(Assert.Single(pasted.SmartObject!.OpenDocument().Layers).Shape?.Path);
-            Assert.Equal((28, 18), (pasted.Pixels!.Width, pasted.Pixels.Height));
+            Assert.Null(pasted.SmartObject);
+            Assert.NotNull(EditorSession.EditableShapePath(pasted));
+            // The 28 × 18 SVG viewport is centered, including its asymmetric transparent margins.
+            Assert.Equal(SKColors.Red, session.Composite().GetPixel(68, 43));
+            Assert.Equal(SKColors.White, session.Composite().GetPixel(86, 43));
 
             Key(window, PhysicalKey.C);
             using var copied = await window.Clipboard.TryGetDataAsync();
