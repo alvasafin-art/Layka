@@ -15,6 +15,7 @@ internal sealed class BrushPad : Control
     private const int W = 360, H = 300;
     private readonly List<BrushSample> trace = [];
     private readonly SKBitmap paper = Pixels.NewColor(W, H);
+    private readonly SKBitmap swatches = Pixels.NewColor(W, H);
     private BrushSettings settings = BrushSettings.PaintDefaults;
     private double calibration = 1;
     private BrushStroke? live;
@@ -33,6 +34,12 @@ internal sealed class BrushPad : Control
         Height = H;
         ClipToBounds = true;
         paper.Erase(new SKColor(243, 243, 241));
+        swatches.Erase(new SKColor(243, 243, 241));
+        using var canvas = new SKCanvas(swatches);
+        using var paint = new SKPaint { Color = new SKColor(243, 173, 80) };
+        canvas.DrawRect(96, 0, 52, H, paint);
+        paint.Color = new SKColor(100, 179, 166);
+        canvas.DrawRect(210, 0, 52, H, paint);
         Demo();
     }
 
@@ -58,10 +65,11 @@ internal sealed class BrushPad : Control
     private static BrushSample Calibrate(BrushSample sample, double pressure) =>
         sample with { Pressure = (float)Math.Pow(sample.Pressure, pressure) };
 
-    private static BrushStroke Start(SKBitmap source, BrushSettings brush, BrushSample first, out BrushInput input)
+    private BrushStroke Start(BrushSettings brush, BrushSample first, out BrushInput input)
     {
         input = new(first);
-        var stroke = new BrushStroke(source, brush, BrushMode.Paint, new SKColor(37, 39, 43));
+        var wet = brush.Pickup > 0 || brush.Dilution > 0 || brush.Depletion > 0;
+        var stroke = new BrushStroke(wet ? swatches : paper, brush, BrushMode.Paint, wet ? new SKColor(53, 63, 160) : new SKColor(37, 39, 43));
         stroke.AddSample(input.Current);
         return stroke;
     }
@@ -88,7 +96,7 @@ internal sealed class BrushPad : Control
                 var pressure = calibration;
                 using var working = await Task.Run(() =>
                 {
-                    using var stroke = Start(paper, brush, Calibrate(path[0], pressure), out var input);
+                    using var stroke = Start(brush, Calibrate(path[0], pressure), out var input);
                     for (int i = 1; i < path.Length; i++)
                     {
                         if (Volatile.Read(ref revision) != version) return stroke.Working;
@@ -106,7 +114,7 @@ internal sealed class BrushPad : Control
         finally
         {
             rendering = false;
-            if (closed) paper.Dispose();
+            if (closed) DisposeSurfaces();
         }
     }
 
@@ -139,7 +147,7 @@ internal sealed class BrushPad : Control
         pointer.Capture(this);
         trace.Clear();
         trace.Add(Read(e.GetCurrentPoint(this), time = e.Timestamp));
-        live = Start(paper, settings, Calibrate(trace[0], calibration), out filter);
+        live = Start(settings, Calibrate(trace[0], calibration), out filter);
         PenChanged?.Invoke(trace[0]);
         InvalidateVisual();
         e.Handled = true;
@@ -190,6 +198,12 @@ internal sealed class BrushPad : Control
         pointer = null;
     }
 
+    private void DisposeSurfaces()
+    {
+        paper.Dispose();
+        swatches.Dispose();
+    }
+
     public void Shutdown()
     {
         closed = true;
@@ -197,6 +211,6 @@ internal sealed class BrushPad : Control
         Release();
         frame?.Dispose();
         frame = null;
-        if (!rendering) paper.Dispose();
+        if (!rendering) DisposeSurfaces();
     }
 }

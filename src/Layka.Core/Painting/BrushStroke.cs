@@ -33,7 +33,7 @@ public sealed partial record BrushSettings
     public double Angle { get; init; }
     [JsonIgnore]
     public double TipAngle => double.IsFinite(Angle) ? Math.IEEERemainder(Angle, 360) : 0;
-    public double PressureRadius(double pressure) => PressureSize ? MinimumSize + (1 - MinimumSize) * Response(Math.Clamp(pressure, 0, 1), PressureCurve) : 1;
+    public double PressureRadius(double pressure) => PressureSize ? MinimumSize + (1 - MinimumSize) * (SizeResponse?.Evaluate(pressure) ?? Response(Math.Clamp(pressure, 0, 1), PressureCurve)) : 1;
     public double CursorRadius(double pressure = 1) => Size / 2 * PressureRadius(pressure) *
         (FullCursor || Tip != null ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
     public const double DefaultStampSpacing = 0.08;
@@ -89,7 +89,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     private List<Stamp>? strokeStamps;
     private StampTiles? stampTiles;
     private readonly float hardness;
-    internal bool CanBatchSamples => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing;
+    internal bool CanBatchSamples => !mixing && mode is (BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing);
     private bool BuildsCoverage => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Healing;
 
     /// <summary>The bitmap being painted; becomes the layer's new pixels when the stroke commits.</summary>
@@ -157,7 +157,9 @@ public sealed unsafe partial class BrushStroke : IDisposable
         coverage = new StrokeCoverage(width, height);
         strokeScale = (float)Math.Max(1e-6, scale);
         radius = fullRadius = (float)Math.Max(0.5, settings.Size / 2 / Math.Max(1e-6, scale));
-        material = mode is (BrushMode.Paint or BrushMode.Erase) && (settings.Tip != null || settings.Grain != null);
+        mixing = mode == BrushMode.Paint && !isMask && (settings.Pickup > 0 || settings.Dilution > 0 || settings.Depletion > 0);
+        material = mixing || mode is (BrushMode.Paint or BrushMode.Erase) &&
+            (settings.Tip != null || settings.Grain != null || settings.Secondary != null);
         dynamics = mode is (BrushMode.Paint or BrushMode.Erase) && (settings.Orientation != BrushOrientation.Fixed ||
             settings.RotationJitter > 0 || settings.Scatter > 0 || settings.TiltSize > 0 || settings.SizeJitter > 0);
         if (material || dynamics || settings.TipRoundness < 1 && mode is (BrushMode.Paint or BrushMode.Erase))
@@ -215,6 +217,11 @@ public sealed unsafe partial class BrushStroke : IDisposable
             float dx = point.X - from.X, dy = point.Y - from.Y;
             var length = MathF.Sqrt(dx * dx + dy * dy);
             if (length <= 0) { previousSample = sample; lastPressure = pressure; return dirty; }
+            if (settings.SpeedSize != 0 || settings.SpeedFlow != 0)
+            {
+                UpdateSpeed(sample.Time - previousSample.Time, length * strokeScale);
+                diameter *= speedSize;
+            }
             // Space an oval in the direction of travel so its narrow side stays connected.
             var span = ellipse is { } tip ? diameter * length / tip.Distance(dx, dy) : diameter;
             if (dynamics && settings.Orientation == BrushOrientation.Direction)
@@ -236,7 +243,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             {
                 var t = travelled / length;
                 dabPressure = lastPressure + (pressure - lastPressure) * t;
-                radius = RadiusFor(dabPressure);
+                radius = Math.Max(.5f, RadiusFor(dabPressure) * speedSize);
                 var center = new SKPoint(from.X + dx * t, from.Y + dy * t);
                 if (dynamics) center = ConfigureDab(center, sample, t, dx, dy);
                 if (batch == null) dirty = Geometry.Union(dirty, Dab(center, deferColor));
@@ -328,7 +335,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
         return Geometry.Intersect(bounds, clip);
     }
 
-    private float DabFlow() => (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? (float)BrushSettings.Response(dabPressure, settings.FlowCurve) : 1);
+    private float DabFlow() => speedFlow * (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? (float)(settings.FlowResponse?.Evaluate(dabPressure) ?? BrushSettings.Response(dabPressure, settings.FlowCurve)) : 1);
 
     // At these sizes the vectorized local work takes less time than moving brush
     // coverage and pixels between the editor and a separate OpenCL buffer.
@@ -349,6 +356,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
         var changed = false;
         var flow = DabFlow();
+        if (mixing) return PaintWet(center, rect, flow) ? rect : SKRectI.Empty;
         var painting = mode is BrushMode.Paint or BrushMode.Erase;
         var useCpuCoverage = PreferCpuCoverage;
         if (!deferColor && painting && useCpuCoverage && BrushBands(rect) > 1)

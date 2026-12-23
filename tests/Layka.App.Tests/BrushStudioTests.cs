@@ -60,6 +60,17 @@ public class BrushStudioTests
             Assert.NotEqual(1, studio.Calibration);
             await Task.Delay(150, TestContext.Current.CancellationToken);
             Assert.True(Screenshots.Save(studio, $"brush-studio-{language}-{theme}"));
+            var graph = studio.GetVisualDescendants().OfType<BrushCurve>().Single();
+            graph.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Up });
+            Assert.NotNull(studio.Result.SizeResponse);
+            Page("Flow response");
+            Page("Dual tip");
+            Assert.True(Screenshots.Save(studio, $"brush-dual-{language}-{theme}"));
+            Page("Mixing");
+            studio.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Color pickup").Nudge(10);
+            Assert.True(studio.Result.Pickup > 0);
+            await Task.Delay(150, TestContext.Current.CancellationToken);
+            Assert.True(Screenshots.Save(studio, $"brush-mixing-{language}-{theme}"));
             Page("Motion");
             Assert.True(Screenshots.Save(studio, $"brush-motion-{language}-{theme}"));
             Page("Brush tip");

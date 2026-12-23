@@ -14,7 +14,9 @@ internal sealed class BrushStudio : DialogWindow
 {
     private readonly EditorSession session;
     private readonly BrushPad pad = new();
-    private readonly StackPanel fields = Ui.Column(8);
+    private readonly StackPanel fields = new() { Spacing = 11, Margin = new Thickness(0, 0, 12, 4) };
+    private enum Slot { Primary, Grain, Secondary }
+    private bool flowCurve;
     private readonly BrushSettings initial;
     private readonly double initialCalibration;
     private readonly Button[] tabs;
@@ -30,18 +32,22 @@ internal sealed class BrushStudio : DialogWindow
         session = target;
         Result = initial = target.Brush;
         Calibration = initialCalibration = calibration;
-        tabs = new[] { "Brush tip", "Pen input", "Motion", "Grain" }
+        tabs = new[] { "Brush tip", "Pen input", "Motion", "Grain", "Dual tip", "Mixing" }
             .Select((name, i) => Ui.TextButton(name, () => ShowPage(i))).ToArray();
-        var controls = Ui.Column(12, Ui.Segments(tabs), new ScrollViewer { Content = fields, Height = 333 });
+        var controls = Ui.Column(12, Ui.Column(5, Ui.Segments(tabs[..3]), Ui.Segments(tabs[3..])),
+            new ScrollViewer { Content = fields, Height = 366 });
         var caption = Ui.Label(Locale.T("Draw a stroke to compare settings."), Palette.Secondary, 12);
         pad.PenChanged = sample => caption.Text =
             $"{Locale.T("Pressure")} {sample.Pressure:P0}   ·   {Locale.T("Pen tilt")} {sample.TiltX:0}° / {sample.TiltY:0}°   ·   {Locale.T("Rotation")} {sample.Twist:0}°";
+        var sensitivity = Ui.SliderField("Pen sensitivity", 100 / Calibration, 20, 500,
+            v => { Calibration = 100 / v; Change(Result); }, width: double.NaN, reset: 100);
+        sensitivity.Unit = " %";
         var right = Ui.Column(10, PaintLayout.Columns("*,Auto", 8,
                 Ui.Label(Locale.T("Test stroke"), weight: FontWeight.SemiBold), Ui.TextButton("Example", () => { pad.Demo(); caption.Text = Locale.T("Draw a stroke to compare settings."); })),
             new Border { Child = pad, Background = Brushes.White, ClipToBounds = true, CornerRadius = Palette.FieldRadius },
-            caption);
+            caption, Ui.Separator(false), sensitivity, PaintLayout.Caption(Locale.T("Sensitivity applies to all brushes.")));
         body.Children.Add(PaintLayout.Columns("354,360", 18, controls, right));
-        AddSecondaryAction("Reset", () => { Calibration = initialCalibration; Change(initial); ShowPage(selected); });
+        AddSecondaryAction("Reset", () => { Calibration = initialCalibration; sensitivity.Value = 100 / Calibration; Change(initial); ShowPage(selected); });
         Closed += (_, _) => pad.Shutdown();
         ShowPage(0);
         Change(initial);
@@ -55,8 +61,7 @@ internal sealed class BrushStudio : DialogWindow
 
     private void Field(string label, double value, double min, double max, Action<double> apply, string unit = " %")
     {
-        var slider = Ui.SliderField(label, value, min, max, apply, width: 332);
-        slider.Width = 332;
+        var slider = Ui.SliderField(label, value, min, max, apply, width: double.NaN);
         slider.Unit = unit;
         fields.Children.Add(slider);
     }
@@ -83,25 +88,44 @@ internal sealed class BrushStudio : DialogWindow
                 Field("Size", b.Size, 1, BrushSettings.MaxEditorDiameter, v => Change(Result with { Size = v }), " px");
                 if (b.Tip == null) Field("Hardness", b.Hardness * 100, 0, 100, v => Change(Result with { Hardness = v / 100 }));
                 Field("Roundness", b.TipRoundness * 100, 10, 100, v => Change(Result with { Roundness = v / 100 }));
-                var angle = Ui.AngleField("Tip angle", b.TipAngle, -180, 180, v => Change(Result with { Angle = v }),
-                    332, AngleDialStyle.Line, reset: 0);
-                fields.Children.Add(angle);
+                var dial = new AngleDial(b.TipAngle, -180, 180, AngleDialStyle.Line)
+                {
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Margin = new Thickness(96, 0, 0, 0)
+                };
+                var degrees = Ui.SliderField("Tip angle", b.TipAngle, -180, 180, v =>
+                {
+                    dial.Value = v;
+                    Change(Result with { Angle = v });
+                }, width: double.NaN, reset: 0);
+                degrees.Unit = "°";
+                dial.Changed += v => { degrees.Value = v; Change(Result with { Angle = v }); };
+                fields.Children.Add(new Grid { Children = { degrees, dial } });
                 Field("Spacing", b.Spacing * 100, 1, 1000, v => Change(Result with { Spacing = v / 100 }));
                 Field("Flow", b.Flow * 100, 1, 100, v => Change(Result with { Flow = v / 100 }));
                 Field("Opacity", b.Opacity * 100, 1, 100, v => Change(Result with { Opacity = v / 100 }));
-                Source(false);
+                Source(Slot.Primary);
                 break;
             case 1:
-                Toggle("Pressure size", b.PressureSize, v => Change(Result with { PressureSize = v }));
-                Field("Minimum size", b.MinimumSize * 100, 0, 100, v => Change(Result with { MinimumSize = v / 100 }));
-                Field("Size response", 100 / b.PressureCurve, 20, 500, v => Change(Result with { PressureCurve = 100 / v }));
-                Toggle("Pressure flow", b.PressureFlow, v => Change(Result with { PressureFlow = v }));
-                Field("Flow response", 100 / b.FlowCurve, 20, 500, v => Change(Result with { FlowCurve = 100 / v }));
+                var size = Ui.TextButton("Size response", () => { flowCurve = false; ShowPage(1); });
+                var flow = Ui.TextButton("Flow response", () => { flowCurve = true; ShowPage(1); });
+                fields.Children.Add(Ui.Segments(size, flow));
+                Ui.SelectSegment(size, !flowCurve);
+                Ui.SelectSegment(flow, flowCurve);
+                var useFlow = flowCurve;
+                var graph = new BrushCurve(useFlow ? "Flow response" : "Size response", useFlow
+                    ? b.FlowResponse ?? BrushResponse.FromExponent(b.FlowCurve)
+                    : b.SizeResponse ?? BrushResponse.FromExponent(b.PressureCurve),
+                    v => Change(useFlow ? Result with { FlowResponse = v } : Result with { SizeResponse = v }));
+                graph.IsEnabled = useFlow ? b.PressureFlow : b.PressureSize;
+                Toggle(useFlow ? "Pressure flow" : "Pressure size", graph.IsEnabled, v =>
+                {
+                    graph.IsEnabled = v;
+                    Change(useFlow ? Result with { PressureFlow = v } : Result with { PressureSize = v });
+                });
+                fields.Children.Add(graph);
+                if (!useFlow) Field("Minimum size", b.MinimumSize * 100, 0, 100, v => Change(Result with { MinimumSize = v / 100 }));
                 Field("Pressure smoothing", b.PressureSmoothing * 100, 0, 100, v => Change(Result with { PressureSmoothing = v / 100 }));
                 Field("Size from tilt", b.TiltSize * 100, 0, 300, v => Change(Result with { TiltSize = v / 100 }));
-                fields.Children.Add(Ui.Separator(false));
-                Field("Pen sensitivity", 100 / Calibration, 20, 500, v => { Calibration = 100 / v; Change(Result); });
-                fields.Children.Add(PaintLayout.Caption(Locale.T("Sensitivity applies to all brushes.")));
                 break;
             case 2:
                 Choice("Stabilizer", b.Stabilizer, v => v == BrushStabilizer.String ? "Pulled string" : "Adaptive",
@@ -115,39 +139,70 @@ internal sealed class BrushStudio : DialogWindow
                 Field("Scatter", b.Scatter * 100, 0, 1000, v => Change(Result with { Scatter = v / 100 }));
                 Field("Size jitter", b.SizeJitter * 100, 0, 100, v => Change(Result with { SizeJitter = v / 100 }));
                 Field("Angle jitter", b.RotationJitter, 0, 180, v => Change(Result with { RotationJitter = v }), "°");
+                Field("Thin at speed", b.SpeedSize * 100, 0, 100, v => Change(Result with { SpeedSize = v / 100 }));
+                Field("Reduce flow at speed", b.SpeedFlow * 100, 0, 100, v => Change(Result with { SpeedFlow = v / 100 }));
                 Toggle("Full brush outline", b.FullCursor, v => Change(Result with { FullCursor = v }));
                 break;
             case 3:
-                Source(true);
+                Source(Slot.Grain);
                 if (b.Grain == null) break;
                 Field("Grain depth", b.GrainDepth * 100, 0, 100, v => Change(Result with { GrainDepth = v / 100 }));
                 Field("Grain scale", b.GrainScale * 100, 5, 1000, v => Change(Result with { GrainScale = v / 100 }));
                 Toggle("Move with tip", b.MovingGrain, v => Change(Result with { MovingGrain = v }));
                 break;
+            case 4:
+                Source(Slot.Secondary);
+                if (b.Secondary == null) break;
+                Choice("Combine", b.Combine, v => v switch
+                {
+                    BrushCombine.Cutout => "Cut out", BrushCombine.Darken => "Minimum", _ => "Multiply"
+                }, v => Change(Result with { Combine = v }));
+                Field("Secondary size", b.SecondaryScale * 100, 5, 400, v => Change(Result with { SecondaryScale = v / 100 }));
+                Field("Secondary angle", b.SecondaryAngle, -180, 180, v => Change(Result with { SecondaryAngle = v }), "°");
+                Field("Strength", b.SecondaryDepth * 100, 0, 100, v => Change(Result with { SecondaryDepth = v / 100 }));
+                break;
+            case 5:
+                fields.Children.Add(PaintLayout.Caption(Locale.T("Mixes paint on the active RGB layer.")));
+                Field("Color pickup", b.Pickup * 100, 0, 100, v => Change(Result with { Pickup = v / 100 }));
+                Field("Dilution", b.Dilution * 100, 0, 100, v => Change(Result with { Dilution = v / 100 }));
+                Field("Paint depletion", b.Depletion * 100, 0, 100, v => Change(Result with { Depletion = v / 100 }));
+                break;
         }
     }
 
-    private void Source(bool grain)
+    private void Source(Slot slot)
     {
-        var mask = grain ? Result.Grain : Result.Tip;
-        fields.Children.Add(Ui.Row(6, Ui.TextButton("Load image…", () => _ = LoadMask(grain, false)),
-            Ui.TextButton(session.Selection != null ? "From selection" : "From canvas", () => _ = LoadMask(grain, true))));
+        var mask = slot switch { Slot.Grain => Result.Grain, Slot.Secondary => Result.Secondary, _ => Result.Tip };
+        var image = Ui.TextButton("Load image…", () => _ = LoadMask(slot, false));
+        var canvas = Ui.TextButton(session.Selection != null ? "From selection" : "From canvas", () => _ = LoadMask(slot, true));
+        image.HorizontalAlignment = canvas.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        fields.Children.Add(PaintLayout.Columns("*,*", 8, image, canvas));
         Toggle("Use alpha on load", alpha, v => alpha = v);
         if (mask == null) return;
-        var invert = Ui.Switch("Invert", grain ? Result.InvertGrain : Result.InvertTip,
-            v => Change(grain ? Result with { InvertGrain = v } : Result with { InvertTip = v }));
-        fields.Children.Add(Ui.Row(10, PaintLayout.Caption($"{mask.Width} × {mask.Height}"), invert,
-            Ui.TextButton("Remove", () => SetMask(grain, null))));
+        var invert = Ui.Switch("Invert", slot switch
+        {
+            Slot.Grain => Result.InvertGrain, Slot.Secondary => Result.InvertSecondary, _ => Result.InvertTip
+        }, v => Change(slot switch
+        {
+            Slot.Grain => Result with { InvertGrain = v }, Slot.Secondary => Result with { InvertSecondary = v },
+            _ => Result with { InvertTip = v }
+        }));
+        fields.Children.Add(PaintLayout.Columns("*,Auto,Auto", 10, PaintLayout.Caption($"{mask.Width} × {mask.Height}"), invert,
+            Ui.TextButton("Remove", () => SetMask(slot, null))));
     }
 
-    private void SetMask(bool grain, BrushMask? mask)
+    private void SetMask(Slot slot, BrushMask? mask)
     {
-        Change(grain ? Result with { Grain = mask, InvertGrain = false } :
-            Result with { Tip = mask, InvertTip = false, Spacing = mask == null ? Result.Spacing : Math.Max(.08, Result.Spacing) });
+        Change(slot switch
+        {
+            Slot.Grain => Result with { Grain = mask, InvertGrain = false },
+            Slot.Secondary => Result with { Secondary = mask, InvertSecondary = false },
+            _ => Result with { Tip = mask, InvertTip = false, Spacing = mask == null ? Result.Spacing : Math.Max(.08, Result.Spacing) }
+        });
         ShowPage(selected);
     }
 
-    private async Task LoadMask(bool grain, bool fromCanvas)
+    private async Task LoadMask(Slot slot, bool fromCanvas)
     {
         try
         {
@@ -174,7 +229,7 @@ internal sealed class BrushStudio : DialogWindow
                     return BrushMask.FromPixels(image, alpha: useAlpha);
                 });
             }
-            if (IsVisible) SetMask(grain, result);
+            if (IsVisible) SetMask(slot, result);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {

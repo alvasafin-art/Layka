@@ -15,7 +15,10 @@ public sealed class BrushMask : IEquatable<BrushMask>
     public string Id { get; }
     public ReadOnlyMemory<byte> Samples => levels[0].Data;
 
-    public BrushMask(int width, int height, ReadOnlySpan<byte> samples)
+    public BrushMask(int width, int height, byte[] samples) : this(width, height, samples.AsMemory()) { }
+
+    [System.Text.Json.Serialization.JsonConstructor]
+    private BrushMask(int width, int height, ReadOnlyMemory<byte> samples)
     {
         CheckSize(width, height);
         if (samples.Length != width * height) throw new InvalidDataException("Invalid brush dimensions.");

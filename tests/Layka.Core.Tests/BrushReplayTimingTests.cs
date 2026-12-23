@@ -13,9 +13,11 @@ public class BrushReplayTimingTests
     {
         if (Environment.GetEnvironmentVariable("LAYKA_BRUSH_TIMING") is not { } path) return;
         using var target = Pixels.NewColor(2048, 1536);
-        foreach (var size in new[] { 12, 150, 500 })
+        var cases = new[] { 12, 150, 500 }.Select(size => new BrushPreset($"{size}px",
+            BrushSettings.PaintDefaults with { Size = size, Flow = .42 }));
+        foreach (var (name, brush) in cases.Concat(BrushPresets.All.Where(p =>
+            p.Name is "Dry bristles" or "Gouache" or "Broken chalk" or "Speed ink")))
         {
-            var brush = BrushSettings.PaintDefaults with { Size = size, Flow = .42 };
             var times = new List<double>();
             for (var cycle = 0; cycle < 9; cycle++)
             {
@@ -26,12 +28,12 @@ public class BrushReplayTimingTests
                     var point = new SKPoint(260 + 8 * i, 750 + MathF.Sin(i * .05f) * 180);
                     var pressure = .65f + .35f * MathF.Sin(i * .03f);
                     var start = Stopwatch.GetTimestamp();
-                    stroke.AddPoint(point, pressure);
+                    stroke.AddSample(new(point, pressure, Time: i * 4));
                     if (cycle >= 3 && i > 0) times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
                 }
             }
             times.Sort();
-            File.AppendAllText(path, $"{size}px n={times.Count} p50={times[times.Count / 2 - 1]:F4} p95={times[times.Count * 95 / 100 - 1]:F4} ms\n");
+            File.AppendAllText(path, $"{name} n={times.Count} p50={times[times.Count / 2 - 1]:F4} p95={times[times.Count * 95 / 100 - 1]:F4} ms\n");
         }
     }
 }

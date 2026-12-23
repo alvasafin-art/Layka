@@ -75,6 +75,8 @@ public sealed class Settings
     public Dictionary<Layka.Editing.Tool, bool> RetouchSampleAllLayersByTool { get; set; } = [];
     public Dictionary<Layka.Editing.Tool, bool> CloneAlignedByTool { get; set; } = [];
     public Dictionary<Layka.Editing.Tool, double> FeatherByTool { get; set; } = [];
+    public BrushLibraryIndex BrushIndex { get; set; } = new();
+    public BrushLibraryIndex EraserIndex { get; set; } = new();
     public Dictionary<string, Layka.Painting.BrushSettings> EraserPresets { get; set; } = [];
     public Dictionary<string, Layka.Painting.BrushSettings> BrushPresets { get; set; } = [];
     /// <summary>The panels under the Layers panel by title: whether each is shown, collapsed to its header, and how tall it is.</summary>
@@ -402,6 +404,8 @@ public sealed class Settings
         value.ImageApiCutouts ??= [];
         value.ImageApiRates ??= [];
         value.EnhancerApiCatalogs ??= [];
+        if (value.BrushIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.BrushIndex = new();
+        if (value.EraserIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.EraserIndex = new();
         value.EraserPresets ??= [];
         value.BrushPresets ??= [];
         value.RecentCanvasPresets ??= [];

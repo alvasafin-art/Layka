@@ -3861,7 +3861,6 @@ Tip only	Только форма
 Basic settings	Основные параметры
 Brushes	Кисти
 Preview shows the first 40 brushes.	В списке показаны первые 40 кистей.
-ABR conversion is approximate. Textures, dual brushes and some dynamics are not transferred.	Кисти ABR могут выглядеть иначе. Текстуры, двойные кисти и часть динамики не переносятся.
 Skipped	Пропущено
 Unable to read this brush set. Check the format and file size.	Не удалось прочитать набор кистей. Проверьте формат и размер файла.
 Studio ink	Тушь
@@ -3878,3 +3877,30 @@ Rename…	Переименовать…
 Delete…	Удалить…
 Low latency canvas	Низкая задержка холста
 Try faster drawing with DXGI after restarting Layka. Window transparency may change.	После перезапуска Layka будет использовать DXGI для ускорения отрисовки. Прозрачность окон может измениться.
+Drag a point or use the arrow keys. Double-click to reset.	Перетаскивайте точки или используйте стрелки. Двойной щелчок сбрасывает кривую.
+Dual tip	Двойная кисть
+Mixing	Смешивание
+Mixes paint on the active RGB layer.	Смешивает краски на активном слое RGB.
+Color pickup	Подхват цвета
+Paint depletion	Расход краски
+Dilution	Разбавление
+Thin at speed	Сужение при ускорении
+Reduce flow at speed	Снижение потока
+Secondary size	Размер второй кисти
+Secondary angle	Угол второй кисти
+Combine	Сочетание
+Cut out	Вычитание
+Minimum	Минимум
+ABR conversion is approximate. Some dynamics, blending modes and bristle physics may differ.	Импорт ABR приблизительный. Динамика, режимы наложения и поведение щетины могут отличаться.
+Gouache	Гуашь
+Loaded flat	Плоская кисть с краской
+Broken chalk	Ломаный мел
+Speed ink	Динамическая тушь
+All brushes	Все кисти
+Favorites	Избранное
+No matching brushes	Кисти не найдены
+Add to favorites	В избранное
+Remove from favorites	Убрать из избранного
+Replace with current brush…	Заменить текущей кистью…
+Replace with current brush?	Заменить текущей кистью?
+Static tip	Статичный отпечаток

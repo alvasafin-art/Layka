@@ -9,6 +9,89 @@ namespace Layka.Core.Tests;
 public class BrushDynamicsTests
 {
     [Fact]
+    public void Customized_pressure_has_no_overshoot_and_flow_is_independent_of_size()
+    {
+        var curve = new BrushResponse(.75, .45, .45);
+        for (var i = 0; i < 1000; i++)
+        {
+            var a = curve.Point(i / 250);
+            var b = curve.Point(i / 250 + 1);
+            Assert.InRange(curve.Evaluate(i / 1000d), Math.Min(a, b) - 1e-10, Math.Max(a, b) + 1e-10);
+        }
+        using var source = Pixels.NewColor(40, 40);
+        using var stroke = new BrushStroke(source, new BrushSettings { Size = 30, MinimumSize = 0,
+            SizeResponse = curve, PressureFlow = true, FlowResponse = new(.2, .3, .4), Hardness = 1 },
+            BrushMode.Paint, SKColors.Black);
+        using var result = stroke.Working;
+        stroke.AddPoint(new(20, 20), .25f);
+        Assert.InRange(result.GetPixel(28, 20).Alpha, 50, 52);
+        Assert.Equal(0, result.GetPixel(33, 20).Alpha);
+    }
+
+    [Theory]
+    [InlineData(BrushCombine.Multiply, 255, 0)]
+    [InlineData(BrushCombine.Cutout, 0, 255)]
+    [InlineData(BrushCombine.Darken, 255, 0)]
+    public void Second_tip_can_cut_or_intersect_the_first(BrushCombine mode, int left, int right)
+    {
+        using var source = Pixels.NewColor(40, 40);
+        using var stroke = new BrushStroke(source, new BrushSettings { Size = 32, Hardness = 1,
+            Secondary = new(2, 2, [255, 0, 255, 0]), Combine = mode }, BrushMode.Paint, SKColors.Black);
+        using var result = stroke.Working;
+        stroke.AddPoint(new(20, 20));
+        Assert.Equal(left, result.GetPixel(10, 20).Alpha);
+        Assert.Equal(right, result.GetPixel(29, 20).Alpha);
+    }
+
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Wet_brush_carries_color_while_obeying_selection_alpha_lock_and_opacity(ColorDepth depth)
+    {
+        using var source = Pixels.NewColor(90, 40, depth);
+        using (var canvas = new SKCanvas(source))
+        using (var paint = new SKPaint { Color = SKColors.Red })
+            canvas.DrawRect(0, 0, 32, 40, paint);
+        var brush = new BrushSettings { Size = 18, Pickup = 1, Hardness = 1, Opacity = .5 };
+        using var selection = Pixels.NewMask(90, 40, 255);
+        selection.GetPixelSpan()[20 * selection.RowBytes + 51] = 0;
+        foreach (var locked in new[] { true, false })
+        {
+            using var stroke = new BrushStroke(source, brush, BrushMode.Paint, SKColors.Blue)
+                { LockTransparency = locked, Selection = selection };
+            using var result = stroke.Working;
+            stroke.AddPoint(new(15, 20));
+            stroke.AddPoint(new(72, 20));
+            Assert.Equal(0, result.GetPixel(51, 20).Alpha);
+            if (locked) Assert.Equal(0, result.GetPixel(50, 20).Alpha);
+            else
+            {
+                var pixel = result.GetPixel(50, 20);
+                Assert.InRange(pixel.Alpha, 127, 128);
+                Assert.InRange(pixel.Red, 250, 255);
+                Assert.Equal(0, pixel.Blue);
+            }
+        }
+    }
+
+    [Fact]
+    public void Speed_reduces_width_with_matching_device_timestamps()
+    {
+        using var source = Pixels.NewColor(120, 60);
+        byte Edge(double time)
+        {
+            using var stroke = new BrushStroke(source, new BrushSettings { Size = 40, Hardness = 1, SpeedSize = 1 },
+                BrushMode.Paint, SKColors.Red);
+            using var result = stroke.Working;
+            stroke.AddSample(new(new(10, 30), Time: 1));
+            stroke.AddSample(new(new(100, 30), Time: time));
+            return result.GetPixel(82, 39).Alpha;
+        }
+        Assert.Equal(0, Edge(5));
+        Assert.Equal(255, Edge(100));
+    }
+
+    [Fact]
     public void Adaptive_stabilizer_damps_jitter_without_a_dead_zone_and_bounds_fast_lag()
     {
         var settings = BrushSettings.PaintDefaults with { Smoothing = 80 };
@@ -61,6 +144,7 @@ public class BrushDynamicsTests
         var a = EditorSession.NewCanvas(512, 420, SKColors.Transparent, depth);
         var b = EditorSession.NewCanvas(512, 420, SKColors.Transparent, depth);
         var brush = BrushPresets.All[5].Settings with { Orientation = orientation, TiltSize = .4, Scatter = .07,
+            Secondary = new(2, 2, [100, 255, 170, 20]), SpeedSize = .5, SpeedFlow = .6,
             Size = 135, SizeJitter = .2, RotationJitter = 8, PressureSmoothing = .35, Smoothing = 54 };
         var start = new SKPoint(110, 100);
         foreach (var session in new[] { a, b })

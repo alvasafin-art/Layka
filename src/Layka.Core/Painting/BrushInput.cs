@@ -3,6 +3,7 @@ using SkiaSharp;
 namespace Layka.Painting;
 
 public enum BrushStabilizer { String, Adaptive }
+public enum BrushCombine { Multiply, Cutout, Darken }
 public enum BrushOrientation { Fixed, Direction, Tilt, Twist }
 
 /// <summary>One device sample. Angles are in degrees, time in milliseconds, position in document pixels.</summary>
@@ -89,6 +90,19 @@ public sealed partial record BrushSettings
     public double MinimumSize { get; init; } = .15;
     public double PressureCurve { get; init; } = 1;
     public double FlowCurve { get; init; } = 1;
+    public BrushResponse? SizeResponse { get; init; }
+    public BrushResponse? FlowResponse { get; init; }
+    public double SpeedSize { get; init; }
+    public double SpeedFlow { get; init; }
+    public BrushMask? Secondary { get; init; }
+    public BrushCombine Combine { get; init; }
+    public double SecondaryScale { get; init; } = 1;
+    public double SecondaryAngle { get; init; }
+    public double SecondaryDepth { get; init; } = 1;
+    public bool InvertSecondary { get; init; }
+    public double Pickup { get; init; }
+    public double Dilution { get; init; }
+    public double Depletion { get; init; }
     public double PressureSmoothing { get; init; }
     public double TiltSize { get; init; }
     public double Scatter { get; init; }

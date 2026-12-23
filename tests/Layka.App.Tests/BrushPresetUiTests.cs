@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -28,6 +29,28 @@ public class BrushPresetUiTests
         Assert.Equal(new BrushSettings { Opacity = .3 }, settings.EraserPresets["Мягкая"]);
         Assert.Equal(1, settings.BrushPresets["Soft"].TipRoundness);
         Assert.Equal(0, settings.EraserPresets["Hard"].TipAngle);
+    }
+
+    [Fact]
+    public void Renaming_or_deleting_personal_brushes_preserves_the_builtin_namesake()
+    {
+        var index = new BrushLibraryIndex();
+        var builtin = BrushLibraryIndex.Key("Soft", false);
+        var personal = BrushLibraryIndex.Key("Soft", true);
+        index.Use(builtin);
+        index.Use(personal);
+        index.Use(personal);
+        index.Favorites.UnionWith([personal, builtin]);
+        index.Collections[personal] = "Ink";
+        index.Remove("Soft", "Wash");
+        var renamed = BrushLibraryIndex.Key("Wash", true);
+        Assert.Equal(new[] { renamed, builtin }, index.Recent);
+        Assert.Contains(renamed, index.Favorites);
+        Assert.Equal("Ink", index.Collections[renamed]);
+        index.Remove("Wash");
+        Assert.Equal(builtin, Assert.Single(index.Favorites));
+        Assert.Equal(builtin, Assert.Single(index.Recent));
+        Assert.Empty(index.Collections);
     }
 
     [Fact]
@@ -98,6 +121,16 @@ public class BrushPresetUiTests
             Assert.True(flyout.IsOpen);
             Assert.Equal(BrushPresets.All[1].Settings, session.Brush);
 
+            var favorite = Assert.IsType<MenuItem>(factory[1].ContextMenu!.Items[0]);
+            favorite.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var collection = library.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "BrushCollection");
+            collection.SelectedIndex = 2;
+            Assert.Single(Entries(library));
+            collection.SelectedIndex = 3;
+            Assert.Single(Entries(library));
+            collection.SelectedIndex = 0;
+            Assert.Equal(factory.Length, Entries(library).Length);
+            Dispatcher.UIThread.RunJobs();
             var roundness = Roundness(library);
             Press(roundness, Key.Home);
             for (var i = 0; i < 15; i++) Press(roundness, Key.Right);
@@ -107,7 +140,15 @@ public class BrushPresetUiTests
             Assert.Equal(90, session.Brush.Angle);
             var saved = session.Brush with { Size = tool == Tool.Brush ? 1000 : 75, Flow = .4, Opacity = .7 };
             session.Brush = saved;
-            Click(library.Children.OfType<Button>().Single());
+            var save = library.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SaveBrushPreset");
+            var actions = Assert.IsType<Grid>(save.Parent).Children.OfType<Button>().ToArray();
+            Assert.Equal(3, actions.Length);
+            Assert.All(actions, a => Assert.Equal(save.Bounds.Height, a.Bounds.Height));
+            Assert.All(actions, a => Assert.Equal(save.Bounds.Y, a.Bounds.Y));
+            Assert.Equal(actions[0].Bounds.Width, actions[1].Bounds.Width);
+            Assert.Equal(roundness.Bounds.Width, angle.Bounds.Width);
+            Assert.Equal(roundness.TranslatePoint(default, library)!.Value.X, angle.TranslatePoint(default, library)!.Value.X);
+            Click(save);
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);
             dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "Мягкая";
@@ -141,6 +182,8 @@ public class BrushPresetUiTests
                 reloaded = Settings.LoadFrom(path);
             }
             finally { File.Delete(path); }
+            Assert.Contains(BrushLibraryIndex.Key("Hard", false),
+                (tool == Tool.Eraser ? reloaded.EraserIndex : reloaded.BrushIndex).Favorites);
             Assert.Equal(saved, (tool == Tool.Eraser ? reloaded.EraserPresets : reloaded.BrushPresets)["Мягкая"]);
             Assert.Empty(tool == Tool.Eraser ? reloaded.BrushPresets : reloaded.EraserPresets);
 

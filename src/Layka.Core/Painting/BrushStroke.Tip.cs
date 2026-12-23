@@ -6,12 +6,12 @@ namespace Layka.Painting;
 public sealed unsafe partial class BrushStroke
 {
     /// <summary>A single dab at full pressure. Fits the brush to the sample if necessary.</summary>
-    public static SKBitmap RenderTip(BrushSettings settings, int side)
+    public static SKBitmap RenderTip(BrushSettings settings, int side, SKColor? ink = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(side, 5);
         using var blank = Pixels.NewColor(side, side);
         using var sample = new BrushStroke(blank, settings with { Size = Math.Clamp(settings.Size, 1, side - 4) },
-            BrushMode.Paint, SKColors.White);
+            BrushMode.Paint, ink ?? SKColors.White);
         var center = new SKPoint(side / 2f, side / 2f);
         if (sample.material || sample.dynamics)
         {

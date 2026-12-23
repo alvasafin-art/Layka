@@ -1,10 +1,21 @@
 using SkiaSharp;
+using Layka.Rendering;
 
 namespace Layka.Painting;
 
 public sealed unsafe partial class BrushStroke
 {
     private readonly bool material, dynamics;
+    private float speedSize = 1, speedFlow = 1, filteredSpeed;
+    private void UpdateSpeed(double elapsed, float distance)
+    {
+        var dt = elapsed > 0 ? (float)Math.Clamp(elapsed, .25, 100) : 4;
+        filteredSpeed += (distance / dt - filteredSpeed) * dt / (24 + dt);
+        var amount = filteredSpeed / (filteredSpeed + 1);
+        speedSize = 1 - amount * (float)settings.SpeedSize;
+        speedFlow = 1 - amount * (float)settings.SpeedFlow;
+    }
+
     private BrushSample previousSample;
     private uint randomState = 0xA512D983;
     private float Noise()
@@ -50,6 +61,15 @@ public sealed unsafe partial class BrushStroke
         if (flow <= 0) return false;
         var shape = settings.Tip;
         var grain = settings.Grain;
+        var second = settings.Secondary;
+        var diameter = 2 * size * (float)settings.SecondaryScale;
+        var span = second == null ? 1 : Math.Max(second.Width, second.Height);
+        var dual = second?.AtScale(diameter / span) ?? default;
+        var du = second == null ? 0 : span / (diameter * second.Width);
+        var dv = second == null ? 0 : span / (diameter * second.Height);
+        var (sin, cos) = second == null ? (0f, 1f) : MathF.SinCos((float)(settings.SecondaryAngle * Math.PI / 180));
+        var output = mixing ? new PixelBuffer(Working) : default;
+        var source = mixing ? new PixelBuffer(original) : default;
         var extent = shape == null ? 1 : Math.Max(shape.Width, shape.Height);
         var mask = shape?.AtScale(2 * size / extent) ?? default;
         float sx = shape == null ? 0 : extent / (2 * size * shape.Width);
@@ -71,10 +91,10 @@ public sealed unsafe partial class BrushStroke
             for (int start = rect.Left; start < rect.Right;)
             {
                 var end = Math.Min(rect.Right, (start | (StrokeCoverage.TileSize - 1)) + 1);
-                var row = coverage.WritableRowSegment(start, y, end - start);
-                for (int i = 0; i < row.Length; i++)
+                var row = mixing ? default : coverage.WritableRowSegment(start, y, end - start);
+                for (int i = 0; i < end - start; i++)
                 {
-                    var old = row[i];
+                    var old = mixing ? 0 : row[i];
                     var x = start + i;
                     if (old == ushort.MaxValue || HasMappedClip && !InsideMappedClip(x, y)) continue;
                     float dx = x + .5f - center.X;
@@ -82,6 +102,19 @@ public sealed unsafe partial class BrushStroke
                     var amount = shape == null ? OvalCoverage(tip, dx, dy, size)
                         : mask.Sample(.5f + u * sx, .5f + v * sy, false, settings.InvertTip);
                     if (amount <= 0) continue;
+                    if (second != null)
+                    {
+                        var a = dual.Sample(.5f + (u * cos - v * sin) * du, .5f + (v * cos + u * sin) * dv,
+                            false, settings.InvertSecondary);
+                        var combined = settings.Combine switch
+                        {
+                            BrushCombine.Cutout => amount * (1 - a),
+                            BrushCombine.Darken => Math.Min(amount, a),
+                            _ => amount * a
+                        };
+                        amount = float.Lerp(amount, combined, (float)settings.SecondaryDepth);
+                        if (amount <= 0) continue;
+                    }
                     float ceiling = ushort.MaxValue;
                     if (grain != null)
                     {
@@ -104,6 +137,11 @@ public sealed unsafe partial class BrushStroke
                         }
                         if (settings.MovingGrain) amount *= 1 - depth * (1 - value);
                         else ceiling *= 1 - depth * (1 - value);
+                    }
+                    if (mixing)
+                    {
+                        changed |= Deposit(source, output, x, y, amount * flow, ceiling / ushort.MaxValue);
+                        continue;
                     }
                     if (old >= ceiling) continue;
                     var next = (ushort)Math.Clamp((int)MathF.Round(old + (ceiling - old) * amount * flow), 0, ushort.MaxValue);

@@ -108,7 +108,8 @@ public sealed partial class MainWindow
                     var label = Ui.Label(name);
                     label.MaxWidth = 260;
                     label.TextTrimming = TextTrimming.CharacterEllipsis;
-                    var status = !abr ? "Layka" : add.Count > result.Brushes.Count - result.TipsOnly ? Locale.T("Tip only") : Locale.T("Basic settings");
+                    var status = !abr ? "Layka" : result.StaticTips?.Contains(add.Count - 1) == true ? Locale.T("Static tip") :
+                        add.Count > result.Brushes.Count - result.TipsOnly ? Locale.T("Tip only") : Locale.T("Basic settings");
                     list.Children.Add(Controls.PaintLayout.Columns("40,*,Auto", 8, new TipSample(item.Settings, 36), label,
                         Ui.Label(status, Palette.Secondary, 12)));
                 }
@@ -119,7 +120,12 @@ public sealed partial class MainWindow
             if (add.Count > 40) content.Children.Add(Ui.Label(Locale.T("Preview shows the first 40 brushes."), Palette.Secondary, 12));
             if (abr)
             {
-                var message = Ui.Label(Locale.T("ABR conversion is approximate. Textures, dual brushes and some dynamics are not transferred."), Palette.Secondary, 12);
+                var textures = result.Brushes.Count(b => b.Settings.Grain != null);
+                var dual = result.Brushes.Count(b => b.Settings.Secondary != null);
+                content.Children.Add(Ui.Label($"{Locale.T("Grain")} · {textures}     {Locale.T("Dual tip")} · {dual}", Palette.Secondary, 12));
+                if (result.StaticTips is { Count: > 0 } approximated)
+                    content.Children.Add(Ui.Label($"{Locale.T("Static tip")} · {approximated.Count}", Palette.Secondary, 12));
+                var message = Ui.Label(Locale.T("ABR conversion is approximate. Some dynamics, blending modes and bristle physics may differ."), Palette.Secondary, 12);
                 message.TextWrapping = TextWrapping.Wrap;
                 content.Children.Add(message);
                 if (result.Skipped > 0) content.Children.Add(Ui.Label($"{Locale.T("Skipped")} · {result.Skipped}"));
@@ -128,7 +134,14 @@ public sealed partial class MainWindow
             if (!await dialog.Ask(this)) return;
             await Task.Run(() => BrushResources.Store(add.Values));
             if (session != target || target.Tool != tool) return;
-            foreach (var (name, brush) in add) presets.TryAdd(name, brush);
+            var index = tool == Tool.Eraser ? settings.EraserIndex : settings.BrushIndex;
+            var collection = Path.GetFileNameWithoutExtension(path);
+            foreach (var (name, brush) in add)
+            {
+                if (presets.TryAdd(name, brush) && add.Count > 1)
+                    index.Collections[BrushLibraryIndex.Key(name, true)] = collection;
+            }
+            index.Use(BrushLibraryIndex.Key(add.First().Key, true));
             target.Brush = add.First().Value;
             RememberToolSettings();
             RebuildOptions();

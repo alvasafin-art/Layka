@@ -13,7 +13,7 @@ internal static class BrushResources
 
     public static void Store(IEnumerable<BrushSettings> brushes)
     {
-        foreach (var mask in brushes.SelectMany(b => new[] { b.Tip, b.Grain }).OfType<BrushMask>().Distinct())
+        foreach (var mask in brushes.SelectMany(b => new[] { b.Tip, b.Grain, b.Secondary }).OfType<BrushMask>().Distinct())
         {
             if (Settings.Persist)
             {

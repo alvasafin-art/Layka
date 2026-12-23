@@ -9,6 +9,8 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Layka.Painting;
+using Layka.Rendering;
+using SkiaSharp;
 
 namespace Layka.App;
 
@@ -65,14 +67,17 @@ public sealed partial class MainWindow
     private sealed class TipSample : Control
     {
         private readonly int side;
+        private readonly bool stroke;
         private BrushSettings brush;
         private Bitmap? bitmap;
 
-        public TipSample(BrushSettings brush, int side)
+        public TipSample(BrushSettings brush, int side, bool stroke = false)
         {
             this.side = side;
+            this.stroke = stroke;
             this.brush = ForSample(brush);
-            Width = Height = side;
+            Width = stroke ? 76 : side;
+            Height = side;
             IsHitTestVisible = false;
         }
 
@@ -85,18 +90,36 @@ public sealed partial class MainWindow
             InvalidateVisual();
         }
 
-        private BrushSettings ForSample(BrushSettings settings) => settings with
+        private BrushSettings ForSample(BrushSettings settings) => stroke ? settings with
+        {
+            Size = Math.Clamp(settings.Size, 4, 15) / Math.Max(1, settings.Scatter * 1.8)
+        } : settings with
         {
             Size = Math.Clamp(settings.Size, 1, side - 4),
             Scatter = 0, SizeJitter = 0, RotationJitter = 0
         };
 
+        private SKBitmap Preview(SKColor ink)
+        {
+            if (!stroke) return BrushStroke.RenderTip(brush, side, ink);
+            using var source = Pixels.NewColor((int)Width, side);
+            using var sample = new BrushStroke(source, brush, BrushMode.Paint, ink);
+            for (int i = 0; i <= 30; i++)
+            {
+                var t = i / 30f;
+                sample.AddSample(new(new(7 + 62 * t, side / 2f - 3 * MathF.Sin(t * MathF.Tau)),
+                    .12f + .88f * MathF.Sin(t * MathF.PI), Time: i * 5));
+            }
+            return sample.Working;
+        }
+
         public override void Render(DrawingContext context)
         {
             if (bitmap == null)
             {
-                using var preview = BrushStroke.RenderTip(brush, side);
-                bitmap = Ui.ToAvaloniaBitmap(preview, side);
+                var color = Palette.Foreground.Color;
+                using var preview = Preview(new SKColor(color.R, color.G, color.B));
+                bitmap = Ui.ToAvaloniaBitmap(preview, (int)Width);
             }
             context.DrawImage(bitmap, new Rect(Bounds.Size));
         }
@@ -117,6 +140,7 @@ public sealed partial class MainWindow
     private Button BrushLibrary(EditorSession target, out Action refresh)
     {
         bool eraser = target.Tool == Tool.Eraser;
+        var index = eraser ? settings.EraserIndex : settings.BrushIndex;
         var custom = eraser ? settings.EraserPresets : settings.BrushPresets;
         var title = eraser ? "Eraser presets" : "Brush presets";
         var sample = new TipSample(target.Brush, 16);
@@ -140,8 +164,8 @@ public sealed partial class MainWindow
             changed = false;
             var list = Ui.Column(4);
             var entries = new List<(BrushSettings Settings, Button Button, TextBlock Status)>();
-            var preview = new TipSample(target.Brush, 60);
-            var tipFields = Ui.Column(6);
+            var preview = new TipSample(target.Brush, (int)AngleDial.DefaultSize);
+            var tipFields = Ui.Column(12);
             void UpdateTip(BrushSettings brush)
             {
                 target.Brush = brush;
@@ -152,7 +176,7 @@ public sealed partial class MainWindow
 
             void BuildTipFields()
             {
-                const double width = 177;
+                const double width = double.NaN;
                 var roundness = Ui.SliderField("Roundness", target.Brush.TipRoundness * 100, BrushSettings.MinRoundness * 100, 100,
                     v => UpdateTip(target.Brush with { Roundness = v / 100 }), width: width, reset: 100);
                 roundness.Name = "BrushTipRoundness";
@@ -161,14 +185,34 @@ public sealed partial class MainWindow
                 var angle = Ui.AngleField("Tip angle", target.Brush.TipAngle, -180, 180,
                     v => UpdateTip(target.Brush with { Angle = v }), width, Controls.AngleDialStyle.Line, reset: 0);
                 angle.Name = "BrushTipAngle";
+                if (preview.Parent is Grid previous) previous.Children.Remove(preview);
                 tipFields.Children.Clear();
-                tipFields.Children.Add(roundness);
+                roundness.Unit = " %";
+                roundness.PanelLabelWidth = 90;
+                var degrees = ((Grid)angle).Children.OfType<SliderField>().Single();
+                degrees.PanelLabelWidth = 90;
+                degrees.Unit = "°";
+                tipFields.Children.Add(PaintLayout.Columns("40,*", 10, preview, roundness));
                 tipFields.Children.Add(angle);
             }
 
+            var category = 0;
+            var collections = index.Collections.Values.Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+            string Id(BrushPreset preset, bool saved) => BrushLibraryIndex.Key(preset.Name, saved);
             void Entry(BrushPreset preset, bool saved)
             {
                 var (entry, status) = BrushPresetRow(preset, saved);
+                var id = Id(preset, saved);
+                var favorite = new MenuItem { Header = Locale.T(index.Favorites.Contains(id) ? "Remove from favorites" : "Add to favorites") };
+                var menu = new ContextMenu { Items = { favorite } };
+                entry.ContextMenu = menu;
+                favorite.Click += (_, _) =>
+                {
+                    if (!index.Favorites.Add(id)) index.Favorites.Remove(id);
+                    settings.SaveInBackground();
+                    Populate();
+                };
                 if (saved)
                 {
                     var rename = new MenuItem { Header = Locale.T("Rename…") };
@@ -190,6 +234,7 @@ public sealed partial class MainWindow
                         if (!await dialog.Ask(this)) return;
                         custom.Remove(preset.Name);
                         custom[name.Text!.Trim()] = preset.Settings;
+                        index.Remove(preset.Name, name.Text.Trim());
                         settings.SaveInBackground();
                     };
                     delete.Click += async (_, _) =>
@@ -197,13 +242,25 @@ public sealed partial class MainWindow
                         flyout.Hide();
                         if (!await Prompts.Confirm(this, "Delete preset?", preset.Name, "Delete")) return;
                         custom.Remove(preset.Name);
+                        index.Remove(preset.Name);
                         settings.SaveInBackground();
                     };
-                    var menu = new ContextMenu { Items = { rename, delete } };
-                    entry.ContextMenu = menu;
+                    var replace = new MenuItem { Header = Locale.T("Replace with current brush…") };
+                    replace.Click += async (_, _) =>
+                    {
+                        flyout.Hide();
+                        var current = target.Brush;
+                        if (!await Prompts.Confirm(this, "Replace with current brush?", preset.Name, "Replace")) return;
+                        custom[preset.Name] = current;
+                        settings.SaveInBackground();
+                    };
+                    menu.Items.Add(replace);
+                    menu.Items.Add(rename);
+                    menu.Items.Add(delete);
                 }
                 entry.Click += (_, _) =>
                 {
+                    index.Use(id);
                     target.Brush = preset.Settings.ForEditor();
                     BuildTipFields();
                     refreshOptions?.Invoke();
@@ -222,12 +279,22 @@ public sealed partial class MainWindow
             void Populate(int offset = 0)
             {
                 if (offset == 0) { entries.Clear(); list.Children.Clear(); }
-                var matches = available.Where(p => (p.Item2 ? p.Item1.Name : Locale.T(p.Item1.Name))
+                var filtered = category switch
+                {
+                    0 => available.AsEnumerable(),
+                    1 => available.Where(p => p.Item2),
+                    2 => available.Where(p => index.Favorites.Contains(Id(p.Item1, p.Item2))),
+                    3 => available.Where(p => index.Recent.Contains(Id(p.Item1, p.Item2)))
+                        .OrderBy(p => index.Recent.IndexOf(Id(p.Item1, p.Item2))),
+                    _ => available.Where(p => index.Collections.GetValueOrDefault(Id(p.Item1, p.Item2)) == collections[category - 4])
+                };
+                var matches = filtered.Where(p => (p.Item2 ? p.Item1.Name : Locale.T(p.Item1.Name))
                     .Contains(search.Text?.Trim() ?? "", StringComparison.CurrentCultureIgnoreCase)).Skip(offset).Take(41).ToArray();
+                if (matches.Length == 0) list.Children.Add(PaintLayout.Caption(Locale.T("No matching brushes")));
                 bool? group = null;
                 foreach (var (preset, saved) in matches.Take(40))
                 {
-                    if (group != saved)
+                    if (category == 0 && group != saved)
                         list.Children.Add(Ui.Label(Locale.T(saved ? "My presets" : "Built-in presets"), Palette.Secondary, 11));
                     group = saved;
                     Entry(preset, saved);
@@ -240,6 +307,15 @@ public sealed partial class MainWindow
                     }));
                 Refresh();
             }
+            var labels = new[] { Locale.T("All brushes"), Locale.T("My presets"), Locale.T("Favorites"), Locale.T("Recent") }
+                .Concat(collections).ToArray();
+            var filter = Ui.Combo(Enumerable.Range(0, labels.Length), 0, i => labels[i], i =>
+            {
+                category = i;
+                Populate();
+            }, 148);
+            filter.Name = "BrushCollection";
+            PaintLayout.FormatInput(filter);
             search.TextChanged += (_, _) => Populate();
             Populate();
 
@@ -253,14 +329,26 @@ public sealed partial class MainWindow
                 }
             };
             Refresh();
-            var save = Ui.TextButton("Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target.Brush, eraser); });
-            flyout.Content = Ui.Column(8, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold),
-                search, new ScrollViewer { Content = list, MaxHeight = 185 },
+            var save = Ui.IconButton(Icons.Disk, "Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target.Brush, eraser); });
+            save.Name = "SaveBrushPreset";
+            save.Classes.Remove("flat");
+            save.CornerRadius = new CornerRadius(17);
+            save.Width = 34;
+            save.Padding = default;
+            var studio = Ui.TextButton("Brush studio…", () => { flyout.Hide(); _ = EditBrush(target); });
+            var import = Ui.TextButton("Import…", () => { flyout.Hide(); _ = ImportBrushes(target); });
+            foreach (var action in new[] { studio, import, save })
+            {
+                action.Height = 34;
+                action.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+            search.Height = 32;
+            var panel = Ui.Column(12, PaintLayout.Columns("*,148", 10, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold), filter),
+                search, new ScrollViewer { Content = list, MaxHeight = 198 },
                 Ui.Separator(vertical: false), Ui.Label(Locale.T("Brush tip"), weight: FontWeight.SemiBold),
-                Ui.Row(10, preview, tipFields), save,
-                Ui.Row(6, Ui.TextButton("Brush studio…", () => { flyout.Hide(); _ = EditBrush(target); }),
-                    Ui.TextButton("Import…", () => { flyout.Hide(); _ = ImportBrushes(target); })));
-            ((Control)flyout.Content).Width = 270;
+                tipFields, PaintLayout.Columns("*,*,34", 10, studio, import, save));
+            panel.Width = 324;
+            flyout.Content = panel;
         };
         flyout.Closed += (_, _) =>
         {
@@ -305,8 +393,8 @@ public sealed partial class MainWindow
         var status = Ui.Label("", Palette.Secondary, 11);
         var row = new Button
         {
-            Classes = { "flat" }, CornerRadius = Palette.FieldRadius, Padding = new Thickness(12, 5),
-            Content = PaintLayout.Columns("22,*,Auto", 8, new TipSample(preset.Settings, 20), label, status),
+            Height = 34, Classes = { "flat" }, CornerRadius = Palette.FieldRadius, Padding = new Thickness(12, 5),
+            Content = PaintLayout.Columns("76,*,Auto", 10, new TipSample(preset.Settings, 24, stroke: true), label, status),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
         ToolTip.SetTip(row, name);
@@ -317,7 +405,7 @@ public sealed partial class MainWindow
     {
         var selected = preset == current;
         button.Background = selected ? Palette.Selected : Brushes.Transparent;
-        status.Text = selected ? "✓" : preset.Tip != null ? $"{preset.Size:0} px" : $"{preset.Hardness:P0}";
+        status.Text = selected ? "✓" : $"{preset.Size:0} px";
     }
 
     private async Task SaveBrushPreset(BrushSettings brush, bool eraser)
@@ -336,6 +424,7 @@ public sealed partial class MainWindow
         };
         if (!await dialog.Ask(this)) return;
         presets[name.Text!.Trim()] = brush;
+        (eraser ? settings.EraserIndex : settings.BrushIndex).Use(BrushLibraryIndex.Key(name.Text.Trim(), true));
         settings.Save();
         RebuildOptions();
     }

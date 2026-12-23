@@ -33,7 +33,7 @@ public static class BrushFile
         using var reader = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true);
         if (!reader.ReadBytes(4).AsSpan().SequenceEqual("LKBR"u8) || reader.ReadInt32() != 1) throw Invalid();
         var count = reader.ReadInt32();
-        if (count < 0 || count > DocumentLimits.MaxBrushPresets * 2) throw Invalid();
+        if (count < 0 || count > DocumentLimits.MaxBrushPresets * 3) throw Invalid();
         var masks = new Dictionary<string, BrushMask>();
         var budget = DocumentLimits.MaxBrushSamples;
         for (var i = 0; i < count; i++)
@@ -58,6 +58,10 @@ public static class BrushFile
         foreach (var preset in brushes)
         {
             if (preset?.Settings is not { } s || string.IsNullOrWhiteSpace(preset.Name) || preset.Name.Length > 100 ||
+                !Enum.IsDefined(s.Combine) || s.SecondaryScale is < .05 or > 4 || s.SecondaryDepth is < 0 or > 1 ||
+                s.SecondaryAngle is < -360 or > 360 || s.Pickup is < 0 or > 1 || s.Dilution is < 0 or > 1 ||
+                s.Depletion is < 0 or > 1 || s.SpeedSize is < 0 or > 1 || s.SpeedFlow is < 0 or > 1 ||
+                s.SizeResponse?.Valid() == false || s.FlowResponse?.Valid() == false ||
                 !Enum.IsDefined(s.Stabilizer) || !Enum.IsDefined(s.Orientation) ||
                 s.Size is < 1 or > BrushSettings.MaxEditorDiameter || s.Hardness is < 0 or > 1 ||
                 s.Opacity is < 0 or > 1 || s.Flow is < 0 or > 1 || s.Angle is < -360 or > 360 ||

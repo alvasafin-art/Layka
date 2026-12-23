@@ -36,6 +36,26 @@ public static class BrushPresets
         new("Fine spray", BrushSettings.PaintDefaults with
         {
             Size = 7, Hardness = .84, Scatter = 3.5, SizeJitter = .85, PressureFlow = true, Spacing = .12
+        }),
+        new("Gouache", BrushSettings.PaintDefaults with
+        {
+            Size = 60, Hardness = .68, Spacing = .11, MinimumSize = .45, PressureFlow = true,
+            Flow = .66, Pickup = .38, Dilution = .15, Depletion = .17, Grain = Paper, GrainDepth = .2
+        }),
+        new("Loaded flat", BrushSettings.PaintDefaults with
+        {
+            Size = 78, Tip = Bristles, MinimumSize = .55, Orientation = BrushOrientation.Direction,
+            Angle = 90, Spacing = .06, Pickup = .58, Depletion = .24, PressureFlow = true, Flow = .76
+        }),
+        new("Broken chalk", BrushSettings.PaintDefaults with
+        {
+            Size = 48, Secondary = Bristles, SecondaryAngle = 27, SecondaryDepth = .88, SecondaryScale = 1.4,
+            Hardness = .53, Spacing = .14, Grain = Paper, GrainDepth = .84, Flow = .59, RotationJitter = 12
+        }),
+        new("Speed ink", BrushSettings.PaintDefaults with
+        {
+            Size = 22, Hardness = 1, Smoothing = 40, MinimumSize = .06, SpeedSize = .72,
+            PressureSmoothing = .13, SizeResponse = new(.17, .55, .9)
         })
     ];
 

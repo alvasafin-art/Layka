@@ -246,7 +246,8 @@ public sealed partial class EditorSession
 #endif
         var prepared = TakePreparedStroke(target);
         var earlyDab = prepared != null && !prepared.Completion.IsCompleted && !lineFromLast &&
-            mode is BrushMode.Paint or BrushMode.Erase && Brush.TipRoundness == 1 && Brush.Tip == null && Brush.Grain == null &&
+            mode is BrushMode.Paint or BrushMode.Erase && Brush.TipRoundness == 1 && Brush.Tip == null && Brush.Grain == null && Brush.Secondary == null &&
+            Brush.Pickup == 0 && Brush.Dilution == 0 && Brush.Depletion == 0 &&
             Brush.TiltSize == 0 && Brush.Scatter == 0 && Brush.Orientation == BrushOrientation.Fixed && Brush.RotationJitter == 0;
         var firstPoint = strokeToLayer.MapPoint(point);
         if (earlyDab)
