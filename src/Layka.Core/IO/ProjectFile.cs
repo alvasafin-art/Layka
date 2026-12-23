@@ -227,7 +227,7 @@ public static class ProjectFile
         var lookups = new Dictionary<string, string>(); long lookupBytes = 0;
         var maps = new Dictionary<MoGeMap, string>(ReferenceEqualityComparer.Instance);
         var coverings = new Dictionary<SceneDepthCoverage, string>(ReferenceEqualityComparer.Instance);
-        var analyzed = new Dictionary<string, string>(StringComparer.Ordinal);
+        var analyzed = new Dictionary<(string Source, string Model, int Width, int Height), string>();
         long mapBytes = 0;
         var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         int layerCount = 0;
@@ -268,12 +268,13 @@ public static class ProjectFile
         string StoreDepth(MoGeMap map)
         {
             if (maps.TryGetValue(map, out var existing)) return existing;
-            if (map.SourceSha256.Length == 64 && analyzed.TryGetValue(map.SourceSha256, out existing)) return existing;
+            var identity = (map.SourceSha256, map.ModelSha256, map.Width, map.Height);
+            if (map.SourceSha256.Length == 64 && analyzed.TryGetValue(identity, out existing)) return existing;
             mapBytes += SceneDepthAsset.Size(map);
             if (mapBytes > DocumentLimits.MaxDocumentDepthBytes) throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
             var name = maps.Count + ".dmap";
             maps.Add(map, name);
-            if (map.SourceSha256.Length == 64) analyzed[map.SourceSha256] = name;
+            if (map.SourceSha256.Length == 64) analyzed[identity] = name;
             using var entry = Entry("depth/" + name, CompressionLevel.Fastest).Open();
             SceneDepthAsset.Write(entry, map);
             return name;

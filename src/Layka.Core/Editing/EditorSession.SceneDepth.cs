@@ -327,13 +327,14 @@ public sealed class SceneDepthInput
         };
     }
 
-    public Task<MoGeMap> AnalyzeRelative(SceneDepthDetail detail, CancellationToken cancellation, bool? preferGpu = null) => Task.Run(() =>
+    public Task<MoGeMap> AnalyzeRelative(SceneDepthDetail detail, CancellationToken cancellation, bool? preferGpu = null,
+        bool fogGrid = false) => Task.Run(() =>
     {
-        if (pixels != null) return RelativeSceneDepth.Analyze(pixels, detail, MoGeDepth.Stamp(pixels), cancellation, preferGpu);
+        if (pixels != null) return RelativeSceneDepth.Analyze(pixels, detail, MoGeDepth.Stamp(pixels), cancellation, preferGpu, fogGrid);
         using var fingerprint = RenderSource(cancellation);
         var scale = Math.Min(1d, (double)MoGeDepth.DetailedAnalysisEdge / Math.Max(SourceWidth, SourceHeight));
         using var original = RenderSource(cancellation, scale);
-        return RelativeSceneDepth.Analyze(original, detail, MoGeDepth.Stamp(fingerprint), cancellation, preferGpu);
+        return RelativeSceneDepth.Analyze(original, detail, MoGeDepth.Stamp(fingerprint), cancellation, preferGpu, fogGrid);
     }, cancellation);
 
     internal uint SampleAir(MoGeMap map)

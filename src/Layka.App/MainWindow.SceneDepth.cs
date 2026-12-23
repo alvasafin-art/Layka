@@ -182,6 +182,7 @@ public sealed partial class MainWindow
         workspace.Status = "Analyzing the photo on this device…";
         syncDepthProperties?.Invoke();
         var relative = workspace.Draft.UsesRelativeDepth;
+        var fogGrid = workspace.Draft.Kind == SceneDepthKind.Fog;
         var detail = workspace.Draft.Detail;
         MockupPreparationWindow? preparation = null;
         try
@@ -208,7 +209,8 @@ public sealed partial class MainWindow
             if (analysis == null && candidates.Count > 0)
             {
                 var current = await input.Fingerprint(cancellation.Token);
-                analysis = candidates.FirstOrDefault(map => (relative ? RelativeSceneDepth.DetailOf(map) == detail :
+                analysis = candidates.FirstOrDefault(map => (relative ?
+                    RelativeSceneDepth.DetailOf(map) == detail && RelativeSceneDepth.IsFogGrid(map) == fogGrid :
                     directional ? SceneLightAnalysis.UsesModel(map, normalModel) : MockupDepthAnalyzer.UsesSelectedModel(map)) && current.Matches(map));
             }
             if (analysis == null)
@@ -235,7 +237,7 @@ public sealed partial class MainWindow
                     _ = preparation.ShowDialog(this);
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => preparation.CompleteStage(1), Avalonia.Threading.DispatcherPriority.Background);
                 }
-                analysis = relative ? await input.AnalyzeRelative(detail, cancellation.Token, PanoramaSetup.UseOnnxGpu(settings)) :
+                analysis = relative ? await input.AnalyzeRelative(detail, cancellation.Token, PanoramaSetup.UseOnnxGpu(settings), fogGrid) :
                     directional ? await input.AnalyzeLight(normalModel, AiStorage.Root, settings.UseSelectionGpu, cancellation.Token,
                         PanoramaSetup.LightBackend(settings), normalModel == SceneLightNormalModel.Metric3D
                             ? PanoramaSetup.UseOnnxGpu(settings)
@@ -671,7 +673,7 @@ public sealed partial class MainWindow
         if (presetButtons.Length != 0)
             body.Children.AddRange([SceneSection(kind == SceneDepthKind.FocusBlur ? "Aperture" : "Preset"), SceneButtons(presetButtons)]);
         var controls = new List<(SliderField Field, Func<SceneDepthControls, double> Read)>();
-        void Slider(string name, string id, double max, Func<SceneDepthControls, double> read, Func<SceneDepthControls, double, SceneDepthControls> write,
+        SliderField Slider(string name, string id, double max, Func<SceneDepthControls, double> read, Func<SceneDepthControls, double, SceneDepthControls> write,
             double step = 1, string format = "0")
         {
             var scrubbing = false;
@@ -687,6 +689,7 @@ public sealed partial class MainWindow
             UseSceneSlider(field, id == "DepthRadius" ? " px" : kind == SceneDepthKind.SceneLight || id == "DepthFogFalloff" ? "" : "%");
             body.Children.Add(field);
             controls.Add((field, read));
+            return field;
         }
         Action? syncColor = null;
         Control ColorRow(string label, string id, Func<uint> current, Action<uint> write, Control? caption = null)
@@ -742,8 +745,10 @@ public sealed partial class MainWindow
             Slider("Falloff", "DepthFogFalloff", 3, s => s.FogFalloff, (s, value) => s with { FogFalloff = value }, .05, "0.00");
             Slider("Fade colors", "DepthFogDesaturation", 100, s => s.FogDesaturation * 100, (s, value) => s with { FogDesaturation = value / 100 });
         }
+        SliderField? edgeSmoothing = null;
         if (kind is SceneDepthKind.RangeMask or SceneDepthKind.Fog or SceneDepthKind.FocusBlur)
-            Slider("Smoothing", "DepthEdgeSmoothing", 100, s => s.EdgeSmoothing * 100, (s, value) => s with { EdgeSmoothing = value / 100 });
+            edgeSmoothing = Slider("Smoothing", "DepthEdgeSmoothing", 100, s => s.EdgeSmoothing * 100,
+                (s, value) => s with { EdgeSmoothing = value / 100 });
         CheckBox? autoFog = null;
         Control? fogColor = null;
         if (kind == SceneDepthKind.Fog)
@@ -903,6 +908,8 @@ public sealed partial class MainWindow
                 removeLight!.IsEnabled = draft.Controls.LightCount > 1;
             }
             foreach (var (field, read) in controls) field.Value = read(draft.Controls);
+            if (kind == SceneDepthKind.Fog && edgeSmoothing != null)
+                edgeSmoothing.IsVisible = draft.Effect is { } fog && !RelativeSceneDepth.IsFogGrid(fog.Map);
             for (int i = 0; i < quality.Length; i++) SelectSceneButton(quality[i], i == (int)draft.Detail);
             installDepth.IsVisible = workspace.Analysis == null && draft.IsCurrent && !workspace.CanApply &&
                 (draft.UsesRelativeDepth ? !RelativeSceneDepth.Model.IsInstalled :
