@@ -3896,3 +3896,85 @@ Layka could not determine the system proxy route for the image download.	Layka �
 The image download failed through the selected system proxy.	Не удалось скачать изображение через выбранный системный прокси.
 The result server refused access to the image.	Сервер выдачи отказал в доступе к изображению.
 The result server could not find the generated image.	Сервер выдачи не нашёл созданное изображение.
+Brush studio	Студия кистей
+Pen input	Перо
+Motion	Движение
+Test stroke	Пробный штрих
+Draw a stroke to compare settings.	Нарисуйте штрих и меняйте настройки.
+Example	Пример
+Minimum size	Мин. размер
+Size response	Отклик размера
+Flow response	Отклик подачи
+Pressure smoothing	Сглаживание нажима
+Size from tilt	Размер от наклона
+Pen sensitivity	Чувствительность пера
+Sensitivity applies to all brushes.	Чувствительность общая для всех кистей.
+Stabilizer	Стабилизация
+Pulled string	Натянутая нить
+Adaptive	Адаптивная
+Stroke direction	По движению
+Pen tilt	Наклон пера
+Barrel rotation	Вращение пера
+Scatter	Рассеивание
+Size jitter	Разброс размера
+Angle jitter	Разброс угла
+Grain depth	Глубина зерна
+Grain scale	Масштаб зерна
+Move with tip	Перемещать с кистью
+Load image…	Из файла…
+From selection	Из выделения
+From canvas	С холста
+Use alpha on load	При загрузке брать альфа-канал
+Unable to read this brush image.	Не удалось прочитать изображение кисти.
+Find a brush	Поиск кистей
+Show more	Показать ещё
+Export brush…	Экспорт кисти…
+Export set…	Экспорт набора…
+Import brushes	Импорт кистей
+Tip only	Только форма
+Basic settings	Основные параметры
+Brushes	Кисти
+Preview shows the first 40 brushes.	В списке показаны первые 40 кистей.
+Skipped	Пропущено
+Unable to read this brush set. Check the format and file size.	Не удалось прочитать набор кистей. Проверьте формат и размер файла.
+Studio ink	Тушь
+Broad nib	Широкое перо
+Dry bristles	Сухая щетина
+Charcoal	Уголь
+Fine spray	Мелкие брызги
+Import…	Импорт…
+Image	Изображение
+Invalid or unsupported brush library.	Повреждённый или неподдерживаемый набор кистей.
+Pressure	Нажим
+Delete preset?	Удалить кисть?
+Rename…	Переименовать…
+Delete…	Удалить…
+Low latency canvas	Низкая задержка холста
+Try faster canvas presentation after restarting Layka. Window transparency may change.	Новый режим вывода холста включится после перезапуска Layka. Прозрачность окон может измениться.
+Drag a point or use the arrow keys. Double-click to reset.	Перетаскивайте точки или используйте стрелки. Двойной щелчок сбрасывает кривую.
+Dual tip	Двойная кисть
+Mixing	Смешивание
+Mixes paint on the active RGB layer.	Смешивает краски на активном слое RGB.
+Color pickup	Подхват цвета
+Paint depletion	Расход краски
+Dilution	Разбавление
+Thin at speed	Сужение при ускорении
+Reduce flow at speed	Снижение потока
+Secondary size	Размер второй кисти
+Secondary angle	Угол второй кисти
+Combine	Сочетание
+Cut out	Вычитание
+Minimum	Минимум
+ABR conversion is approximate. Some dynamics, blending modes and bristle physics may differ.	Импорт ABR приблизительный. Динамика, режимы наложения и поведение щетины могут отличаться.
+Gouache	Гуашь
+Loaded flat	Плоская кисть с краской
+Broken chalk	Ломаный мел
+Speed ink	Динамическая тушь
+All brushes	Все кисти
+Favorites	Избранное
+No matching brushes	Кисти не найдены
+Add to favorites	В избранное
+Remove from favorites	Убрать из избранного
+Replace with current brush…	Заменить текущей кистью…
+Replace with current brush?	Заменить текущей кистью?
+Static tip	Статичный отпечаток

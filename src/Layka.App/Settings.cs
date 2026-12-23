@@ -70,6 +70,7 @@ public sealed class Settings
     public int PromptSelectionRevision { get; set; } = 1;
     public string? ObjectSelectionComfyModel { get; set; }
     public Layka.Editing.ViewOptions View { get; set; } = new();
+    public double TabletPressure { get; set; } = 1;
     public BrushSettings Brush { get; set; } = BrushSettings.PaintDefaults;
     public bool BrushSpacingDefaultsUpdated { get; init; } = true;
     public bool SelectionSampleAllLayers { get; set; }
@@ -80,6 +81,8 @@ public sealed class Settings
     public Dictionary<Layka.Editing.Tool, bool> RetouchSampleAllLayersByTool { get; set; } = [];
     public Dictionary<Layka.Editing.Tool, bool> CloneAlignedByTool { get; set; } = [];
     public Dictionary<Layka.Editing.Tool, double> FeatherByTool { get; set; } = [];
+    public BrushLibraryIndex BrushIndex { get; set; } = new();
+    public BrushLibraryIndex EraserIndex { get; set; } = new();
     public Dictionary<string, Layka.Painting.BrushSettings> EraserPresets { get; set; } = [];
     public Dictionary<string, Layka.Painting.BrushSettings> BrushPresets { get; set; } = [];
     /// <summary>The panels under the Layers panel by title: whether each is shown, collapsed to its header, and how tall it is.</summary>
@@ -100,6 +103,7 @@ public sealed class Settings
     public bool AiLorasEnabled { get; set; }
     public bool UseSelectionGpu { get; set; } = true;
     public bool UseRasterFilterGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
+    public bool LowLatencyCanvas { get; set; }
     public bool UseEditorGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
     public bool AiShowContextBounds { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Layka.AI.AutomaticAiMask.DefaultContextPercent;
@@ -377,7 +381,11 @@ public sealed class Settings
         catch { return new Settings { StorageNotice = "Preferences could not be read. Using defaults.", recoveredPreferences = true }; }
     }
 
-    private static readonly JsonSerializerOptions PreferencesJson = new() { MaxDepth = 128, WriteIndented = true };
+    private static readonly JsonSerializerOptions PreferencesJson = new()
+    {
+        MaxDepth = 128, WriteIndented = true,
+        Converters = { new Layka.IO.BrushFile.MaskReference(BrushResources.Resolve) }
+    };
 
     internal Settings CopyPreferences() => FromJson(JsonSerializer.Serialize(this, PreferencesJson));
 
@@ -402,6 +410,8 @@ public sealed class Settings
         value.ImageApiCutouts ??= [];
         value.ImageApiRates ??= [];
         value.EnhancerApiCatalogs ??= [];
+        if (value.BrushIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.BrushIndex = new();
+        if (value.EraserIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.EraserIndex = new();
         value.EraserPresets ??= [];
         value.BrushPresets ??= [];
         value.RecentCanvasPresets ??= [];

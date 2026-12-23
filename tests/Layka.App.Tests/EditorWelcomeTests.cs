@@ -307,6 +307,14 @@ public sealed class EditorWelcomeTests
             var dialog = Assert.Single(window.OwnedWindows);
             var elements = dialog.GetVisualDescendants().ToArray();
             var master = elements.OfType<ToggleSwitch>().Single(control => control.Name == "UseHardwareAcceleration");
+            var latency = elements.OfType<ToggleSwitch>().SingleOrDefault(control => control.Name == "LowLatencyCanvas");
+            Assert.Equal(OperatingSystem.IsWindows(), latency != null);
+            if (latency != null)
+            {
+                Assert.False(latency.IsChecked);
+                latency.IsChecked = true;
+                Assert.False(defaults.LowLatencyCanvas);
+            }
             var engines = elements.OfType<ComboBox>().Where(control =>
                 control.Name is "OnnxGeometryBackend" or "MoGe3Backend" or "MarigoldBackend").ToArray();
             Assert.Equal(3, engines.Length);

@@ -703,6 +703,7 @@ public sealed partial class CanvasView : Decorator
         else if (strokePreviewFrame != null) ResetStrokePreview(viewportReplacingStroke: true);
 
 #if CANVAS_PERFORMANCE
+        if (frameReceipt != null) TraceStrokeFrame?.Invoke("recorded", frameReceipt.Version);
         CanvasPerformanceTrace.StageCompleted("canvas prepare", preparing);
 #endif
         modelPaint?.ModelSubmit();

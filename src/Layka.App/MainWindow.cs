@@ -541,6 +541,7 @@ public sealed partial class MainWindow : StudioWindow
         // The first document starts from the remembered view options; later ones inherit them from the current tab.
         if (lastToolSource == null && !Onboarding.LessonSession.Find(added, out _))
         {
+            canvas.TabletPressure = Math.Clamp(settings.TabletPressure, .2, 5);
             added.View = settings.View; added.PaintBrush = settings.Brush.ForEditor();
             added.EraserBrush = (settings.EraserBrush ?? settings.Brush).ForEditor();
             added.HealingBrushHardness = settings.HealingBrushHardness;

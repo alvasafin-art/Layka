@@ -32,6 +32,16 @@ $env:LAYKA_PERF_LOW_LATENCY_COMPOSITION = '0'
 dotnet scripts/performance/BrushLatency/bin/Release/net10.0/Layka.App.Tests.dll interaction C:/bench/interaction-default-off.json
 ```
 
-Use a fresh process for each configuration. Set `LAYKA_PERF_EDITOR_GPU=1` to request editor OpenCL, independently of the presentation mode. Set `LAYKA_PERF_SOFTWARE_PRESENTATION=1` to force Avalonia's Win32 software renderer in the replay. Set `LAYKA_PERF_LOW_LATENCY_COMPOSITION=1` to request LowLatencyDxgiSwapChain first with the normal fallback list. Repeat in reverse configuration order and keep the window visible. The replay creates disposable synthetic documents and keeps editor preferences in memory.
+Set `LAYKA_PERF_ART_BRUSHES=1` to also replay 24 moves for each studio preset at its default size in the complex scene. These are Win32 mouse events at full pressure. Keep separate counts for canvas draws and desktop changes, since a sparse or translucent tip can miss the desktop probe. A physical tablet is needed to measure the input device and driver.
+
+For the artistic presets the replay fixes the seed and feeds a 5 ms sample interval to the brush engine so that jitter, speed and smoothing are reproducible. Injection and timing use the real clock. Compare the full layer hashes in `control` after each gesture across runs.
+
+For isolated brush moves, match the version requested by the move. Measure from posting the input to the following milestones.
+
+- `readyMs` marks the composed viewport or tile update reaching the UI thread. `Tiled` identifies the partial presentation path.
+- `recordedMs` marks recording the matching draw operation.
+- `presentedMs` marks Skia drawing the matching version. A cursor-only repaint may fire `canvasDrawMs` earlier. Count missing versions separately. Neither timing includes physical display scanout, RDP transport or pen hardware latency.
+
+Use a fresh process for each configuration. Set `LAYKA_PERF_EDITOR_GPU=1` to request editor OpenCL, independently of the presentation mode. Set `LAYKA_PERF_SOFTWARE_PRESENTATION=1` to force Avalonia's Win32 software renderer in the replay. Set `LAYKA_PERF_LOW_LATENCY_COMPOSITION=1` to use the application's low latency mode. In remote Windows sessions it requests RedirectionSurface. Set `LAYKA_PERF_FORCE_LOCAL_COMPOSITION=1` to reproduce the local DXGI preference on the remote host for comparison. Repeat in reverse configuration order and keep the window visible. The replay creates disposable synthetic documents and keeps editor preferences in memory.
 
 Wheel zoom enters at Avalonia's routed input boundary with Ctrl set explicitly. Pan, drags, panel hover and the brush control use Win32 messages sent to the replay window. The native stack uses explicit invalidation to isolate composition. Its warm samples intentionally reproduce the same pixels. The returned `events` and `draws` count routed events and canvas draw callbacks. `canvasDrawMs` ends at the first canvas draw callback after input arrives. `desktopPixelMs` detects a color change at a GDI probe point and can be absent if the point shows the same color. It represents observation of the Windows desktop, including the host desktop when the session runs over RDP. Set `LAYKA_PERF_SKIP_DESKTOP_PROBE=1` to check whether GDI polling affects the callback timing.

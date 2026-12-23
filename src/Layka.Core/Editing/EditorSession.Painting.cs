@@ -77,11 +77,11 @@ public sealed partial class EditorSession
     private SKPoint? cloneSource;
     private SKPoint? cloneOffset;
     private SKPoint? lastStrokeEnd;
-    private SKPoint? smoothingAnchor;
-    private SKPoint? smoothingPointer;
-    private float strokePressure = 1;
-    public SKPoint? BrushPosition => IsStroking ? smoothingAnchor : null;
-    public float BrushPressure => IsStroking && PressureSensitive ? strokePressure : 1;
+    private BrushInput strokeInput;
+    public double BrushAngle => BrushInputSample.Angle(Brush, strokeInput.Direction);
+    public BrushSample BrushInputSample => IsStroking ? strokeInput.Current : new(SKPoint.Empty);
+    public SKPoint? BrushPosition => IsStroking ? strokeInput.Current.Position : null;
+    public float BrushPressure => IsStroking && PressureSensitive ? strokeInput.Current.Pressure : 1;
 
     public bool IsStroking => stroke != null;
 
@@ -163,7 +163,7 @@ public sealed partial class EditorSession
     /// <summary>Starts painting at a document point. Returns false (with a reason) when the active layer can't be painted.</summary>
     /// <param name="mode">The brush to use; the current tool's when left out.</param>
     public bool BeginStroke(SKPoint point, out string? problem, bool lineFromLast = false, BrushMode? mode = null, float pressure = 1,
-        bool backgroundFrames = false)
+        bool backgroundFrames = false, BrushSample? pen = null, uint? seed = null)
     {
         problem = null;
         if (PixelEditLayer is not { } layer) { problem = "Select a layer to paint on."; return false; }
@@ -246,7 +246,9 @@ public sealed partial class EditorSession
 #endif
         var prepared = TakePreparedStroke(target);
         var earlyDab = prepared != null && !prepared.Completion.IsCompleted && !lineFromLast &&
-            mode is BrushMode.Paint or BrushMode.Erase && Brush.TipRoundness == 1;
+            mode is BrushMode.Paint or BrushMode.Erase && Brush.TipRoundness == 1 && Brush.Tip == null && Brush.Grain == null && Brush.Secondary == null &&
+            Brush.Pickup == 0 && Brush.Dilution == 0 && Brush.Depletion == 0 &&
+            Brush.TiltSize == 0 && Brush.Scatter == 0 && Brush.Orientation == BrushOrientation.Fixed && Brush.RotationJitter == 0;
         var firstPoint = strokeToLayer.MapPoint(point);
         if (earlyDab)
         {
@@ -276,7 +278,10 @@ public sealed partial class EditorSession
         }
         strokeMode = mode.Value;
         strokeSamplingMargin = DamageMargin;
-        var firstDamage = earlyDab ? stroke.AddPoint(firstPoint, PressureSensitive ? pressure : 1) : SKRectI.Empty;
+        strokeInput = new((pen ?? new(point, pressure)) with { Position = point });
+        if (Brush.Scatter > 0 || Brush.RotationJitter > 0 || Brush.SizeJitter > 0)
+            stroke.SetSeed(seed ?? (uint)Random.Shared.Next(1, int.MaxValue));
+        var firstDamage = earlyDab ? stroke.AddSample(ToLayerSample(point)) : SKRectI.Empty;
         prepared?.Completion.GetAwaiter().GetResult();
         SetTarget(layer, stroke.Working, constrainChannels: false);
         Pixels.SetLive(stroke.Working, true);
@@ -286,14 +291,12 @@ public sealed partial class EditorSession
             strokeEffectBase?.AddDamage(changed);
         }
         // The first dab always lands; from here on Smoothing decides how the brush follows.
-        smoothingAnchor = smoothingPointer = point;
-        strokePressure = pressure;
         if (earlyDab)
         {
             lastStrokeEnd = point;
             PublishStrokeDamage(stroke, firstDamage);
         }
-        else Paint(point, pressure);
+        else Paint(point);
         if (lineFromLast) Invalidate(AffectedArea(layer));
         return true;
     }
@@ -315,30 +318,42 @@ public sealed partial class EditorSession
         return sample;
     }
 
-    public void ContinueStroke(SKPoint point, float pressure = 1)
+    public void ContinueStroke(SKPoint point, float pressure = 1) => ContinueBrushSample(new(point, pressure));
+
+    private BrushSample ToLayerSample(SKPoint point) =>
+        strokeInput.Current with { Position = strokeToLayer.MapPoint(point), Pressure = BrushPressure };
+
+    private bool FilterInput(BrushSample sample) => strokeInput.Move(sample, Brush, ViewZoom,
+        strokeMode is BrushMode.Paint or BrushMode.Erase);
+
+    public void ContinueBrushSample(BrushSample input)
     {
-        if (stroke == null || strokeLayer == null) return;
-        if (TrackStrokePointer(point, pressure) is { } painted) Paint(painted, pressure);
+        if (stroke != null && strokeLayer != null && FilterInput(input)) Paint(strokeInput.Current.Position);
     }
 
-    /// <summary>Applies the ordered samples delivered together in a pointer event.</summary>
     public void ContinueStrokeSamples(ReadOnlySpan<(SKPoint Point, float Pressure)> points)
     {
+        Span<BrushSample> samples = points.Length <= 64 ? stackalloc BrushSample[points.Length] : new BrushSample[points.Length];
+        for (int i = 0; i < points.Length; i++) samples[i] = new(points[i].Point, points[i].Pressure);
+        ContinueBrushSamples(samples);
+    }
+
+    public void ContinueBrushSamples(ReadOnlySpan<BrushSample> points)
+    {
         if (stroke is not { } current || strokeLayer == null) return;
-        if (points.Length < 2 || !current.CanBatchSamples)
+        if (points.Length < 2 || !current.CanGroupSamples(IsEditingComponent))
         {
-            foreach (var (point, pressure) in points) ContinueStroke(point, pressure);
+            foreach (var point in points) ContinueBrushSample(point);
             return;
         }
-
-        Span<(SKPoint Point, float Pressure)> paintedPoints = points.Length <= 64
-            ? stackalloc (SKPoint, float)[points.Length] : new (SKPoint, float)[points.Length];
+        Span<BrushSample> paintedPoints = points.Length <= 64 ? stackalloc BrushSample[points.Length] : new BrushSample[points.Length];
         var count = 0;
-        foreach (var (point, pressure) in points)
+        foreach (var input in points)
         {
-            if (TrackStrokePointer(point, pressure) is not { } painted) continue;
+            if (!FilterInput(input)) continue;
+            var painted = strokeInput.Current.Position;
             lastStrokeEnd = painted;
-            paintedPoints[count++] = (strokeToLayer.MapPoint(painted), PressureSensitive ? pressure : 1);
+            paintedPoints[count++] = ToLayerSample(painted);
         }
         if (count == 0) return;
 #if CANVAS_PERFORMANCE
@@ -351,43 +366,13 @@ public sealed partial class EditorSession
         PublishStrokeDamage(current, changed);
     }
 
-    private SKPoint? TrackStrokePointer(SKPoint point, float pressure)
-    {
-        strokePressure = pressure;
-        smoothingPointer = point;
-        if (!IsSmoothing) smoothingAnchor = point;
-        return Smoothed(point);
-    }
-
-    /// <summary>
-    /// Where the brush actually is with Smoothing on: it trails the pointer on a string and only moves once the
-    /// pointer pulls that string taut, the model Photoshop uses. The string's length is in screen points, so it feels
-    /// the same however far the canvas is zoomed in. Null while the string is still slack, which is the whole point:
-    /// those jitters never reach the stroke.
-    /// </summary>
-    private SKPoint? Smoothed(SKPoint point)
-    {
-        if (!IsSmoothing || smoothingAnchor is not { } anchor) return point;
-        var radius = Brush.Smoothing / Math.Max(0.01, ViewZoom);
-        float dx = point.X - anchor.X, dy = point.Y - anchor.Y;
-        var distance = Math.Sqrt(dx * dx + dy * dy);
-        if (distance <= radius) return null;
-        var step = (float)((distance - radius) / distance);
-        var moved = new SKPoint(anchor.X + dx * step, anchor.Y + dy * step);
-        smoothingAnchor = moved;
-        return moved;
-    }
-
-    /// <summary>Smoothing is offered for Paint and Erase; healing, cloning and smearing keep their own feel.</summary>
-    private bool IsSmoothing => strokeMode is BrushMode.Paint or BrushMode.Erase && Brush.Smoothing > 0;
-
-    private void Paint(SKPoint point, float pressure)
+    private void Paint(SKPoint point)
     {
         if (stroke is not { } current) return;
 #if CANVAS_PERFORMANCE
         var dabbing = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var changed = current.AddPoint(strokeToLayer.MapPoint(point), PressureSensitive ? pressure : 1);
+        var changed = current.AddSample(ToLayerSample(point));
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("brush dabs", dabbing);
 #endif
@@ -464,7 +449,7 @@ public sealed partial class EditorSession
         if (stroke is not { } current || strokeLayer == null) return;
         var layer = strokeLayer;
         // Smoothing leaves the brush short of the pointer; the stroke ends where the hand did.
-        if (IsSmoothing && smoothingPointer is { } pointer && smoothingAnchor is { } anchor && pointer != anchor) Paint(pointer, strokePressure);
+        if (strokeInput.Pointer != strokeInput.Current.Position) Paint(strokeInput.Pointer);
         if (!ReferenceEquals(stroke, current)) return;
         if (stroke.Touched.IsEmpty)
         {
@@ -613,6 +598,6 @@ public sealed partial class EditorSession
         strokeEffectGrid?.Dispose();
         strokeEffectGrid = null;
         retouchDonor = null;
-        smoothingAnchor = smoothingPointer = null;
+        strokeInput = default;
     }
 }

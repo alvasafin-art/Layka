@@ -45,7 +45,7 @@ internal static class PsdDescriptor
 
     private sealed class UnknownItem : Exception;
 
-    private static Dictionary<string, object?> Read(ref PsdCursor cursor)
+    private static Dictionary<string, object?> Read(ref PsdCursor cursor, int depth = 0)
     {
         _ = cursor.Unicode(); // class name
         _ = cursor.Key();     // class ID
@@ -55,24 +55,25 @@ internal static class PsdDescriptor
         for (var i = 0; i < count; i++)
         {
             var key = cursor.Key();
-            items[key] = Item(ref cursor, cursor.Ascii(4));
+            items[key] = Item(ref cursor, cursor.Ascii(4), depth);
         }
         return items;
     }
 
-    private static object? Item(ref PsdCursor cursor, string type)
+    private static object? Item(ref PsdCursor cursor, string type, int depth)
     {
+        if (depth > 64) throw PsdException.Truncated();
         switch (type)
         {
             case "Objc":
             case "GlbO":
-                return Read(ref cursor);
+                return Read(ref cursor, depth + 1);
             case "VlLs":
             {
                 var count = cursor.U32();
                 if (count > 100_000) throw PsdException.Truncated();
                 var list = new List<object?>();
-                for (var i = 0; i < count; i++) list.Add(Item(ref cursor, cursor.Ascii(4)));
+                for (var i = 0; i < count; i++) list.Add(Item(ref cursor, cursor.Ascii(4), depth + 1));
                 return list;
             }
             case "doub": return cursor.F64();

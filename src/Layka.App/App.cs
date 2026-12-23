@@ -67,9 +67,11 @@ public sealed class App : Application
 
     internal void ApplyIconStyle(IconStyle style) => Resources[Icons.StyleResource] = style;
 
+    internal Settings? StartupSettings { private get; init; }
+
     public override void Initialize()
     {
-        var settings = Settings.Load();
+        var settings = StartupSettings ?? Settings.Load();
         Locale.Language = settings.Language;
         ApplyIconStyle(settings.IconStyle);
         Layka.Vision.ModelRunner.LinuxRuntimeCache = AiStorage.Root;

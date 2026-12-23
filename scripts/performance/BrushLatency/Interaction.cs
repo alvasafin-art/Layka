@@ -24,6 +24,8 @@ internal static partial class BrushLatency
         public string Phase { get; } = phase;
         public long Posted, Entered, Returned, FirstDraw, DesktopChanged;
         public int Events, Draws;
+        public long Version, Ready, Recorded, Presented;
+        public bool Tiled;
         public CanvasPerformanceTrace.Sample? Diagnostics;
     }
 
@@ -34,8 +36,8 @@ internal static partial class BrushLatency
         if (!software && !lowLatency) return;
         var options = new Win32PlatformOptions();
         if (software) options.RenderingMode = [Win32RenderingMode.Software];
-        if (lowLatency) options.CompositionMode = [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.WinUIComposition,
-            Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface];
+        if (lowLatency) options.CompositionMode = Program.LowLatencyModes(GetSystemMetrics(0x1000) != 0 &&
+            Environment.GetEnvironmentVariable("LAYKA_PERF_FORCE_LOCAL_COMPOSITION") != "1");
         builder.With(options);
     }
 
@@ -87,6 +89,18 @@ internal static partial class BrushLatency
             window.AddHandler(e, RoutedLeave, RoutingStrategies.Bubble, true);
         }
         CanvasPerformanceTrace.CanvasDrawCompleted += Recorded;
+        canvas.TraceStrokeFrame = (stage, version) =>
+        {
+            if (Volatile.Read(ref interaction) is not { } s || Volatile.Read(ref s.Version) != version) return;
+            var now = Stopwatch.GetTimestamp();
+            switch (stage)
+            {
+                case "tiles": s.Tiled = true; goto case "ready";
+                case "ready": Interlocked.CompareExchange(ref s.Ready, now, 0); break;
+                case "recorded": Interlocked.CompareExchange(ref s.Recorded, now, 0); break;
+                case "presented": Interlocked.CompareExchange(ref s.Presented, now, 0); break;
+            }
+        };
         await Task.Delay(300);
 
         // Refuse to attribute pixels from another window or a disconnected input desktop.
@@ -178,6 +192,32 @@ internal static partial class BrushLatency
             control["brush completed"] = !session.IsStroking && session.CanUndo;
             control["complex final pixels"] = HashView(session);
 
+            if (Environment.GetEnvironmentVariable("LAYKA_PERF_ART_BRUSHES") == "1")
+            {
+                var index = 0;
+                foreach (var preset in BrushPresets.All.Skip(2))
+                {
+                    session.Brush = preset.Settings;
+                    var origin = At(.30, .32 + .065 * index++);
+                    canvas.ReplaySeed = (uint)(700 + index);
+                    canvas.ReplayTime = 0;
+                    Send(Down, origin, flags: 1);
+                    await Task.Delay(100);
+                    for (var i = 1; i <= 24; i++)
+                    {
+                        var next = new PixelPoint(origin.X + i * 13, origin.Y + (int)(Math.Sin(i * .35) * 12));
+                        canvas.ReplayTime = i * 5;
+                        await Measure("brush " + preset.Name, next, () => Send(Move, next, flags: 1));
+                    }
+                    Send(Up, new PixelPoint(origin.X + 312, origin.Y), flags: 0);
+                    await Task.Delay(140);
+                    control[preset.Name + " completed"] = !session.IsStroking && session.CanUndo;
+                    control[preset.Name + " pixels"] = Convert.ToHexString(SHA256.HashData(session.ActiveLayer!.Pixels!.GetPixelSpan()));
+                    canvas.ReplaySeed = null;
+                    canvas.ReplayTime = null;
+                }
+            }
+
             var compatible = Scene(complex: false);
             window.AddSession(compatible);
             window.SelectTool(Tool.Move);
@@ -215,17 +255,21 @@ internal static partial class BrushLatency
         finally
         {
             timeEndPeriod(1);
+            canvas.TraceStrokeFrame = null;
             CanvasPerformanceTrace.CanvasDrawCompleted -= Recorded;
             File.WriteAllText(output, JsonSerializer.Serialize(new
             {
                 processId = process.Id, sessionId = process.SessionId, remote = GetSystemMetrics(0x1000) != 0,
                 desktopVisible, desktopError, desktopProbe = probeDesktop && desktopVisible, softwareRequested = software,
                 lowLatencyRequested = Environment.GetEnvironmentVariable("LAYKA_PERF_LOW_LATENCY_COMPOSITION") == "1",
+                forceLocalComposition = Environment.GetEnvironmentVariable("LAYKA_PERF_FORCE_LOCAL_COMPOSITION") == "1",
                 zoomInput = "Avalonia routed wheel, queued at Input priority", otherInput = "Win32 PostMessage",
                 hardwareSkia = canvas.HardwareViewportAvailable, editorRequested = editor, openCl = GpuAcceleration.OpenCl,
                 scaling = window.RenderScaling, window = window.ClientSize.ToString(), nativeExtent, control,
                 samples = samples.Select(s => new { phase = s.Phase, s.Events, s.Draws, queueMs = Elapsed(s.Posted, s.Entered),
                     inputMs = Elapsed(s.Entered, s.Returned), canvasDrawMs = Elapsed(s.Posted, s.FirstDraw),
+                    s.Tiled, readyMs = Elapsed(s.Posted, s.Ready), recordedMs = Elapsed(s.Posted, s.Recorded),
+                    presentedMs = Elapsed(s.Posted, s.Presented),
                     desktopPixelMs = Elapsed(s.Posted, s.DesktopChanged), diagnostics = s.Diagnostics })
             }, new JsonSerializerOptions { WriteIndented = true }));
         }
@@ -233,7 +277,7 @@ internal static partial class BrushLatency
 
         async Task Measure(string phase, PixelPoint point, Action emit, bool direct = false, bool pixelChangeExpected = true)
         {
-            var sample = new InteractionSample(phase);
+            var sample = new InteractionSample(phase) { Version = canvas.RequestedFrameVersion + 1 };
             CanvasPerformanceTrace.Reset();
             using var desktop = probeDesktop && desktopVisible && pixelChangeExpected ? new DesktopProbe() : null;
             var before = desktop?.Read(point, hover: true);
