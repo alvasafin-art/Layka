@@ -2144,7 +2144,7 @@ public class GenerationDockTests
     {
         var language = Locale.Language;
         Locale.Language = "en";
-        var window = new MainWindow { Width = 1536, Height = 988 };
+        var window = new MainWindow { Width = 2560, Height = 1440 };
         window.Show();
         try
         {
@@ -2161,7 +2161,10 @@ public class GenerationDockTests
             ClickToolbar(window, "AiPromptBoxes");
             var box = editor.AddPromptRegion(new(30 * photo.Width / 100, 35 * photo.Height / 100, 72 * photo.Width / 100, 89 * photo.Height / 100))!;
             editor.ChangePromptRegion(box with { Prompt = "lamb" });
-            window.Canvas.ZoomTo(630d / photo.Height);
+            window.Canvas.ZoomTo(1030d / photo.Height);
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(t => t.IsEffectivelyVisible);
+            prompt.Text = "lamb";
+            window.Canvas.Focus();
             Pump();
             Assert.True(Screenshots.Save(window, "layka-1-2"));
         }

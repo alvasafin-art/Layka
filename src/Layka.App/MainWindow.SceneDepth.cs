@@ -199,6 +199,7 @@ public sealed partial class MainWindow
                 if (document.SceneCamera is { } camera) candidates.Add(camera.Map);
                 candidates.AddRange(document.AllLayers().Select(layer => layer.SceneModel?.Map).OfType<MoGeMap>());
             }
+            var offlineLesson = Onboarding.LessonSession.Find(workspace.Draft.Parent, out _);
             MoGeMap? analysis = null;
             if (ActiveTutorial is { Analysis: { } saved } lesson && lesson.Editor == workspace.Draft.Parent &&
                 saved.Registration.SourceLayer == input.Source &&
@@ -210,12 +211,13 @@ public sealed partial class MainWindow
             {
                 var current = await input.Fingerprint(cancellation.Token);
                 analysis = candidates.FirstOrDefault(map => (relative ?
-                    RelativeSceneDepth.DetailOf(map) == detail && RelativeSceneDepth.IsFogGrid(map) == fogGrid :
+                    RelativeSceneDepth.DetailOf(map) == detail && (RelativeSceneDepth.IsFogGrid(map) == fogGrid ||
+                        offlineLesson && fogGrid && ReferenceEquals(map, workspace.Draft.Effect?.Map)) :
                     directional ? SceneLightAnalysis.UsesModel(map, normalModel) : MockupDepthAnalyzer.UsesSelectedModel(map)) && current.Matches(map));
             }
             if (analysis == null)
             {
-                if (Onboarding.LessonSession.Find(workspace.Draft.Parent, out _))
+                if (offlineLesson)
                 {
                     workspace.Status = Onboarding.LessonSession.Unavailable;
                     return false;

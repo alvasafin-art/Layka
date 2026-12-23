@@ -368,7 +368,7 @@ public sealed class DirectApiDeliveryTests
         public Uri? GetProxy(Uri destination) => ++Lookups == 1 ? first : later;
         public bool IsBypassed(Uri host) => false;
     }
-}
+
     [Fact]
     public async Task Unlisted_provider_pins_public_proxy_destination_but_keeps_origin_and_signature()
     {
@@ -388,3 +388,4 @@ public sealed class DirectApiDeliveryTests
             (_, _) => Task.FromResult(new[] { IPAddress.Loopback })));
         Assert.Equal(1, calls);
     }
+}

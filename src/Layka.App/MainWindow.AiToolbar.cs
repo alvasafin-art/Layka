@@ -202,6 +202,12 @@ public sealed partial class MainWindow
         {
             if (aiFloatingGenerate?.IsEnabled == true && aiInlineRun?.Holding == false) _ = LaunchToolbarAi(1);
         }
+        else if (e.Key == Key.Escape && !IsDragging && !InspectorPopupOpen && aiParameters.IsVisible)
+        {
+            CloseParameters();
+            ArrangeAiTools();
+            canvas.Focus();
+        }
         else if (e.Key == Key.Escape && !IsDragging && !InspectorPopupOpen && finishRegionCard == null &&
             finishDockRegionEdit == null && (aiComposer.IsKeyboardFocusWithin || session.Tool == Tool.PromptRegion))
         {
@@ -216,6 +222,7 @@ public sealed partial class MainWindow
     private void ChooseToolbarOperation(AiTaskKind task)
     {
         if (session == null || ToolbarBusy || ActiveTutorial == null && !AiGenerationControls.IsOperationEnabled(task)) return;
+        if (task != AiTaskKind.Upscale) CloseParameters();
         if (ActiveTutorial is { } lesson && (!lesson.IsEdit || task != Onboarding.LessonEdits.TaskFor(lesson.Operation)))
         {
             lesson.Feedback = Locale.T(Onboarding.LessonSession.Unavailable);

@@ -80,7 +80,8 @@ public class TutorialTests
 
     private static async Task WaitFor(MainWindow w, Func<bool> satisfied)
     {
-        for (int i = 0; i < 100; i++)
+        // Full-resolution compositing can exceed six seconds on shared runners.
+        for (int i = 0; i < 350; i++)
         {
             Pump(w);
             if (satisfied()) return;

@@ -186,8 +186,8 @@ public sealed partial class MainWindow
     {
         if (session is not { ActiveArtboard: { } active, Artboards.Count: > 0 } target) return;
         var boards = target.CaptureProject().Artboards;
-        var formats = new[] { ExportFormat.Png, ExportFormat.Jpeg, ExportFormat.Webp, ExportFormat.Tiff };
-        var formatPicker = new ComboBox { ItemsSource = new[] { "PNG", "JPEG", "WebP", "TIFF" }, SelectedIndex = 0 };
+        var formats = new[] { ExportFormat.Png, ExportFormat.Jpeg, ExportFormat.Webp, ExportFormat.Tiff, ExportFormat.Svg, ExportFormat.Pdf };
+        var formatPicker = new ComboBox { ItemsSource = new[] { "PNG", "JPEG", "WebP", "TIFF", "SVG", "PDF" }, SelectedIndex = 0 };
         var checks = boards.Select(board => new CheckBox { Content = board.Name, IsChecked = active.IsPasteboard || board.Id == active.Id }).ToArray();
         var names = new StackPanel { Spacing = 2 };
         foreach (var check in checks) names.Children.Add(check);
@@ -196,7 +196,9 @@ public sealed partial class MainWindow
             for (var i = 0; i < boards.Count; i++) checks[i].IsChecked = boards[i].Id == active.Id;
         });
         selectActive.IsEnabled = !active.IsPasteboard;
-        var body = Ui.Column(8, formatPicker, Ui.Row(8,
+        var bleed = Ui.Switch("Include bleed", false, _ => { });
+        bleed.IsVisible = boards.Any(board => RasterExportOptions.Bleed(board.Contents) > 0);
+        var body = Ui.Column(8, formatPicker, bleed, Ui.Row(8,
             Ui.TextButton("Select All", () => { foreach (var check in checks) check.IsChecked = true; }),
             selectActive), new ScrollViewer { Content = names, MaxHeight = 300, MinWidth = 260 });
         if (!await new DialogWindow("Export Artboards", body, "Export").Ask(this)) return;
@@ -205,26 +207,29 @@ public sealed partial class MainWindow
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = Locale.T("Export Artboards") });
         if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } directory) return;
         var format = formats[formatPicker.SelectedIndex];
+        var includeBleed = bleed.IsChecked == true;
         var quality = jpegQuality;
         try
         {
             var paths = ArtboardExportPaths(selected, directory, format);
             if (!await ExportStep("Exporting artboards…",
-                cancellation => WriteArtboards(selected, paths, format, quality, cancellation))) return;
+                cancellation => WriteArtboards(selected, paths, format, quality, cancellation, includeBleed))) return;
             ShowNote(Locale.Message($"Exported {selected.Length} artboards."));
         }
         catch (Exception error) { await Prompts.Alert(this, "Couldn't export", error.Message); }
     }
 
     internal static void WriteArtboards(IReadOnlyList<Artboard> boards, IReadOnlyList<string> paths,
-        ExportFormat format, int quality, CancellationToken cancellation)
+        ExportFormat format, int quality, CancellationToken cancellation, bool includeBleed = false)
     {
         var options = boards.Select(artboard =>
         {
             var board = artboard.Contents;
             var background = format == ExportFormat.Jpeg || format == ExportFormat.Tiff && board.ColorMode == CanvasColorMode.CMYK
                 ? ExportBackground.White : ExportBackground.Transparent;
-            var output = new RasterExportOptions(format, board.Width, board.Height, quality, background, false, true);
+            var pad = includeBleed ? RasterExportOptions.Bleed(board) : 0;
+            var output = new RasterExportOptions(format, board.Width + 2 * pad, board.Height + 2 * pad, quality, background, false, true)
+                { IncludeBleed = pad > 0 };
             if (!output.Fits(board.WorkingDepth))
                 throw new IOException($"“{artboard.Name}” ({board.Width} × {board.Height}) exceeds the {format} export size limit.");
             return output;
@@ -237,9 +242,11 @@ public sealed partial class MainWindow
             {
                 cancellation.ThrowIfCancellationRequested();
                 var board = boards[i].Contents;
-                using var raster = DocumentRenderer.Flatten(board);
+                using var raster = options[i].RenderBleed(board) ?? DocumentRenderer.Flatten(board);
                 using var ready = options[i].Prepare(raster);
-                ImageFiles.Save(ready ?? raster, staged[i], format, quality, board.Resolution, cancellation,
+                if (format is ExportFormat.Svg or ExportFormat.Pdf)
+                    PageExport.Save(staged[i], PageExport.Encode(ready ?? raster, format, board.Resolution, board, options[i]), cancellation);
+                else ImageFiles.Save(ready ?? raster, staged[i], format, quality, board.Resolution, cancellation,
                     options[i].OutputMode(board.ColorMode), overwrite: false);
             }
 
