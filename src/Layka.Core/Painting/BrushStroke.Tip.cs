@@ -74,6 +74,11 @@ public sealed unsafe partial class BrushStroke
     private float OvalCoverage(EllipseTip tip, float dx, float dy, float radius)
     {
         tip.Project(dx, dy, out var u, out var v);
+        return ProjectedOvalCoverage(tip, u, v, radius);
+    }
+
+    private float ProjectedOvalCoverage(EllipseTip tip, float u, float v, float radius)
+    {
         var squared = u * u + v * v;
         var outer = radius + .75f * tip.MaxSlope;
         if (squared >= outer * outer) return 0;

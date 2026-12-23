@@ -14,7 +14,7 @@ internal sealed class BrushStudio : DialogWindow
 {
     private readonly EditorSession session;
     private readonly BrushPad pad = new();
-    private readonly StackPanel fields = new() { Spacing = 11, Margin = new Thickness(0, 0, 12, 4) };
+    private readonly StackPanel fields = new() { Spacing = 16, Margin = new Thickness(0, 0, 12, 0) };
     private enum Slot { Primary, Grain, Secondary }
     private bool flowCurve;
     private readonly BrushSettings initial;
@@ -34,19 +34,23 @@ internal sealed class BrushStudio : DialogWindow
         Calibration = initialCalibration = calibration;
         tabs = new[] { "Brush tip", "Pen input", "Motion", "Grain", "Dual tip", "Mixing" }
             .Select((name, i) => Ui.TextButton(name, () => ShowPage(i))).ToArray();
-        var controls = Ui.Column(12, Ui.Column(5, Ui.Segments(tabs[..3]), Ui.Segments(tabs[3..])),
-            new ScrollViewer { Content = fields, Height = 366 });
+        body.Margin = new Thickness(6, 8, 6, 6);
+        var pages = Ui.Column(10, Ui.Segments(tabs[..3]), Ui.Segments(tabs[3..]));
+        pages.Margin = new Thickness(0, 0, 12, 0);
+        Buttons.Margin = new Thickness(6, 16, 6, 6);
+        foreach (var tab in tabs) tab.MinHeight = 32;
+        var controls = Ui.Column(20, pages, new ScrollViewer { Content = fields, Height = 382 });
         var caption = Ui.Label(Locale.T("Draw a stroke to compare settings."), Palette.Secondary, 12);
         pad.PenChanged = sample => caption.Text =
             $"{Locale.T("Pressure")} {sample.Pressure:P0}   ·   {Locale.T("Pen tilt")} {sample.TiltX:0}° / {sample.TiltY:0}°   ·   {Locale.T("Rotation")} {sample.Twist:0}°";
         var sensitivity = Ui.SliderField("Pen sensitivity", 100 / Calibration, 20, 500,
             v => { Calibration = 100 / v; Change(Result); }, width: double.NaN, reset: 100);
         sensitivity.Unit = " %";
-        var right = Ui.Column(10, PaintLayout.Columns("*,Auto", 8,
+        var right = Ui.Column(16, PaintLayout.Columns("*,Auto", 8,
                 Ui.Label(Locale.T("Test stroke"), weight: FontWeight.SemiBold), Ui.TextButton("Example", () => { pad.Demo(); caption.Text = Locale.T("Draw a stroke to compare settings."); })),
             new Border { Child = pad, Background = Brushes.White, ClipToBounds = true, CornerRadius = Palette.FieldRadius },
-            caption, Ui.Separator(false), sensitivity, PaintLayout.Caption(Locale.T("Sensitivity applies to all brushes.")));
-        body.Children.Add(PaintLayout.Columns("354,360", 18, controls, right));
+            caption, Ui.Separator(false), Ui.Column(10, sensitivity, PaintLayout.Caption(Locale.T("Sensitivity applies to all brushes."))));
+        body.Children.Add(PaintLayout.Columns("364,360", 16, controls, right));
         AddSecondaryAction("Reset", () => { Calibration = initialCalibration; sensitivity.Value = 100 / Calibration; Change(initial); ShowPage(selected); });
         Closed += (_, _) => pad.Shutdown();
         ShowPage(0);
@@ -109,6 +113,7 @@ internal sealed class BrushStudio : DialogWindow
                 var size = Ui.TextButton("Size response", () => { flowCurve = false; ShowPage(1); });
                 var flow = Ui.TextButton("Flow response", () => { flowCurve = true; ShowPage(1); });
                 fields.Children.Add(Ui.Segments(size, flow));
+                size.MinHeight = flow.MinHeight = 32;
                 Ui.SelectSegment(size, !flowCurve);
                 Ui.SelectSegment(flow, flowCurve);
                 var useFlow = flowCurve;

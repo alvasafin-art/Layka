@@ -538,7 +538,13 @@ public sealed partial class CanvasView
                 if (session.BeginStroke(pressDocument, out var problem, lineFromLast: shift && session.LastStrokeEnd != null,
                     mode: session.Tool == Tool.Brush && e.Pointer.Type == PointerType.Pen &&
                         (point.Properties.IsEraser || point.Properties.IsInverted) ? BrushMode.Erase : null,
-                    pen: TabletInput.Read(point, pressDocument, e.Timestamp, TabletPressure), backgroundFrames: true))
+#if CANVAS_PERFORMANCE
+                    seed: ReplaySeed,
+                    pen: TabletInput.Read(point, pressDocument, ReplayTime ?? e.Timestamp, TabletPressure),
+#else
+                    pen: TabletInput.Read(point, pressDocument, e.Timestamp, TabletPressure),
+#endif
+                    backgroundFrames: true))
                 {
                     strokePointer = e.Pointer.Id;
                     sampleTime = e.Timestamp;
@@ -832,7 +838,11 @@ public sealed partial class CanvasView
             var point = points[i];
             var position = ToDocument(point.Position);
             if (shift) position = ConstrainAngle(position, true);
-            samples[i] = TabletInput.Read(point, position, e.Timestamp - interval * (points.Count - 1 - i), TabletPressure);
+            var timestamp = e.Timestamp - interval * (points.Count - 1 - i);
+#if CANVAS_PERFORMANCE
+            timestamp = ReplayTime ?? timestamp;
+#endif
+            samples[i] = TabletInput.Read(point, position, timestamp, TabletPressure);
         }
         sampleTime = e.Timestamp;
         session!.ContinueBrushSamples(samples);

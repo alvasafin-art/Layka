@@ -64,11 +64,19 @@ internal static class Program
             .UsePlatformDetect().WithInterFont().LogToTrace();
         if (OperatingSystem.IsWindows() && startup.LowLatencyCanvas &&
             Environment.GetEnvironmentVariable("LAYKA_DISABLE_LOW_LATENCY") != "1")
-            builder.With(new Win32PlatformOptions { CompositionMode = LowLatencyModes() });
+            builder.With(new Win32PlatformOptions { CompositionMode = LowLatencyModes(IsRemoteSession) });
         return builder;
     }
 
-    internal static Win32CompositionMode[] LowLatencyModes() =>
-        [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.WinUIComposition,
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    private static bool IsRemoteSession => OperatingSystem.IsWindows() && GetSystemMetrics(0x1000) != 0;
+
+    // An RDP compositor can pace the swap chain at the slower remote display cadence.
+    // Keep local DXGI and its normal fallbacks unchanged. Only the opt-in mode uses this.
+    internal static Win32CompositionMode[] LowLatencyModes(bool remote) => remote
+        ? [Win32CompositionMode.RedirectionSurface]
+        : [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.WinUIComposition,
             Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface];
 }

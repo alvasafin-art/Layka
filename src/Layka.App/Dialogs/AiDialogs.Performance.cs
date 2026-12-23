@@ -126,7 +126,7 @@ public static partial class AiDialogs
                 Locale.Language == "ru" ? "Общий переключатель управляет всеми доступными задачами." :
                 "The main switch controls all supported tasks."), master), editorGpu, rasterGpu, selectionGpu)),
             .. OperatingSystem.IsWindows() ? new Control[] { SettingsGroup(Columns("*,Auto",
-                SettingsTitle("Low latency canvas", Locale.T("Try faster drawing with DXGI after restarting Layka. Window transparency may change.")), lowLatency)) }
+                SettingsTitle("Low latency canvas", Locale.T("Try faster canvas presentation after restarting Layka. Window transparency may change.")), lowLatency)) }
                 : Array.Empty<Control>(),
             geometry, Ui.Column(10, SettingsTitle("Devices"), adapter, diagnostics)];
     }

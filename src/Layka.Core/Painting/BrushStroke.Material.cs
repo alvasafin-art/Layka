@@ -99,7 +99,7 @@ public sealed unsafe partial class BrushStroke
                     if (old == ushort.MaxValue || HasMappedClip && !InsideMappedClip(x, y)) continue;
                     float dx = x + .5f - center.X;
                     tip.Project(dx, dy, out var u, out var v);
-                    var amount = shape == null ? OvalCoverage(tip, dx, dy, size)
+                    var amount = shape == null ? ProjectedOvalCoverage(tip, u, v, size)
                         : mask.Sample(.5f + u * sx, .5f + v * sy, false, settings.InvertTip);
                     if (amount <= 0) continue;
                     if (second != null)

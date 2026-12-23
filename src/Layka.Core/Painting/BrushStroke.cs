@@ -89,7 +89,10 @@ public sealed unsafe partial class BrushStroke : IDisposable
     private List<Stamp>? strokeStamps;
     private StampTiles? stampTiles;
     private readonly float hardness;
-    internal bool CanBatchSamples => !mixing && mode is (BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing);
+    // Wet deposits must read the previous dab, but tablet samples can still share one
+    // damage notification. Component edits need their channel constraints after each sample.
+    private bool CanBatchStamps => !mixing && mode is (BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing);
+    internal bool CanGroupSamples(bool componentEdit) => CanBatchStamps || mixing && !componentEdit;
     private bool BuildsCoverage => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Healing;
 
     /// <summary>The bitmap being painted; becomes the layer's new pixels when the stroke commits.</summary>
@@ -188,7 +191,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         // Small dabs are cheaper to color in the per-segment path. Both
         // paths publish the combined damage once for the input event.
-        var stamps = CanBatchSamples && fullRadius >= StrokeCoverage.TileSize
+        var stamps = CanBatchStamps && fullRadius >= StrokeCoverage.TileSize
             ? strokeStamps ??= new List<Stamp>(StampsPerBatch) : null;
         var dirty = SKRectI.Empty;
         foreach (var point in points)
@@ -230,12 +233,12 @@ public sealed unsafe partial class BrushStroke : IDisposable
             // Nearby dabs can share one color pass. For long moves, keep the work on the
             // tiles along the stroke so each pixel gets one color pass even on a diagonal.
             var deferColor = collected == null && length <= diameter
-                && CanBatchSamples;
+                && CanBatchStamps;
             // Carry a fraction of the current spacing. A change in pressure or direction
             // can shrink the next step but cannot place a dab behind this segment.
             var travelled = spacing * (1 - spacingPhase);
             var batch = collected;
-            if (batch == null && CanBatchSamples
+            if (batch == null && CanBatchStamps
                 && length - travelled >= (fullRadius >= StrokeCoverage.TileSize ? spacing : 3 * spacing)
                 && (fullRadius >= StrokeCoverage.TileSize || !deferColor))
                 batch = strokeStamps ??= new List<Stamp>(StampsPerBatch);

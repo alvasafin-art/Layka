@@ -58,12 +58,18 @@ public sealed unsafe partial class BrushStroke
         // Passing over the same pixel can change the hue without exceeding that limit.
         var cap = (float)settings.Opacity * SelectionAt(x, y) * ceiling;
         if (cap <= 0) return false;
-        var before = source.Read(x, y);
-        if (LockTransparency && before.A <= 0) return false;
-        var target = before * (1 - cap) + pigment * cap;
+        var target = pigment;
+        var alpha = 1f;
+        if (cap != 1 || LockTransparency)
+        {
+            var before = source.Read(x, y);
+            alpha = before.A;
+            if (LockTransparency && alpha <= 0) return false;
+            target = before * (1 - cap) + pigment * cap;
+        }
         var current = output.Read(x, y);
         var value = current + (target - current) * flow;
-        output.Write(x, y, LockTransparency ? WithAlpha(value, before.A) : value);
+        output.Write(x, y, LockTransparency ? WithAlpha(value, alpha) : value);
         return true;
     }
 }

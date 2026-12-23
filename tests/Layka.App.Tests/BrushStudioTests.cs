@@ -55,6 +55,16 @@ public class BrushStudioTests
                 Dispatcher.UIThread.RunJobs();
             }
             Page("Pen input");
+            var top = studio.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("segment") && Equals(b.Content, Locale.T("Brush tip")));
+            var lower = studio.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("segment") && Equals(b.Content, Locale.T("Grain")));
+            var response = studio.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("segment") && Equals(b.Content, Locale.T("Size response")));
+            Point Location(Control control) => control.TranslatePoint(default, studio)!.Value;
+            Assert.Equal(Location(top).X, Location(lower).X);
+            Assert.Equal(Location(top).X, Location(response).X);
+            Assert.True(Location(lower).Y - Location(top).Y - top.Bounds.Height >= 10);
+            Assert.True(Location(response).Y - Location(lower).Y - lower.Bounds.Height >= 20);
+            var tabRow = Assert.IsType<Grid>(top.Parent);
+            Assert.True(Location(pad).X - Location(tabRow).X - tabRow.Bounds.Width >= 24);
             var field = studio.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Pen sensitivity");
             field.Nudge(1);
             Assert.NotEqual(1, studio.Calibration);
@@ -74,6 +84,9 @@ public class BrushStudioTests
             Page("Motion");
             Assert.True(Screenshots.Save(studio, $"brush-motion-{language}-{theme}"));
             Page("Brush tip");
+            var tipFields = studio.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Spacing");
+            var scroller = tipFields.GetVisualAncestors().OfType<ScrollViewer>().First();
+            Assert.True(scroller.Extent.Height <= scroller.Viewport.Height);
             Assert.True(Screenshots.Save(studio, $"brush-tip-{language}-{theme}"));
             studio.Close(false);
             Assert.False(await task);

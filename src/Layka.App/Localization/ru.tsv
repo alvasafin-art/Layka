@@ -3876,7 +3876,7 @@ Delete preset?	Удалить кисть?
 Rename…	Переименовать…
 Delete…	Удалить…
 Low latency canvas	Низкая задержка холста
-Try faster drawing with DXGI after restarting Layka. Window transparency may change.	После перезапуска Layka будет использовать DXGI для ускорения отрисовки. Прозрачность окон может измениться.
+Try faster canvas presentation after restarting Layka. Window transparency may change.	Новый режим вывода холста включится после перезапуска Layka. Прозрачность окон может измениться.
 Drag a point or use the arrow keys. Double-click to reset.	Перетаскивайте точки или используйте стрелки. Двойной щелчок сбрасывает кривую.
 Dual tip	Двойная кисть
 Mixing	Смешивание

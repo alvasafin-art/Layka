@@ -341,7 +341,7 @@ public sealed partial class EditorSession
     public void ContinueBrushSamples(ReadOnlySpan<BrushSample> points)
     {
         if (stroke is not { } current || strokeLayer == null) return;
-        if (points.Length < 2 || !current.CanBatchSamples)
+        if (points.Length < 2 || !current.CanGroupSamples(IsEditingComponent))
         {
             foreach (var point in points) ContinueBrushSample(point);
             return;

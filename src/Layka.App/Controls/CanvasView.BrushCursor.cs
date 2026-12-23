@@ -6,6 +6,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 using Avalonia.Skia;
+using Avalonia.Threading;
 using Layka.Editing;
 using SkiaSharp;
 
@@ -68,7 +69,34 @@ public sealed partial class CanvasView
         return new Rect(Bounds.Size).Deflate(pad).Contains(cursorScreen) ? shape : null;
     }
 
-    internal void InvalidateBrushCursor() => ApplyCanvasCursor();
+    private DispatcherTimer? strokeCursorDeadline;
+
+    // Submitting the outline first can commit the old viewport for an extra frame.
+    // Join the pending stroke publication, with a deadline for expensive frames.
+    // Native mouse cursors, hover and moves without pending paint stay immediate.
+    internal void InvalidateBrushCursor()
+    {
+        if (drag == Drag.Stroke && session?.IsStroking == true &&
+            (framePreparationQueued || frameWork != null) && CurrentNativeBrushShape() == null)
+        {
+            if (strokeCursorDeadline == null)
+            {
+                strokeCursorDeadline = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(6) };
+                strokeCursorDeadline.Tick += (_, _) => FlushStrokeCursor();
+            }
+            if (!strokeCursorDeadline.IsEnabled) strokeCursorDeadline.Start();
+            return;
+        }
+        strokeCursorDeadline?.Stop();
+        ApplyCanvasCursor();
+    }
+
+    private void FlushStrokeCursor()
+    {
+        if (strokeCursorDeadline?.IsEnabled != true) return;
+        strokeCursorDeadline.Stop();
+        if (!frameDetached) ApplyCanvasCursor();
+    }
 
     internal void PreviewContextBrush(Point? position)
     {

@@ -13,7 +13,7 @@ Select Brush or Eraser and open **Presets → Brush studio**. A stroke in the pa
 
 For tablet testing, draw on the pad while watching pressure, tilt and rotation. The readings reflect what the platform and driver expose through Avalonia. An inverted pen erases while the brush is active. Test lift-off, fast hooks, slow diagonals, moving across the canvas edge and losing focus mid-stroke. Compare offline and live use on a physical device before drawing conclusions about latency.
 
-On Windows, enable **Settings → Performance → Low latency canvas** and restart to request a DXGI swap chain with the normal composition backends as fallbacks. Window transparency may change. Set LAYKA_DISABLE_LOW_LATENCY=1 before launching to bypass the option if a driver misbehaves.
+On Windows, enable **Settings → Performance → Low latency canvas** and restart. Local sessions request a DXGI swap chain with the normal fallbacks. When Windows reports a remote session, this option uses the redirection surface to reduce waiting for the next remote frame. Window transparency may change. Set LAYKA_DISABLE_LOW_LATENCY=1 before launching to bypass the option if a driver misbehaves.
 
 ## Interchange
 
@@ -22,6 +22,10 @@ On Windows, enable **Settings → Performance → Low latency canvas** and resta
 The native container starts with LKBR, little-endian int32 version 1, resource count, then width, height and row-major 8-bit samples for each resource. A byte length and UTF-8 JSON array of named settings follow. The resource ID is SHA-256 of the little-endian dimensions and samples. Resources are resolved only inside the file. Preferences keep IDs with separate files under Library/Brushes.
 
 Photoshop import accepts legacy v1/v2 and tagged v6/v7/v9/v10 subversions 1 and 2. Supported fields include basic geometry, spacing, sampled tips, and a subset of pressure and jitter controls. A shared tip can be referenced by several presets. Unmatched samples appear as tips only. Unsupported descriptor shapes are counted separately. Embedded grayscale and RGB patterns become monochrome grain by ID. A linked sampled secondary tip uses the Layka dual mask with relative size and rotation. Pressure-driven Photoshop opacity and flow both map to the flow response. Pattern blend modes, some dynamics, secondary tip spacing, group hierarchy, bristle physics and exact rendering remain outside this conversion. The review lists counts for transferred textures, dual masks, static approximations and skipped shapes. Static tips use the initial height map of an erodible tip, a sampled approximation of the shape and density of the bristles, or a soft airbrush footprint. They do not wear down as you draw. Modern layout references include [AbrKit format notes](https://github.com/focale-editor/abrkit/blob/main/docs/ABR.md) and [ABR format notes](https://github.com/darkly-art/darkly/blob/dev/docs/brush/abr-format.md).
+
+## Live preview
+
+The cursor and the newly composed stroke are scheduled together. If a frame takes longer, a 6 ms timer releases the cursor independently. The timer never delays submission of a ready frame. For eligible views, the compositor renders only damaged regions into the same display profile as the full canvas. The overlay contains copies of finished display pixels. It never replaces the underlying layer or its history. Masks, selections, unsupported transforms and large changes retain the existing full viewport path when required.
 
 ## Validation
 

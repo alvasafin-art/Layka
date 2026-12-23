@@ -168,6 +168,33 @@ public class BrushDynamicsTests
         Assert.Same(result, b.ActiveLayer.Pixels);
     }
 
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Wet_tablet_packet_keeps_deposit_order_and_notifies_the_viewport_once(ColorDepth depth)
+    {
+        var a = EditorSession.NewCanvas(320, 200, SKColors.Coral, depth);
+        var b = EditorSession.NewCanvas(320, 200, SKColors.Coral, depth);
+        var brush = BrushPresets.All.Single(p => p.Name == "Gouache").Settings;
+        foreach (var session in new[] { a, b })
+        {
+            session.Brush = brush;
+            session.Foreground = SKColors.DarkCyan;
+            Assert.True(session.BeginStroke(new(50, 100), out var error, mode: BrushMode.Paint), error);
+        }
+        var path = Enumerable.Range(1, 28).Select(i => new BrushSample(
+            new(50 + i * 6, 100 + 30 * MathF.Sin(i * .34f)), .25f + i * .02f, Time: 4 * i)).ToArray();
+        var updates = 0;
+        b.ViewportInvalidated += (_, _) => updates++;
+        foreach (var point in path) a.ContinueBrushSample(point);
+        b.ContinueBrushSamples(path);
+        Assert.Equal(1, updates);
+        Assert.True(a.ActiveLayer!.Pixels!.GetPixelSpan().SequenceEqual(b.ActiveLayer!.Pixels!.GetPixelSpan()));
+        a.EndStroke();
+        b.EndStroke();
+        Assert.True(a.ActiveLayer.Pixels.GetPixelSpan().SequenceEqual(b.ActiveLayer.Pixels.GetPixelSpan()));
+    }
+
     [Fact]
     public void Tilt_and_twist_change_shape_while_mouse_keeps_nominal_size()
     {
