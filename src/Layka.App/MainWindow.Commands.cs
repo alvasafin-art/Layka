@@ -105,7 +105,8 @@ public sealed partial class MainWindow
             Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.Artboards.Count > 0),
             Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
             Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.W, ctrl | shift | alt, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true,
-                searchTerms: "PNG JPEG JPG WebP TIFF TIF"),
+                searchTerms: "PNG JPEG JPG WebP TIFF TIF SVG PDF"),
+            Item("Print…", () => _ = PrintDocument(), Key.P, ctrl, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
             Line(),
             Item("Close Project", () => _ = CloseSession(session!), Key.W, ctrl),
             Item("Quit", Close, Key.Q, ctrl, needsDocument: false));
@@ -1537,8 +1538,14 @@ public sealed partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     flattened ??= DocumentRenderer.Flatten(snapshot);
                     token.ThrowIfCancellationRequested();
-                    using var prepared = options.Prepare(flattened);
-                    ImageFiles.Save(prepared ?? flattened, path, options.Format, options.Quality,
+                    using var expanded = options.RenderBleed(snapshot);
+                    using var prepared = options.Prepare(expanded ?? flattened);
+                    var output = prepared ?? expanded ?? flattened;
+                    if (options.Format is ExportFormat.Pdf or ExportFormat.Svg)
+                        PageExport.Save(path, PageExport.Encode(output, options.Format, snapshot.Resolution, snapshot, options), token);
+                    else if (options.PressProfile is { } profile && options.OutputMode(snapshot.ColorMode) == CanvasColorMode.CMYK)
+                        PageExport.Save(path, PressOutput.Encode(output, profile, options.KeepMetadata ? snapshot.Resolution : null, token), token);
+                    else ImageFiles.Save(output, path, options.Format, options.Quality,
                         options.KeepMetadata ? snapshot.Resolution : null, token, options.OutputMode(snapshot.ColorMode));
                 }
                 var done = background

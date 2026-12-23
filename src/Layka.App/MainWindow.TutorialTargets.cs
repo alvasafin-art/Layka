@@ -220,12 +220,8 @@ public sealed partial class MainWindow
                 break;
             case ("08", 2):
                 if (editor.Selection != null) Menu("_Select", "Deselect");
-                else if (lessonFlyout is { IsOpen: true } menu && menu.Items.OfType<MenuItem>().LastOrDefault() is { } advanced)
-                {
-                    if (!advanced.IsSubMenuOpen) At(advanced, T("Откройте дополнительные настройки.", "Open Advanced settings."));
-                    else At(advanced.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Header, "16 ∶ 9")), T("Выберите 16∶9.", "Choose 16∶9."));
-                }
-                else Ai("AiExpand", T("Откройте меню расширения кадра.", "Open the expansion menu."));
+                else if (aiParameters.IsVisible) ButtonAt("ExpandRatio16x9", T("Выберите 16∶9.", "Choose 16∶9."));
+                else Ai("AiExpand", T("Откройте панель расширения кадра.", "Open the expansion panel."));
                 break;
             case ("08", 3): ButtonAt("ApplyCrop", T("Нажмите «Применить», чтобы достроить края кадра.", "Click Apply to generate the extended edges.")); break;
             case ("09", 1): Ai("AiAddReference"); break;

@@ -584,7 +584,7 @@ public class GenerationDockTests
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.Classic, 1280)]
     [InlineData("en", EditorTheme.LightNeutral, 900)]
-    public void Expansion_menu_groups_ratios_and_previews_a_centered_frame(string language, EditorTheme theme, int width)
+    public void Expansion_panel_groups_ratios_and_previews_a_centered_frame(string language, EditorTheme theme, int width)
     {
         var app = (App)Application.Current!;
         var before = (Locale.Language, app.CurrentTheme);
@@ -603,37 +603,28 @@ public class GenerationDockTests
             Pump();
             ClickToolbar(window, "AiToolsToggle");
             ClickToolbar(window, "AiExpand");
-            var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
-            var items = menu.Items.OfType<MenuItem>().ToArray();
-            Assert.Equal(new[] { "+20 %", Locale.T("To canvas edges"), Locale.T("Set bounds manually"), Locale.T("Advanced settings") },
-                items.Select(i => i.Header as string));
-            Assert.All(items, item => Assert.Null(item.Icon));
-            Assert.True(Screenshots.Save(window, $"ai-expand-menu-{language}"));
-            var more = items.Last();
-            more.IsSubMenuOpen = true;
-            Pump();
-            var formats = more.Items.OfType<MenuItem>().ToArray();
+            var panel = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiParameters");
+            Assert.True(panel.IsEffectivelyVisible);
+            var items = panel.GetVisualDescendants().OfType<Button>().Where(b => b.Name == null).ToArray();
+            var formats = panel.GetVisualDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("ExpandRatio") == true).ToArray();
             var ratios = new[] { (1, 1), (5, 4), (4, 3), (16, 9), (2, 1), (4, 5), (3, 4), (9, 16), (1, 2) };
             Assert.Equal(ratios.Length, formats.Length);
             Assert.True(Screenshots.Save(window, $"ai-expand-formats-{language}"));
             foreach (var (x, y) in ratios)
             {
-                var item = Assert.Single(formats, f => Equals(f.Header, $"{x} ∶ {y}"));
-                var icon = Assert.IsType<Border>(item.Icon);
-                Assert.Equal((double)x / y, icon.Width / icon.Height, 3);
-                Assert.True(icon.CornerRadius.TopLeft > 0);
-                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                var item = Assert.Single(formats, f => f.Name == $"ExpandRatio{x}x{y}");
+                item.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var rect = Assert.IsType<SKRect>(window.Canvas.CropRect);
                 Assert.True(rect.Width >= 480 && rect.Height >= 320);
                 Assert.Equal(rect.Width * y, rect.Height * x);
                 Assert.InRange(rect.MidX, 240f, 240.5f);
                 Assert.InRange(rect.MidY, 160f, 160.5f);
             }
-            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(new SKRect(-96, -64, 576, 384), window.Canvas.CropRect);
-            items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(new SKRect(0, 0, 480, 320), window.Canvas.CropRect);
-            items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(Tool.Crop, owner.Tool);
         }
         finally
@@ -1671,7 +1662,8 @@ public class GenerationDockTests
             Click("AiToolsToggle");
             Assert.True(Screenshots.Save(window, "editor-ux-upscale-button"));
             Click("AiUpscale");
-            var pickerDialog = Assert.IsType<DialogWindow>(Assert.Single(window.OwnedWindows));
+            Assert.Empty(window.OwnedWindows);
+            var pickerDialog = window;
             var picker = pickerDialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleModelPicker");
             Assert.True(Assert.IsType<ImageModelChoice>(picker.SelectedItem).BuiltIn);
             var scale = pickerDialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleScale");
@@ -1679,7 +1671,7 @@ public class GenerationDockTests
                 scale.TranslatePoint(default, pickerDialog)!.Value.X, -.5, .5);
             scale.SelectedIndex = 1;
             Assert.True(Screenshots.Save(pickerDialog, "editor-ux-upscale-model-picker"));
-            pickerDialog.FooterButtons.Children.OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Click("ApplyAiParameters");
             for (var i = 0; i < 120 && !window.OwnedWindows.Any(w => w.Title == Locale.T("Install built-in model")); i++)
             {
                 await Task.Delay(15, TestContext.Current.CancellationToken);
@@ -2145,5 +2137,39 @@ public class GenerationDockTests
     {
         window.AiTasks.ApiKey = () => "test-only";
         window.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
+    }
+
+    [AvaloniaFact]
+    public void Release_preview_shows_a_region_on_the_mask_lesson_photo()
+    {
+        var language = Locale.Language;
+        Locale.Language = "en";
+        var window = new MainWindow { Width = 1536, Height = 988 };
+        window.Show();
+        try
+        {
+            var photo = Layka.IO.ProjectFile.Load(Onboarding.TutorialCatalog.PathOf("03-meadow.lk")).Layers.Single(l => l.Name == "Луг").Pixels!;
+            var doc = new Document(photo.Width, photo.Height);
+            doc.Layers.Add(Layer.Raster("Alpine meadow", photo));
+            var editor = new EditorSession(doc);
+            editor.MarkSaved("Alpine meadow.lk");
+            window.AddSession(editor);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            window.Settings.ShowToolTipsOnFirstUse = false;
+            OpenEditPrompt(window);
+            ClickToolbar(window, "AiPromptBoxes");
+            var box = editor.AddPromptRegion(new(30 * photo.Width / 100, 35 * photo.Height / 100, 72 * photo.Width / 100, 89 * photo.Height / 100))!;
+            editor.ChangePromptRegion(box with { Prompt = "lamb" });
+            window.Canvas.ZoomTo(630d / photo.Height);
+            Pump();
+            Assert.True(Screenshots.Save(window, "layka-1-2"));
+        }
+        finally
+        {
+            window.Session?.MarkSaved("Alpine meadow.lk");
+            window.Close();
+            Locale.Language = language;
+        }
     }
 }

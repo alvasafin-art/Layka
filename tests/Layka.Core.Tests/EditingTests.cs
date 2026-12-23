@@ -722,7 +722,7 @@ public class EditingTests
     {
         using var bitmap = Gradient(32, 24);
         // Stream decoding here is Skia's formats; TIFF is independently decoded by Magick in the app tests.
-        foreach (var format in Enum.GetValues<ExportFormat>().Where(f => f != ExportFormat.Tiff))
+        foreach (var format in Enum.GetValues<ExportFormat>().Where(f => f is ExportFormat.Png or ExportFormat.Jpeg or ExportFormat.Webp))
         {
             var bytes = ImageFiles.Encode(bitmap, format);
             using var reloaded = ImageFiles.Load(new MemoryStream(bytes));

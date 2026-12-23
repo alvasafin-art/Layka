@@ -28,7 +28,7 @@ public static class RelativeSceneDepth
         : model == FineHash || model == FineFogGridHash ? SceneDepthDetail.Fine : null;
     public static bool IsFogGrid(MoGeMap? map) => IsFogGrid(map?.ModelSha256);
     internal static bool IsFogGrid(string? model) => model == FogGridHash || model == FineFogGridHash;
-    internal static string FogGridFingerprint(SceneDepthDetail detail) => detail == SceneDepthDetail.Fine ? FineFogGridHash : FogGridHash;
+    public static string FogGridFingerprint(SceneDepthDetail detail) => detail == SceneDepthDetail.Fine ? FineFogGridHash : FogGridHash;
 
     private static readonly Vector3 Mean = new(.485f, .456f, .406f);
     private static readonly Vector3 Deviation = new(.229f, .224f, .225f);

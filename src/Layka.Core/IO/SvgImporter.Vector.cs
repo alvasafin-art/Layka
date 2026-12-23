@@ -56,6 +56,28 @@ public static partial class SvgImporter
             else return null;
         }
 
+        // Resolve geometry in the initial user coordinate system, before fitting or group transforms.
+        var viewportWidth = widthValue / matrix.ScaleX;
+        var viewportHeight = heightValue / matrix.ScaleY;
+        foreach (var element in root.Descendants())
+        {
+            if (element.Name.LocalName is not ("rect" or "circle" or "ellipse" or "line" or "text" or "image")) continue;
+            foreach (var attribute in element.Attributes())
+            {
+                if (!attribute.Value.TrimEnd().EndsWith('%')) continue;
+                var basis = attribute.Name.LocalName switch
+                {
+                    "x" or "cx" or "x1" or "x2" or "width" or "rx" => viewportWidth,
+                    "y" or "cy" or "y1" or "y2" or "height" or "ry" => viewportHeight,
+                    "r" => MathF.Sqrt((viewportWidth * viewportWidth + viewportHeight * viewportHeight) / 2),
+                    _ => 0
+                };
+                if (basis == 0) continue;
+                float resolved = basis * Fraction(attribute.Value.Trim());
+                if (!float.IsFinite(resolved)) return null;
+                attribute.Value = resolved.ToString("R", CultureInfo.InvariantCulture);
+            }
+        }
         matrix = matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale));
         var owned = new List<SKBitmap>();
         try
@@ -115,7 +137,7 @@ public static partial class SvgImporter
     private sealed record Style(string Fill = "black", string Stroke = "none", string FillOpacity = "1",
         string StrokeOpacity = "1", string StrokeWidth = "1", string FillRule = "nonzero", string StrokeCap = "butt",
         string FontFamily = TextStyle.DefaultFontFamily, string FontSize = "16", string FontWeight = "normal",
-        string FontStyle = "normal", string TextAnchor = "start", string StrokeJoin = "miter", string Color = "black");
+        string FontStyle = "normal", string TextAnchor = "start", string StrokeJoin = "miter", string Color = "black", string LetterSpacing = "normal");
 
     private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent,
         ref long budget, ref int count, List<SKBitmap> owned, IReadOnlyDictionary<string, XElement> gradients, int level)
@@ -131,7 +153,7 @@ public static partial class SvgImporter
         if (css.Any(item => item.Length != 2 || item[0] is not ("fill" or "stroke" or "fill-opacity" or "stroke-opacity"
                 or "stroke-width" or "fill-rule" or "stroke-linecap" or "opacity" or "display" or "visibility"
                 or "stroke-linejoin" or "stroke-dasharray" or "color" or "clip-rule"
-                or "font-family" or "font-size" or "font-weight" or "font-style" or "text-anchor"))) return false;
+                or "font-family" or "font-size" or "font-weight" or "font-style" or "letter-spacing" or "text-anchor"))) return false;
         string Get(string name, string fallback) => css.LastOrDefault(item => item[0] == name)?[1] ?? (string?)element.Attribute(name) ?? fallback;
         if (Get("display", "") == "none") return true;
         if (Get("stroke-dasharray", "none") != "none") return false;
@@ -145,7 +167,7 @@ public static partial class SvgImporter
             Get("stroke-width", inherited.StrokeWidth), Get("fill-rule", inherited.FillRule), Get("stroke-linecap", inherited.StrokeCap),
             Get("font-family", inherited.FontFamily), Get("font-size", inherited.FontSize), Get("font-weight", inherited.FontWeight),
             Get("font-style", inherited.FontStyle), Get("text-anchor", inherited.TextAnchor),
-            Get("stroke-linejoin", inherited.StrokeJoin), Get("color", inherited.Color));
+            Get("stroke-linejoin", inherited.StrokeJoin), Get("color", inherited.Color), Get("letter-spacing", inherited.LetterSpacing));
         var name = (string?)element.Attribute("id") ?? kind;
         if (kind == "g" || kind == "svg" && level == 0)
         {
@@ -226,13 +248,17 @@ public static partial class SvgImporter
         var value = Regex.Replace(element.Value, @"\s+", " ").Trim();
         if (value.Length == 0) return true;
         var size = Length(style.FontSize);
+        var spacing = style.LetterSpacing.Trim();
+        var tracking = spacing == "normal" ? 0 : spacing.EndsWith("em", StringComparison.Ordinal)
+            ? Length(spacing[..^2]) * size : Length(spacing);
+        if (!float.IsFinite(tracking) || tracking is < -100 or > 1000) return false;
         if (value.Length > TextStyle.MaxLength || !float.IsFinite(size) || size <= 0 || size > 4096 ||
             !Paint(style.Fill, style.FillOpacity, gradients, SKRect.Empty, out var fill, out var gradient) || gradient != null)
             return false;
         if (fill == null) return true;
         var text = new TextStyle
         {
-            Text = value, Size = size, Color = fill.Value,
+            Text = value, Size = size, Tracking = tracking, Color = fill.Value,
             FontFamily = style.FontFamily.Split(',')[0].Trim(' ', '\'', '"'),
             Bold = style.FontWeight is "bold" or "bolder" || int.TryParse(style.FontWeight, out var weight) && weight >= 600,
             Italic = style.FontStyle is "italic" or "oblique"

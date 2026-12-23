@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Platform.Storage;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
@@ -48,8 +49,20 @@ internal static class RasterExportDialog
         var convert = Ui.Switch("Convert to sRGB", document.ColorMode != CanvasColorMode.CMYK, _ => { });
         var metadata = Ui.Switch("Keep metadata", false, _ => { });
         Locale.Tip(metadata, "Include the document resolution (PPI). Camera metadata is not stored in the project.");
+        var bleed = Ui.Switch("Include bleed", false, _ => { });
+        bleed.Name = "IncludeBleed";
+        int padding = RasterExportOptions.Bleed(document);
+        bleed.IsVisible = padding > 0;
+        int SourceWidth() => source.Width + (bleed.IsChecked == true ? 2 * padding : 0);
+        int SourceHeight() => source.Height + (bleed.IsChecked == true ? 2 * padding : 0);
+        byte[]? profile = null;
+        var chooseProfile = Ui.TextButton("Press ICC profile…", () => { });
+        chooseProfile.Name = "ChoosePressProfile";
+        chooseProfile.MaxWidth = 256;
+        var clearProfile = Ui.IconButton(Icons.Close, "Remove", () => { });
+        var profiles = Ui.Row(6, chooseProfile, clearProfile);
         var formats = Enum.GetValues<ExportFormat>();
-        string[] names = ["PNG", "JPEG", "WebP", "TIFF"];
+        string[] names = ["PNG", "JPEG", "WebP", "TIFF", "SVG", "PDF"];
         Button[] choices = names.Select(name => new RadioButton { Content = name, GroupName = "ExportFormat" }).ToArray();
         Button[] zoom = new[] { "Fit", "100%" }.Select(label => new RadioButton
             { Content = Locale.T(label), GroupName = "ExportZoom" }).ToArray();
@@ -125,6 +138,7 @@ internal static class RasterExportDialog
         sizeError.TextWrapping = TextWrapping.Wrap;
         sizeError.IsVisible = false;
         var formatRow = Ui.Segments(choices);
+        foreach (var choice in choices) { choice.MinWidth = 0; choice.Padding = new(5, 0); }
         formatRow.Name = "ExportFormats";
         var qualityRow = Row("Quality", Ui.Row(10, qualitySlider, quality));
         qualityRow.Name = "ExportQualityRow";
@@ -136,7 +150,7 @@ internal static class RasterExportDialog
         var settings = Ui.Column(20,
             Ui.Column(11, Ui.Column(7, Ui.Label(Locale.T("Format"), weight: FontWeight.SemiBold), formatRow), qualityRow),
             Ui.Column(10, dimensions, Row("Scale", scale), sizeError),
-            Ui.Column(8, Ui.Row(13, Caption("Background"), Ui.Row(8, backgrounds)), convert, inkNote, metadata));
+            Ui.Column(8, Ui.Row(13, Caption("Background"), Ui.Row(8, backgrounds)), bleed, convert, profiles, inkNote, metadata));
         settings.Width = 336;
         settings.VerticalAlignment = VerticalAlignment.Top;
         var previewHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
@@ -177,7 +191,8 @@ internal static class RasterExportDialog
         panel.Children.Add(footer);
 
         RasterExportOptions Options() => new(format, (int)(width.Value ?? 0), (int)(height.Value ?? 0), (int)(quality.Value ?? 90),
-            background, convert.IsChecked == true, metadata.IsChecked == true);
+            background, convert.IsChecked == true, metadata.IsChecked == true)
+            { IncludeBleed = bleed.IsChecked == true, PressProfile = profiles.IsVisible ? profile : null };
         var synchronizing = false;
         void SetRatio(NumericUpDown edited, NumericUpDown partner, double ratio)
         {
@@ -188,15 +203,50 @@ internal static class RasterExportDialog
             synchronizing = false;
             QueuePreview();
         }
-        width.ValueChanged += (_, _) => SetRatio(width, height, (double)source.Height / source.Width);
-        height.ValueChanged += (_, _) => SetRatio(height, width, (double)source.Width / source.Height);
+        bleed.IsCheckedChanged += (_, _) =>
+        {
+            synchronizing = true;
+            var previousWidth = bleed.IsChecked == true ? source.Width : source.Width + padding * 2;
+            var previousHeight = bleed.IsChecked == true ? source.Height : source.Height + padding * 2;
+            width.Value = ScaleSize(SourceWidth(), (double)(width.Value ?? previousWidth) / previousWidth);
+            height.Value = ScaleSize(SourceHeight(), (double)(height.Value ?? previousHeight) / previousHeight);
+            synchronizing = false;
+            QueuePreview();
+        };
+        chooseProfile.Click += async (_, _) =>
+        {
+            try
+            {
+                var files = await dialog.StorageProvider.OpenFilePickerAsync(new()
+                {
+                    Title = Locale.T("Press ICC profile…"),
+                    FileTypeFilter = [new FilePickerFileType("CMYK ICC") { Patterns = ["*.icc", "*.icm", "*.ICC", "*.ICM"] }]
+                });
+                if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+                profile = PressOutput.ReadProfile(path);
+                chooseProfile.Content = System.IO.Path.GetFileName(path);
+                QueuePreview();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                await Prompts.Alert(dialog, "ICC", Locale.T("Select a valid CMYK output profile."));
+            }
+        };
+        clearProfile.Click += (_, _) =>
+        {
+            profile = null;
+            chooseProfile.Content = Locale.T("Press ICC profile…");
+            QueuePreview();
+        };
+        width.ValueChanged += (_, _) => SetRatio(width, height, (double)SourceHeight() / SourceWidth());
+        height.ValueChanged += (_, _) => SetRatio(height, width, (double)SourceWidth() / SourceHeight());
         scale.SelectionChanged += (_, _) =>
         {
             if (synchronizing || scale.SelectedIndex < 0 || scale.SelectedIndex == custom) return;
             synchronizing = true;
             var factor = factors[scale.SelectedIndex];
-            width.Value = ScaleSize(source.Width, factor);
-            height.Value = ScaleSize(source.Height, factor);
+            width.Value = ScaleSize(SourceWidth(), factor);
+            height.Value = ScaleSize(SourceHeight(), factor);
             synchronizing = false;
             QueuePreview();
         };
@@ -233,7 +283,9 @@ internal static class RasterExportDialog
             generation++;
             timer.Stop();
             var options = Options();
-            inkNote.Text = Locale.T(options.OutputMode(document.ColorMode) == CanvasColorMode.CMYK
+            profiles.IsVisible = options.OutputMode(document.ColorMode) == CanvasColorMode.CMYK;
+            clearProfile.IsVisible = profile != null;
+            inkNote.Text = profiles.IsVisible && profile != null ? Locale.T("CMYK TIFF with press profile. Preview is RGB.") : Locale.T(options.OutputMode(document.ColorMode) == CanvasColorMode.CMYK
                 ? "CMYK TIFF with an opaque background and no press ICC profile."
                 : "This format and conversion setting export RGB.");
             var transparent = options.AllowsTransparency(document.ColorMode);
@@ -315,12 +367,15 @@ internal static class RasterExportDialog
             var factor = (double)ReducedPreviewSide / longest;
             options = options with { Width = ScaleSize(options.Width, factor), Height = ScaleSize(options.Height, factor) };
         }
-        using var prepared = options.Prepare(source);
-        var bitmap = prepared ?? source;
-        var bytes = ImageFiles.Encode(bitmap, options.Format, options.Quality,
+        using var expanded = options.RenderBleed(document);
+        using var prepared = options.Prepare(expanded ?? source);
+        var bitmap = prepared ?? expanded ?? source;
+        var bytes = options.Format is ExportFormat.Pdf or ExportFormat.Svg
+            ? PageExport.Encode(bitmap, options.Format, document.Resolution, document, options)
+            : ImageFiles.Encode(bitmap, options.Format, options.Quality,
             resolution: options.KeepMetadata ? document.Resolution : null, colorMode: options.OutputMode(document.ColorMode));
         // TIFF uses lossless encoding and Skia has no TIFF decoder.
-        if (options.Format == ExportFormat.Tiff) return (Ui.ToAvaloniaBitmap(bitmap, exact ? longest : ReducedPreviewSide, displayProfile), bytes.LongLength, exact);
+        if (options.Format is ExportFormat.Tiff or ExportFormat.Pdf or ExportFormat.Svg) return (Ui.ToAvaloniaBitmap(bitmap, exact ? longest : ReducedPreviewSide, displayProfile), bytes.LongLength, exact);
         using var stream = new MemoryStream(bytes);
         using var decoded = ImageFiles.Load(stream, depth: ColorDepth.Eight, preserveProfile: true);
         return (Ui.ToAvaloniaBitmap(decoded, exact ? longest : ReducedPreviewSide, displayProfile), bytes.LongLength, exact);

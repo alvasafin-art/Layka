@@ -31,7 +31,7 @@ public sealed partial class MainWindow
             (settings.HasExplicitImageModel(task) ? ConfiguredPanelChoice(task) : null) ?? builtIn;
         var documentSize = new PixelSize(document.Width, document.Height);
         if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, editor.Selection != null,
-            preferred, models, documentSize) is not { } selected || !current() || ToolbarBusy) return;
+            preferred, models, documentSize, editorInToolbar ? body => ParameterPanel("AI Upscale", body, "Upscale") : null) is not { } selected || !current() || ToolbarBusy) return;
         if (selected.BuiltIn)
         {
             await UpscaleLocal(null, settings.OperationFor(selected.Engine.Id, task).UpscaleFactor);

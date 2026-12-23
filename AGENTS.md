@@ -1,5 +1,7 @@
 # Agent notes for Layka
 
+Use English only for all pull request titles and descriptions, and for all release titles and release notes.
+
 Use `alvasafin-art/Layka` (base branch `main`) for development, testing, PRs and releases. Check the remote before publishing. Composa is a read-only historical test project unless explicitly requested. Adapt any ports to the current Layka UI, retain its features and settings, and verify the combined behavior in Layka.
 
 Ship four x64 app downloads per release: Windows installer and portable ZIP, Linux DEB and portable AppImage. Keep the updater metadata and packages, checksums and required corresponding sources alongside them.

@@ -147,7 +147,7 @@ public sealed partial class MainWindow
         EnableAiReferenceDrop(aiComposer);
         aiPropertiesHost.Children.AddRange([aiPropertyResults, aiPropertyRegions]);
         aiActionBar.Child = aiWideActions;
-        aiToolbarOverlay.Children.AddRange([aiComposer, aiResultBar, aiActionBar]);
+        aiToolbarOverlay.Children.AddRange([aiParameters, aiComposer, aiResultBar, aiActionBar]);
         aiToolbarOverlay.SizeChanged += (_, _) => UpdateFitInset();
     }
 
@@ -163,6 +163,7 @@ public sealed partial class MainWindow
 
     private void OpenToolbarPrompt(AiTaskKind task, bool focus = true)
     {
+        CloseParameters();
         if (session == null) return;
         var state = ToolbarState;
         aiToolsOpen = state.Prompt = true;
@@ -297,65 +298,90 @@ public sealed partial class MainWindow
         flyout.ShowAt(anchor);
     }
 
+    private readonly Border aiParameters = AiSurface("AiParameters", 12);
+    private EditorSession? parameterOwner;
+    private TaskCompletionSource<bool>? parameterChoice;
+
+    private void CloseParameters(bool apply = false)
+    {
+        if (parameterChoice == null) return;
+        var pending = parameterChoice;
+        parameterChoice = null;
+        parameterOwner = null;
+        aiParameters.Child = null;
+        aiParameters.IsVisible = false;
+        pending.TrySetResult(apply);
+    }
+
+    private Task<bool> ParameterPanel(string title, Control body, string? action = null)
+    {
+        bool toggle = parameterChoice != null && Equals(aiParameters.Tag, title);
+        CloseParameters();
+        if (toggle || session == null) { ArrangeAiTools(); return Task.FromResult(false); }
+        aiToolsOpen = true;
+        HideToolbarPrompt(true);
+        var completion = parameterChoice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        parameterOwner = session;
+        var close = AiToolButton("CloseAiParameters", Icons.Close, "Close", () => { CloseParameters(); ArrangeAiTools(); });
+        var header = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Ui.Label(Locale.T(title)), close } };
+        Grid.SetColumn(close, 1);
+        var stack = Ui.Column(10, header, body);
+        if (action != null)
+        {
+            var run = Ui.TextButton(action, () => { CloseParameters(true); ArrangeAiTools(); }, true);
+            run.Name = "ApplyAiParameters";
+            run.HorizontalAlignment = HorizontalAlignment.Right;
+            stack.Children.Add(run);
+        }
+        aiParameters.Tag = title;
+        aiParameters.Child = stack;
+        aiParameters.IsVisible = true;
+        ArrangeAiTools();
+        return completion.Task;
+    }
+
     private void ExpansionMenu(Control anchor)
     {
         if (session is not { } owner) return;
-        var menu = AiCommandMenu(PlacementMode.TopEdgeAlignedRight);
-        if (ActiveTutorial?.Id == "08")
-        {
-            lessonFlyout = menu;
-            menu.Closed += (_, _) => { if (lessonFlyout == menu) lessonFlyout = null; };
-        }
         var w = owner.Document.Width;
         var h = owner.Document.Height;
-        bool CurrentDocument() => session == owner && owner.Document.Width == w && owner.Document.Height == h;
-        MenuItem Preset(string title, int width, int height)
+        Button Preset(string title, int width, int height)
         {
-            var item = new MenuItem { Header = Locale.T(title) };
-            item.Click += (_, _) =>
+            var item = Ui.TextButton(title, () =>
             {
-                if (!CurrentDocument()) return;
-                HideToolbarPrompt(true);
+                CloseParameters();
+                ArrangeAiTools();
+                if (session != owner || owner.Document.Width != w || owner.Document.Height != h) return;
                 SelectTool(Tool.Crop);
                 if (width == 0) { canvas.PreviewExpansion(SKRectI.Empty); return; }
                 var left = (w - width) / 2;
                 var top = (h - height) / 2;
                 canvas.PreviewExpansion(new SKRectI(left, top, left + width, top + height));
-            };
+            });
+            item.HorizontalAlignment = HorizontalAlignment.Stretch;
             return item;
         }
-
-        menu.Items.Add(Preset("+20 %", w + 2 * Math.Max(1, w / 5), h + 2 * Math.Max(1, h / 5)));
-        menu.Items.Add(Preset(owner.ActiveArtboard == null ? "To canvas edges" : "To artboard edges", w, h));
-        menu.Items.Add(Preset("Set bounds manually", 0, 0));
-        menu.Items.Add(new Separator());
-        var more = new MenuItem { Header = Locale.T("Advanced settings") };
+        var ratios = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3 };
         foreach (var (x, y) in new[] { (1, 1), (5, 4), (4, 3), (16, 9), (2, 1), (4, 5), (3, 4), (9, 16), (1, 2) })
         {
             int unit = Math.Max((w + x - 1) / x, (h + y - 1) / y);
             var item = Preset($"{x} ∶ {y}", unit * x, unit * y);
+            item.Name = $"ExpandRatio{x}x{y}";
+            item.Margin = new Thickness(2);
             item.IsEnabled = unit * x != w || unit * y != h;
-            double scale = 16d / Math.Max(x, y);
-            item.Icon = new Border
-            {
-                Width = x * scale, Height = y * scale, CornerRadius = new CornerRadius(2.5),
-                BorderBrush = Palette.IconForeground, BorderThickness = new Thickness(1.4),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-            };
-            more.Items.Add(item);
+            ratios.Children.Add(item);
         }
+        var panel = Ui.Column(6, ratios, Ui.Row(6,
+            Preset("+20 %", w + 2 * Math.Max(1, w / 5), h + 2 * Math.Max(1, h / 5)),
+            Preset(owner.ActiveArtboard == null ? "To canvas edges" : "To artboard edges", w, h),
+            Preset("Set bounds manually", 0, 0)));
         if (!canvas.ExpansionMode && (owner.Selection != null || CropExpands))
-        {
-            var run = new MenuItem { Header = Locale.T("Generative expand") };
-            run.Click += (_, _) =>
+            panel.Children.Add(Ui.TextButton("Generative expand", () =>
             {
-                if (CurrentDocument()) ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
-            };
-            more.Items.Add(new Separator());
-            more.Items.Add(run);
-        }
-        menu.Items.Add(more);
-        menu.ShowAt(anchor);
+                CloseParameters();
+                ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
+            }, true));
+        _ = ParameterPanel("AI expand", panel);
     }
 
     private void RefreshToolbarAi()
@@ -374,7 +400,7 @@ public sealed partial class MainWindow
 
         var state = ToolbarState;
         aiToggle.Background = ToolbarBusy ? Palette.Selected : Brushes.Transparent;
-        aiComposer.IsVisible = aiToolsOpen && state.Prompt;
+        aiComposer.IsVisible = aiToolsOpen && state.Prompt && !aiParameters.IsVisible;
         aiBoxButton.IsVisible = RegionPrompt.Supports(EditorTask);
         aiBoxButton.Background = session!.Tool == Tool.PromptRegion ? Palette.Selected : Brushes.Transparent;
         if (toolbarTitle != (EditorTask, Locale.Language))
@@ -452,8 +478,10 @@ public sealed partial class MainWindow
             bool compact = bottom && !settings.AiToolbarLabels && canvas.Bounds.Width >= 380;
             aiQuick.IsVisible = open && compact;
             toolBridge.IsVisible = !bottom || canvas.Bounds.Width >= 180;
+            if (!open || session != parameterOwner) CloseParameters();
+            aiParameters.MaxWidth = Math.Max(1, canvas.Bounds.Width - 12);
             aiActionBar.IsVisible = open && !compact && !aiComposer.IsVisible && !aiResultBar.IsVisible;
-            aiToolbarOverlay.IsVisible = open && (aiActionBar.IsVisible || aiComposer.IsVisible || aiResultBar.IsVisible);
+            aiToolbarOverlay.IsVisible = open && (aiParameters.IsVisible || aiActionBar.IsVisible || aiComposer.IsVisible || aiResultBar.IsVisible);
             aiToolbarOverlay.Margin = new Thickness(6, 6, 6, ToolInset + 8);
             aiToolbarOverlay.MaxWidth = Math.Max(1, canvas.Bounds.Width - 12);
             aiComposer.Width = Math.Clamp(canvas.Bounds.Width - 16, 1, 552);

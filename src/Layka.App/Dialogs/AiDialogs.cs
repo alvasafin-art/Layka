@@ -2454,7 +2454,7 @@ public static partial class AiDialogs
     }
 
     internal static async Task<ImageModelChoice?> Upscale(Window owner, Settings settings, int width, int height, bool selection,
-        ImageModelChoice? current = null, ImageModelChoice[]? models = null, PixelSize? builtInCanvas = null)
+        ImageModelChoice? current = null, ImageModelChoice[]? models = null, PixelSize? builtInCanvas = null, Func<Control, Task<bool>>? showPanel = null)
     {
         models ??= [];
         var model = models.FirstOrDefault(candidate => candidate.SelectionKey == current?.SelectionKey)
@@ -2521,9 +2521,10 @@ public static partial class AiDialogs
         var form = CanvasDialogs.Form(("Model", modelField), ("Scale", output));
         outputLabel = form.Children.OfType<TextBlock>().Single(label => Grid.GetRow(label) == 1);
         RefreshOutput();
-        var dialog = new DialogWindow("AI Upscale", Ui.Column(12, form, target), "Upscale")
-        { CanAccept = model?.Available == true };
-        if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
+        var body = Ui.Column(12, form, target);
+        var accepted = showPanel != null ? await showPanel(body) :
+            await new DialogWindow("AI Upscale", body, "Upscale") { CanAccept = model?.Available == true }.Ask(owner);
+        if (!accepted || model is not { Available: true }) return null;
         settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with
         {
             ApiQuality = UsesResolution() ? quality : Profile().ApiQuality,

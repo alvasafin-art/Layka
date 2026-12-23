@@ -130,6 +130,7 @@ public sealed partial class CanvasView
         if (session.View.ShowCanvasLayout && document.Layout.HasGuides)
         {
             var (layout, width, height, resolution) = (document.Layout, document.Width, document.Height, document.Resolution);
+            if (document.ColorMode != CanvasColorMode.CMYK) layout = layout with { BleedMm = 0 };
             steps.Add(canvas => CanvasLayoutDrawing.Draw(canvas, layout, width, height, resolution, view, hair));
         }
         if (session.View.ShowGrid)

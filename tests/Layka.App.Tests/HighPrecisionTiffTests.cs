@@ -8,6 +8,19 @@ namespace Layka.App.Tests;
 
 public class HighPrecisionTiffTests
 {
+    [Fact]
+    public void Press_tiff_embeds_the_selected_output_profile()
+    {
+        using var source = Pixels.NewColor(32, 24);
+        source.Erase(SKColors.Orange);
+        var profile = Magick.ColorProfiles.CoatedFOGRA39.ToByteArray();
+        var encoded = PressOutput.Encode(source, profile, 300, TestContext.Current.CancellationToken);
+        using var decoded = new Magick.MagickImage(encoded);
+        Assert.Equal(Magick.ColorSpace.CMYK, decoded.ColorSpace);
+        Assert.Equal(profile, decoded.GetColorProfile()!.ToByteArray());
+        Assert.Equal(300, decoded.Density.X, 1);
+    }
+
     [Theory]
     [InlineData(8)]
     [InlineData(16)]

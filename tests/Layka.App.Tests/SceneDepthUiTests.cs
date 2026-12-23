@@ -39,7 +39,7 @@ public sealed class SceneDepthUiTests
             var stamp = await captured.Fingerprint(TestContext.Current.CancellationToken);
             void Field(string name, object value) => typeof(MoGeMap).GetProperty(name,
                 System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(depth, value);
-            Field("ModelSha256", RelativeSceneDepth.Hash);
+            Field("ModelSha256", RelativeSceneDepth.FogGridFingerprint(SceneDepthDetail.Standard));
             Field("SourceSha256", stamp.Sha256);
             Assert.True(fog.Adopt(captured, depth));
             session.DeletePromptRegion(region.Number);

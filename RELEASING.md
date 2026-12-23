@@ -1,5 +1,7 @@
 # Releasing Layka
 
+Write all PR and release titles and descriptions in English only.
+
 Cutting a release is drafting it on GitHub. The version is derived from the tag by MinVer, so no version number is edited in a file, and the workflow builds and attaches every artifact.
 
 ## Steps

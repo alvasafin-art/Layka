@@ -1,4 +1,8 @@
 using Avalonia.Threading;
+using Avalonia.Controls;
+using Avalonia.Media;
+using System.Net.Http;
+using System.Text.Json;
 using Layka.App.Dialogs;
 
 namespace Layka.App;
@@ -14,12 +18,49 @@ public sealed partial class MainWindow
     private readonly CancellationTokenSource updateLifetime = new();
     private UpdateCheck NewUpdateCheck() => new((IReleaseSource?)deltaUpdates ?? new GitHubReleaseSource(), settings);
 
+    private async Task ShowReleaseNotes()
+    {
+        if (pendingUpdateVersion is not { } version) return;
+        var url = pendingUpdateUrl ?? AppInfo.ReleasesUrl;
+        var text = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, Text = Locale.T("Loading release notes…") };
+        var link = Ui.TextButton("Open Releases", () => UpdateNotice.OpenInBrowser(url));
+        Grid.SetRow(link, 1);
+        var dialog = new StudioWindow
+        {
+            Title = $"{Locale.T("What's new")} · Layka {version}", Width = 580, Height = 440,
+            MinWidth = 320, MinHeight = 220, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new Grid { Margin = new(20), RowDefinitions = new("*,Auto"), RowSpacing = 16,
+                Children = { new ScrollViewer { Content = text }, link } }
+        };
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
+        var token = lifetime.Token;
+        dialog.Closed += (_, _) => lifetime.Cancel();
+        var closed = dialog.ShowDialog(this);
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 2_000_000 };
+            var endpoint = $"https://api.github.com/repos/{AppInfo.GitHubRepository}/releases/tags/v{version}";
+            using var response = await GitHubReleaseSource.ReadReleaseResponse(client, endpoint, token);
+            using var release = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+            if (!release.RootElement.TryGetProperty("body", out var body) || string.IsNullOrWhiteSpace(body.GetString()))
+                throw new InvalidDataException();
+            text.Text = body.GetString();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or
+                                    ReleaseRateLimitedException or InvalidDataException or InvalidOperationException)
+        {
+            text.Text = Locale.T("Could not load release notes.");
+        }
+        await closed;
+    }
+
     private void ConfigureUpdates()
     {
         if (!Settings.Persist) return; // Transient/headless windows do not make background network requests.
         deltaUpdates = DeltaUpdates.ForInstallation();
         Closed += (_, _) => updateLifetime.Cancel();
-        updateNotice.OpenReleasePage += () => UpdateNotice.OpenInBrowser(pendingUpdateUrl ?? AppInfo.ReleasesUrl);
+        updateNotice.OpenReleasePage += () => _ = ShowReleaseNotes();
         updateNotice.Install += () => _ = InstallUpdate();
         updateNotice.Skip += () =>
         {

@@ -10,6 +10,55 @@ namespace Layka.Core.Tests;
 public class DeepFixSvgTests
 {
     [Fact]
+    public void Export_preserves_paths_in_svg_and_real_content_outside_the_trim_box()
+    {
+        var doc = Import("<rect width='100%' height='100%' fill='red'/>");
+        doc.ColorMode = CanvasColorMode.CMYK;
+        doc.Resolution = 254;
+        doc.Layout = doc.Layout with { BleedMm = 1 };
+        var layer = doc.Layers.First();
+        layer.Transform = layer.Transform.Translated(-6, 0);
+        var options = new RasterExportOptions(ExportFormat.Svg, doc.Width + 20, doc.Height + 20,
+            90, ExportBackground.Transparent, true, true) { IncludeBleed = true };
+        using var bitmap = options.RenderBleed(doc)!;
+        Assert.Equal(doc.Width + 20, bitmap.Width);
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(7, 15));
+        Assert.Equal(0, bitmap.GetPixel(2, 15).Alpha);
+        var svg = Encoding.UTF8.GetString(PageExport.Encode(bitmap, ExportFormat.Svg, 254, doc, options));
+        Assert.Contains("<path", svg);
+        Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(PageExport.Encode(bitmap, ExportFormat.Pdf, 254, doc, options), 0, 5));
+        doc.ColorMode = CanvasColorMode.RGB;
+        Assert.Null(options.RenderBleed(doc));
+        Assert.Contains("image/png", Encoding.UTF8.GetString(ImageFiles.Encode(bitmap, ExportFormat.Svg)));
+    }
+
+    [Theory]
+    [InlineData("100%", "100%", "letter-spacing='4px'")]
+    [InlineData("120px", "80px", "style='letter-spacing:0.25em'")]
+    public void Background_and_tracking_survive_svg_import_and_save(string width, string height, string spacing)
+    {
+        using var svg = new MemoryStream(Encoding.UTF8.GetBytes($"""
+            <svg width="240" height="160" viewBox="0 0 120 80">
+                <rect width="{width}" height="{height}" fill="#ff0000"/>
+                <circle cx="50%" cy="50%" r="15" fill="blue"/>
+                <g {spacing}><text x="2" y="20" font-size="16">Layka</text></g>
+            </svg>
+            """));
+        var doc = Assert.IsType<Document>(SvgImporter.ReadVectors(svg));
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".lk");
+        try
+        {
+            ProjectFile.Save(doc, path);
+            var roundtrip = ProjectFile.Load(path);
+            using var image = DocumentRenderer.Flatten(roundtrip);
+            Assert.Equal(SKColors.Red, image.GetPixel(234, 154));
+            Assert.Equal(SKColors.Blue, image.GetPixel(120, 80));
+            Assert.Equal(4, roundtrip.AllLayers().Single(l => l.Text != null).Text!.Tracking, 4);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Icon_strokes_and_class_paints_remain_editable_after_placing_and_reopening()
     {
         using var svg = new MemoryStream(Encoding.UTF8.GetBytes("""

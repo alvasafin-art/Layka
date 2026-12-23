@@ -65,7 +65,7 @@ internal sealed record Advice(string Id, string Title, string Text, string? Less
 
 internal sealed class AdviceSession(Settings settings)
 {
-    private const int MaxTopics = 3;
+    private const int MaxTopics = 5;
     private static readonly long Pause = (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
     private readonly HashSet<string> topics = [];
 

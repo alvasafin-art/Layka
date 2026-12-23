@@ -48,6 +48,12 @@ public class AdviceTests
         Assert.True(first.CanOffer(Advice.Get("layout")));
         first.Shown(Advice.Get("layout"));
         for (int i=8; i<=11; i++) first.Input(1000000+i*30000);
+        Assert.True(first.CanOffer(Advice.Get("fill")));
+        first.Shown(Advice.Get("fill"));
+        for (int i=12; i<=15; i++) first.Input(1000000+i*30000);
+        Assert.True(first.CanOffer(Advice.Get("sample")));
+        first.Shown(Advice.Get("sample"));
+        for (int i=16; i<=19; i++) first.Input(1000000+i*30000);
         Assert.False(first.CanSuggest);
         var later = new AdviceSession(s);
         Assert.True(later.Learned(Advice.Get("light")));

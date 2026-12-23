@@ -58,7 +58,9 @@ Scroll menu right	Прокрутить меню вправо
 Opening {0} requires ImageMagick 7 with support for this format. Install it in its default Program Files folder, restart Layka and reopen the file.	Для открытия {0} нужен ImageMagick 7 с поддержкой этого формата. Установите его в стандартную папку Program Files, перезапустите Layka и откройте файл снова.
 Get ImageMagick	Скачать ImageMagick
 The bundled image decoder could not load. Reinstall the complete Layka package or extract the entire Portable ZIP.	Не удалось загрузить встроенный декодер. Переустановите полную версию Layka или распакуйте весь архив Portable ZIP.
-Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile.	Редактирование идёт в RGB. Каналы CMYK доступны для предпросмотра. Для вывода CMYK без печатного ICC-профиля выберите TIFF и отключите преобразование в sRGB.
+Editing uses RGB. For CMYK output, select TIFF, disable conversion to sRGB and choose an optional press ICC profile.	Редактирование идёт в RGB. Для вывода CMYK выберите TIFF, отключите преобразование в sRGB и при необходимости укажите ICC-профиль типографии.
+Print…	Печать…
+Printing failed. You can also export to PDF.	Не удалось напечатать документ. Можно экспортировать его в PDF.
 CMYK TIFF with an opaque background and no press ICC profile.	TIFF в CMYK с непрозрачным фоном, без печатного ICC-профиля.
 This format and conversion setting export RGB.	Файл с текущими настройками будет сохранён в RGB.
 Install Photoshop scripts…	Установить скрипты Photoshop…
@@ -1208,6 +1210,13 @@ Refresh Models on ComfyUI to read available upscale models.	Обновите с�
 Relative	Относительно
 Release Clipping Mask	Отменить обтравочную маску
 Release notes	Описание обновления
+Include bleed	Учитывать выпуск за обрез
+Press ICC profile…	Профиль печати ICC…
+Select a valid CMYK output profile.	Выберите корректный профиль вывода CMYK.
+CMYK TIFF with press profile. Preview is RGB.	CMYK TIFF с профилем печати. Предпросмотр в RGB.
+What's new	Что нового
+Loading release notes…	Загружаем описание обновления…
+Could not load release notes.	Не удалось загрузить описание обновления.
 Relight…	Изменить освещение…
 Relink Smart Object…	Обновить ссылку на смарт-объект…
 Relink…	Изменить ссылку…

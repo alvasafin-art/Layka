@@ -13,6 +13,13 @@ namespace Layka.App.Tests;
 
 public class QuickExportTests
 {
+    [Fact]
+    public void Printing_respects_physical_size_and_shrinks_to_printable_area()
+    {
+        Assert.Equal((600, 300), MainWindow.PrintSize(300, 300, 300, 600, 300, 5000, 5000));
+        Assert.Equal((1200, 600), MainWindow.PrintSize(3000, 1500, 300, 600, 600, 1200, 1200));
+    }
+
     [AvaloniaTheory]
     [InlineData("ru")]
     [InlineData("en")]
@@ -150,7 +157,7 @@ public class QuickExportTests
             }
             Assert.NotNull(dialog);
             var formats = dialog.GetVisualDescendants().OfType<RadioButton>().Where(r => r.GroupName == "ExportFormat").ToArray();
-            Assert.Equal(new[] { "PNG", "JPEG", "WebP", "TIFF" }, formats.Select(r => r.Content as string));
+            Assert.Equal(new[] { "PNG", "JPEG", "WebP", "TIFF", "SVG", "PDF" }, formats.Select(r => r.Content as string));
             Assert.True(formats[1].IsChecked);
             Assert.True(Screenshots.Save(dialog, "export-image-shortcut"));
             var cancel = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, Locale.T("Cancel")));

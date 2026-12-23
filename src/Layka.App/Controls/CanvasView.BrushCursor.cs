@@ -104,9 +104,22 @@ public sealed partial class CanvasView
         InvalidateBrushCursor();
     }
 
+    private bool canvasMenuOpen;
+
+    internal void SetCanvasMenuOpen(bool open)
+    {
+        canvasMenuOpen = open;
+        ApplyCanvasCursor(updateStandard: true);
+    }
+
     private void ApplyCanvasCursor(bool updateStandard = false)
     {
-        if (useEyedropperCursor && TryApplyEyedropperCursor())
+        if (canvasMenuOpen)
+        {
+            nativeBrushCursorActive = false;
+            SetCanvasStandardCursor(StandardCursorType.Arrow);
+        }
+        else if (useEyedropperCursor && TryApplyEyedropperCursor())
         {
             nativeBrushCursorActive = false;
         }

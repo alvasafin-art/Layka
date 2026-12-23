@@ -10,9 +10,32 @@ public enum ExportBackground { White, Black, Transparent }
 public readonly record struct RasterExportOptions(ExportFormat Format, int Width, int Height, int Quality,
     ExportBackground Background, bool ConvertToSrgb, bool KeepMetadata)
 {
+    public bool IncludeBleed { get; init; }
+    public byte[]? PressProfile { get; init; }
+
+    public static int Bleed(Document document) => document.ColorMode == CanvasColorMode.CMYK
+        ? (int)Math.Ceiling(document.Layout.BleedPixels(document.Resolution)) : 0;
+
+    public SKBitmap? RenderBleed(Document document)
+    {
+        if (!IncludeBleed || Bleed(document) is not > 0) return null;
+        int pad = Bleed(document);
+        int width = checked(document.Width + pad * 2), height = checked(document.Height + pad * 2);
+        if (!DocumentLimits.FitsSurface(width, height, document.WorkingDepth == ColorDepth.Eight ? 4 : 16))
+            throw new InvalidDataException("The image exceeds the size limit for this format.");
+        var result = Pixels.NewWorkingColor(width, height, document.WorkingDepth, document.Profile);
+        try
+        {
+            DocumentRenderer.Render(document, result, new(0, 0, width, height), new RenderView(1, new(-pad, -pad)));
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
     public string Extension => Format switch
     {
-        ExportFormat.Jpeg => "jpg", ExportFormat.Webp => "webp", ExportFormat.Tiff => "tif", _ => "png"
+        ExportFormat.Jpeg => "jpg", ExportFormat.Webp => "webp", ExportFormat.Tiff => "tif",
+        ExportFormat.Pdf => "pdf", ExportFormat.Svg => "svg", _ => "png"
     };
 
     public ColorDepth Depth(ColorDepth source) => Format is ExportFormat.Jpeg or ExportFormat.Webp ? ColorDepth.Eight : source;

@@ -117,6 +117,7 @@ public class StudioWindow : Window
         Grid.SetRow(presenter, 1);
         frame = new Border
         {
+            BorderBrush = Palette.Edge, BorderThickness = this is MainWindow ? default : new Thickness(1),
             Name = "WindowFrame", ClipToBounds = true, Background = FrameBackground,
             Child = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { caption, presenter } }
         };

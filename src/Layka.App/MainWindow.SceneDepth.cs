@@ -203,7 +203,7 @@ public sealed partial class MainWindow
             if (ActiveTutorial is { Analysis: { } saved } lesson && lesson.Editor == workspace.Draft.Parent &&
                 saved.Registration.SourceLayer == input.Source &&
                 (relative && RelativeSceneDepth.DetailOf(saved.Map) == detail ||
-                 directional && SceneLightAnalysis.UsesModel(saved.Map, SceneLightNormalModel.Metric3D)) &&
+                 directional && lesson.Id == "11" && saved.Kind == SceneDepthKind.SceneLight) &&
                 (await input.Fingerprint(cancellation.Token)).Matches(saved.Map))
                 analysis = saved.Map;
             if (analysis == null && candidates.Count > 0)

@@ -85,7 +85,8 @@ public sealed class DirectApiDeliveryTests
         var host = new Uri("https://cdn.aimlapi.com/file");
         var service = new Uri("https://api.aimlapi.com/v1");
         Assert.Equal(DirectImageHttp.DownloadRoute.Proxy, DirectImageHttp.ResultRoute(host, service, Proxy));
-        Assert.Throws<InvalidDataException>(() => DirectImageHttp.ResultRoute(host, Api, Proxy));
+        Assert.Equal(DirectImageHttp.DownloadRoute.PinnedProxy, DirectImageHttp.ResultRoute(host, Api, Proxy));
+        Assert.Throws<InvalidDataException>(() => DirectImageHttp.ResultRoute(new("https://10.10.10.1/"), Api, Proxy));
         Assert.Throws<InvalidDataException>(() => DirectImageHttp.ResultRoute(new("https://images.test/"), service, Proxy));
         int requests = 0;
         using var client = Client((_, _) =>
@@ -202,20 +203,22 @@ public sealed class DirectApiDeliveryTests
         Assert.Equal(1, posts);
     }
 
-    [Fact]
-    public async Task Documented_cdn_uses_the_proxy_tunnel_and_sends_no_result_credentials_to_it()
+    [Theory]
+    [InlineData("imgen.x.ai", "https://api.grok.com/v1")]
+    [InlineData("8.8.8.8", "https://api.openai.com/v1")]
+    public async Task Result_uses_the_proxy_tunnel_and_sends_no_result_credentials_to_it(string host, string endpoint)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         // A second lookup would select a direct route. The actual handler must use the first proxy.
         var proxy = new ChangingPolicy(new Uri($"http://{listener.LocalEndpoint}"), null);
         using var deadline = DirectImageHttp.StartDeadline(Token, TimeSpan.FromSeconds(10));
-        var download = DirectImageHttp.ReadImageAsync("https://imgen.x.ai/result?signature=fixture-only", new("https://api.grok.com/v1"),
+        var download = DirectImageHttp.ReadImageAsync($"https://{host}/result?signature=fixture-only", new(endpoint),
             4096, null, deadline.Token, proxy: proxy);
         using var connection = await listener.AcceptTcpClientAsync(deadline.Token);
         await using var stream = connection.GetStream();
         using var reader = new StreamReader(stream, leaveOpen: true);
-        Assert.Equal("CONNECT imgen.x.ai:443 HTTP/1.1", await reader.ReadLineAsync(deadline.Token));
+        Assert.Equal($"CONNECT {host}:443 HTTP/1.1", await reader.ReadLineAsync(deadline.Token));
         var headers = new List<string>();
         while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header) headers.Add(header);
         Assert.DoesNotContain(headers, header => header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase) ||
@@ -366,3 +369,22 @@ public sealed class DirectApiDeliveryTests
         public bool IsBypassed(Uri host) => false;
     }
 }
+    [Fact]
+    public async Task Unlisted_provider_pins_public_proxy_destination_but_keeps_origin_and_signature()
+    {
+        int calls = 0;
+        using var client = Client((request, _) =>
+        {
+            calls++;
+            Assert.Equal("https://8.8.8.8/result?token=a%2Fb", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("cdn.test", request.Headers.Host);
+            Assert.Null(request.Headers.Authorization);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Image()) });
+        });
+        const string url = "https://cdn.test/result?token=a%2Fb";
+        using var image = await DirectImageHttp.ReadImageAsync(url, Api, 4096, null, Token, client, Proxy,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8") }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => DirectImageHttp.ReadImageAsync(url, Api, 4096, null, Token, client, Proxy,
+            (_, _) => Task.FromResult(new[] { IPAddress.Loopback })));
+        Assert.Equal(1, calls);
+    }

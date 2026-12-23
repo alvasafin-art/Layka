@@ -15,7 +15,7 @@ internal sealed class TutorialGuide : Canvas
     private readonly Border halo = new() { Name = "TutorialHalo", IsHitTestVisible = false, BorderThickness = new(1.6) };
     private readonly Border card = new()
     {
-        Name = "TutorialGuide", Background = Palette.PanelRaised, CornerRadius = new(12),
+        Name = "TutorialGuide", Cursor = Avalonia.Input.Cursor.Default, Background = Palette.PanelRaised, CornerRadius = new(12),
         BorderThickness = new(1), Padding = new(13, 8, 11, 12), BoxShadow = Palette.PopupShadow
     };
     private readonly Border tip = new()

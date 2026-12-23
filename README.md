@@ -10,6 +10,8 @@ Open legacy .cmps projects in Layka and use Save to create an editable .lk copy.
 
 Windows Setup and Portable ZIP include ImageMagick for HEIC/HEIF, AVIF, SVG, TIFF and camera RAW through LibRaw. These formats open offline after installation or extraction. On Linux, install [ImageMagick](https://imagemagick.org/download/) with the delegates your formats require. [Windows decoder licenses and source](docs/imagemagick-distribution.md)
 
+![Layka with the AI editing panel open and a region labelled lamb in an alpine meadow](docs/layka-1-2.png)
+
 ## Download
 
 The [latest release](https://github.com/alvasafin-art/Layka/releases/latest) lists four x64 downloads.

@@ -257,7 +257,7 @@ public sealed partial class MainWindow
             var syncingMode = false;
             var mode = Ui.Combo(Enum.GetValues<CanvasColorMode>(), s.Document.ColorMode, mode => mode.ToString(),
                 value => { if (!syncingMode) s.SetCanvasColorMode(value); }, double.NaN);
-            var modeNote = Ui.Label(Locale.T("Editing uses RGB. CMYK ink controls are a preview. Export TIFF with sRGB conversion off for CMYK without a press ICC profile."), Palette.Secondary, 11);
+            var modeNote = Ui.Label(Locale.T("Editing uses RGB. For CMYK output, select TIFF, disable conversion to sRGB and choose an optional press ICC profile."), Palette.Secondary, 11);
             modeNote.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
             modeNote.IsVisible = s.Document.ColorMode == CanvasColorMode.CMYK;
             body.Children.Add(CanvasLayoutEditor.Pair(CanvasLayoutEditor.Field("Resolution", density, "ppi"), CanvasLayoutEditor.Field("Color mode", mode)));
@@ -267,7 +267,7 @@ public sealed partial class MainWindow
             body.Children.Add(grid);
             var syncingDimensions = false;
             var last = (s.Document.Width, s.Document.Height, s.Document.Resolution);
-            grid.Show(s.Document.Layout, last.Width, last.Height);
+            grid.Show(s.Document.Layout, last.Width, last.Height, s.Document.ColorMode == CanvasColorMode.CMYK);
             width.ValueChanged += (_, e) =>
             {
                 if (!syncingDimensions && e.NewValue is { } w) Resize((int)Math.Round(w), s.Document.Height);
@@ -305,7 +305,7 @@ public sealed partial class MainWindow
                 mode.SelectedIndex = (int)s.Document.ColorMode;
                 modeNote.IsVisible = s.Document.ColorMode == CanvasColorMode.CMYK;
                 syncingMode = false;
-                grid.Show(s.Document.Layout, current.Width, current.Height);
+                grid.Show(s.Document.Layout, current.Width, current.Height, s.Document.ColorMode == CanvasColorMode.CMYK);
                 if (current == last) return;
                 last = current;
                 SyncDimensions();

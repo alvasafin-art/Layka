@@ -215,6 +215,15 @@ public static class Palette
             if (commands) style.Setters.Add(new Setter(Decorator.PaddingProperty, MenuInset));
             styles.Add(style);
         }
+        // Popups are logically parented to the canvas, which hides the system cursor for brush tools.
+        void PopupCursor(Style style)
+        {
+            style.Setters.Add(new Setter(Avalonia.Input.InputElement.CursorProperty, Avalonia.Input.Cursor.Default));
+            styles.Add(style);
+        }
+        PopupCursor(new Style(x => x.OfType<MenuFlyoutPresenter>()));
+        PopupCursor(new Style(x => x.OfType<FlyoutPresenter>()));
+        PopupCursor(new Style(x => x.OfType<ContextMenu>()));
         Surface(new Style(x => x.OfType<MenuFlyoutPresenter>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Border>().Name("LayoutRoot")));
         Surface(new Style(x => x.OfType<ContextMenu>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Border>()));
         // Reserve the same gap on either side when a submenu flips near a screen edge.

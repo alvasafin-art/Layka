@@ -34,20 +34,24 @@ public sealed partial class EditorSession
         cancellation.ThrowIfCancellationRequested();
         if (Revision != revision || History.CurrentId != history || ActiveLayer != layer ||
             layer.Pixels != source || !CanRemoveBackground || canApply?.Invoke() == false) return false;
-        return ApplyBackgroundRemoval(cutout);
+        return ApplyBackgroundRemoval(cutout, grid);
     }
 
     /// <summary>Apply a completed cutout in the source layer's coordinate space as one undoable edit.</summary>
-    public bool ApplyBackgroundRemoval(SKBitmap cutout)
+    public bool ApplyBackgroundRemoval(SKBitmap cutout) => ApplyBackgroundRemoval(cutout, null);
+
+    private bool ApplyBackgroundRemoval(SKBitmap cutout, SKBitmap? grid)
     {
         if (!CanRemoveBackground || ActiveLayer?.Pixels is not { } pixels ||
             cutout.Width != pixels.Width || cutout.Height != pixels.Height ||
             cutout.ColorType != pixels.ColorType || cutout.AlphaType != pixels.AlphaType) return false;
+        var layer = ActiveLayer!;
+        var history = History.CurrentId;
         if (!BeginPreview("Remove Background")) return false;
         try
         {
             Preview(_ => (Pixels.Clone(cutout), 0, 0));
-            cutouts.Add(layer.Pixels!, new(layer.Id, history, new(source), Pixels.Clone(grid),
+            if (grid != null) cutouts.Add(layer.Pixels!, new(layer.Id, history, new(pixels), Pixels.Clone(grid),
                 previewSelection == null || previewSelection == document.Selection ? previewSelection : Pixels.Clone(previewSelection)));
             CommitPreview();
             return true;

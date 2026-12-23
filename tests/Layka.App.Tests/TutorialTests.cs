@@ -354,12 +354,8 @@ public class TutorialTests
                 Compare(w); Step(2);
                 if(editor.Selection!=null) Command(w,"_Select","Deselect");
                 Press("AiExpand");
-                var more=Assert.IsType<MenuItem>(w.Guide.Target);
-                more.IsSubMenuOpen=true; Pump(w);
-                var ratio=Assert.IsType<MenuItem>(w.Guide.Target);
-                Assert.Equal("16 ∶ 9",ratio.Header);
-                ratio.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                more.IsSubMenuOpen=false;
+                Assert.Equal("ExpandRatio16x9", Assert.IsType<Button>(w.Guide.Target).Name);
+                Press("ExpandRatio16x9");
                 Step(3);
                 Assert.True(w.Canvas.ExpansionMode);
                 Assert.True(w.Canvas.ToScreen(new SKPoint(-370,0)).X > 0);

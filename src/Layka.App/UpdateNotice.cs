@@ -27,7 +27,7 @@ public sealed class UpdateNotice : Border
         install = Ui.TextButton("Download update", () => Install?.Invoke());
         install.IsVisible = false;
         Add(row, install, 1);
-        Add(row, Ui.TextButton("Release notes", () => OpenReleasePage?.Invoke()), 2);
+        Add(row, Ui.TextButton("What's new", () => OpenReleasePage?.Invoke()), 2);
         Add(row, Ui.TextButton("Skip this version", () => { Skip?.Invoke(); Hide(); }), 3);
         // Built here rather than through Ui.IconButton, which leaves the icon its default muted
         // foreground: readable on a dark panel, nearly invisible on this one.

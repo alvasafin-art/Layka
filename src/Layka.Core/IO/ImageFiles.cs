@@ -5,7 +5,7 @@ using Layka.ColorManagement;
 
 namespace Layka.IO;
 
-public enum ExportFormat { Png, Jpeg, Webp, Tiff }
+public enum ExportFormat { Png, Jpeg, Webp, Tiff, Svg, Pdf }
 
 public static class ImageFiles
 {
@@ -113,6 +113,8 @@ public static class ImageFiles
 
     public static byte[] Encode(SKBitmap bitmap, ExportFormat format, int quality = 90, SKColor? matte = null, double? resolution = 72, CanvasColorMode colorMode = CanvasColorMode.RGB)
     {
+        if (format is ExportFormat.Svg or ExportFormat.Pdf)
+            return PageExport.Encode(bitmap, format, resolution ?? 72);
         if (format == ExportFormat.Tiff)
         {
             using var tiff = new MemoryStream(); TiffCodec.Write(bitmap, tiff, resolution, cmyk: colorMode == CanvasColorMode.CMYK); return tiff.ToArray();
@@ -175,6 +177,8 @@ public static class ImageFiles
         ".jpg" or ".jpeg" => ExportFormat.Jpeg,
         ".webp" => ExportFormat.Webp,
         ".tif" or ".tiff" => ExportFormat.Tiff,
+        ".svg" => ExportFormat.Svg,
+        ".pdf" => ExportFormat.Pdf,
         _ => ExportFormat.Png
     };
 }

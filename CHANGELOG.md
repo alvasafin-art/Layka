@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
+- Explore 12 interactive lessons with offline examples, including Scene Light, Smart Mockup and regional AI edits. First-use tips follow the active tool and can be disabled.
+- Adjust upscale and expansion settings above the toolbar. Compare edits by holding the comparison button. Read release notes directly from the update bar.
+- Improve light placement, depth-based mist, object selection and mockup alignment. Import ABR brushes and preview recent projects.
+- Open SVG artwork with percentage dimensions and letter spacing. Export SVG and PDF with paths for supported vector artwork and a flattened image for complex compositions.
+- Use File → Print, include bleed in CMYK exports and select a press ICC profile for CMYK TIFF. Editing and previews remain RGB.
+- Improve image delivery and recovery for direct API connections, including downloads through a system proxy.
+
 ## [1.1.0] - 2026-12-21
 
 - Simplify AI setup with provider presets, recommended models and manual connections. Assign multiple operations to a model and use image editing with masks where supported.

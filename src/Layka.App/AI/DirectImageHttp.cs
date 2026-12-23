@@ -211,7 +211,7 @@ internal static class DirectImageHttp
 
     internal static async Task<SKBitmap> ReadImageAsync(string value, Uri configuredEndpoint, int maximumBytes,
         IProgress<TransferProgress>? progress, CancellationToken token, HttpClient? transport = null,
-        IWebProxy? proxy = null)
+        IWebProxy? proxy = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
     {
         token.ThrowIfCancellationRequested();
         if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
@@ -238,7 +238,7 @@ internal static class DirectImageHttp
         {
             DownloadRoute.Local => LocalResults,
             DownloadRoute.Direct => PublicResults,
-            DownloadRoute.Proxy => proxyClient!,
+            DownloadRoute.Proxy or DownloadRoute.PinnedProxy => proxyClient!,
             _ => throw new InvalidOperationException("No image download transport is available.")
         });
         var visited = new HashSet<Uri> { uri };
@@ -253,6 +253,15 @@ internal static class DirectImageHttp
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                if (route == DownloadRoute.PinnedProxy && uri.HostNameType == UriHostNameType.Dns)
+                {
+                    // Freeze the CONNECT destination. Keep the origin for HTTP Host, SNI and TLS verification.
+                    var addresses = await (resolve ?? Dns.GetHostAddressesAsync)(uri.IdnHost, token);
+                    var ip = addresses.FirstOrDefault(IsPublic)
+                        ?? throw new InvalidDataException("No public address was available for the image download.");
+                    request.RequestUri = new UriBuilder(uri) { Host = ip.ToString() }.Uri;
+                    request.Headers.Host = uri.IdnHost;
+                }
                 using var result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
                 if (IsTransient(result.StatusCode) && retries == 0)
                 {
@@ -283,7 +292,7 @@ internal static class DirectImageHttp
                 token.ThrowIfCancellationRequested();
                 return CompleteImage(DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes), token);
             }
-            catch (Exception error) when (error is HttpRequestException or IOException)
+            catch (Exception error) when (error is HttpRequestException or IOException or SocketException)
             {
                 token.ThrowIfCancellationRequested();
                 if (retries == 0 && error is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded }
@@ -292,7 +301,7 @@ internal static class DirectImageHttp
                     retries++;
                     continue;
                 }
-                throw new InvalidDataException(route == DownloadRoute.Proxy
+                throw new InvalidDataException(route is DownloadRoute.Proxy or DownloadRoute.PinnedProxy
                     ? "The image download failed through the selected system proxy."
                     : "The generated image could not be downloaded.");
             }
@@ -302,7 +311,7 @@ internal static class DirectImageHttp
     private static bool IsTransient(HttpStatusCode status) => status is HttpStatusCode.RequestTimeout or
         HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
 
-    internal enum DownloadRoute { Local, Direct, Proxy }
+    internal enum DownloadRoute { Local, Direct, Proxy, PinnedProxy }
 
     internal static DownloadRoute ResultRoute(Uri uri, Uri configuredEndpoint, IWebProxy proxy) =>
         ResolveResultRoute(uri, configuredEndpoint, proxy).Route;
@@ -319,6 +328,11 @@ internal static class DirectImageHttp
             uri.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase) &&
             address.IsAbsoluteUri && address.Scheme is "http" or "https" && !address.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase))
             return (DownloadRoute.Proxy, address);
+
+        if (ImageApiProviders.Match(configuredEndpoint)?.ResultHost is null && AllowsResultAddress(uri, configuredEndpoint) &&
+            address.IsAbsoluteUri && address.Scheme is "http" or "https" &&
+            !address.IdnHost.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase))
+            return (DownloadRoute.PinnedProxy, address);
 
         throw new InvalidDataException("The image download address is not approved for the system proxy.");
     }
