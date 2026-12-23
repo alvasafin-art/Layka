@@ -6,7 +6,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Automation;
 using Avalonia.VisualTree;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Layka.AI;
@@ -802,32 +804,87 @@ public class ComfyModelSelectionTests
         window.AddSession(EditorSession.NewCanvas(600, 400)); window.SelectTool(Tool.ObjectSelectionAi);
         await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs();
         ComboBox Menu() => window.GetLogicalDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
-        Assert.Contains("birefnet.safetensors · ComfyUI", Menu().Items.Cast<string>());
-        Assert.Contains("shared/birefnet-hr.safetensors · ComfyUI", Menu().Items.Cast<string>());
-        Assert.Contains("birefnet-matting.safetensors · ComfyUI", Menu().Items.Cast<string>());
-        Assert.Equal("Normal", Menu().SelectedItem);
-        Assert.Contains("Fine details and text", Menu().Items.Cast<string>());
-        Assert.DoesNotContain("rembg · CLI", Menu().Items.Cast<string>());
-        Assert.DoesNotContain("BiRefNet · fal API", Menu().Items.Cast<string>());
-        Assert.Contains("isnet-general.safetensors · ComfyUI", Menu().Items.Cast<string>());
-        Assert.Equal(7, Menu().Items.Count);
-        Assert.DoesNotContain("ComfyUI", Menu().Items.Cast<string>());
-        Menu().SelectedItem = "shared/birefnet-hr.safetensors · ComfyUI";
+        MainWindow.ObjectModelChoice Choice(string label) => Menu().Items.OfType<MainWindow.ObjectModelChoice>().Single(c => c.Label == label);
+        Assert.Equal(new[] { "Built into Layka", "Normal", "Hair and fur", "Fine details and text", "ComfyUI",
+            "birefnet-matting.safetensors", "birefnet.safetensors", "isnet-general.safetensors", "shared/birefnet-hr.safetensors" },
+            Menu().Items.Select(item => item is ComboBoxItem header ? Assert.IsType<TextBlock>(header.Content).Text : item?.ToString()));
+        Assert.Equal(Choice("Normal"), Menu().SelectedItem);
+        Menu().SelectedItem = Choice("shared/birefnet-hr.safetensors");
         Assert.Equal(ObjectSelectionSource.ComfyUI, window.Settings.ObjectSelectionModel);
         var engine = window.AiTasks.EngineFor(AiTaskKind.ObjectSelection)!;
         var graph = window.AiTasks.Engines.ReadWorkflow(engine, engine.Workflow(engine.Binding(AiTaskKind.ObjectSelection)!.Workflow));
         WorkflowModels.ApplyChoices(graph, engine.Id, window.Settings.ComfyModelsFor(Lan));
         Assert.Equal("shared/birefnet-hr.safetensors", graph["model"]!["inputs"]!["bg_removal_name"]!.GetValue<string>());
-        Menu().SelectedItem = "Normal";
+        Menu().SelectedItem = Choice("Normal");
         Assert.Equal(ImageGenerationRoute.BuiltIn, window.Settings.ImageRouteFor(AiTaskKind.SelectSubject));
         Assert.Equal("shared/birefnet-hr.safetensors", window.Settings.ObjectSelectionComfyModel);
-        Menu().SelectedItem = "shared/birefnet-hr.safetensors · ComfyUI";
+        Menu().SelectedItem = Choice("shared/birefnet-hr.safetensors");
         Screenshots.Save(window, "object-model-variants");
         window.Settings.ComfyServerUrl = "http://192.168.1.51:8188";
         window.SelectTool(Tool.Wand); window.SelectTool(Tool.ObjectSelectionAi);
-        Assert.DoesNotContain(Menu().Items.Cast<string>(), name => name.Contains("ComfyUI"));
+        Assert.DoesNotContain(Menu().Items.OfType<MainWindow.ObjectModelChoice>(), c => c.Route == ImageGenerationRoute.ComfyWorkflow);
+        Assert.Single(Menu().Items.OfType<ComboBoxItem>());
         Assert.Empty(window.Settings.ComfyModelsFor(window.Settings.ComfyServerUrl));
         window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1280, false)]
+    [InlineData("en", EditorTheme.LightNeutral, 960, true)]
+    public async Task Object_tool_groups_available_sources_and_keeps_headers_inactive(string language, EditorTheme theme, int width, bool cli)
+    {
+        using var handler = new Server();
+        handler.Objects["LoadBackgroundRemovalModel"]!["input"]!["required"]!["bg_removal_name"] =
+            new JsonArray(new JsonArray("birefnet-hr.safetensors", "birefnet-matting.safetensors", "birefnet.safetensors",
+                "birefnet_v2_cod_bf16.safetensors", "birefnet_v2_dis5k_bf16.safetensors", "birefnet_v2_hrsod_bf16.safetensors",
+                "birefnet_v2_lite_dis5k_bf16.safetensors"), new JsonObject());
+        using var http = new HttpClient(handler);
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        var key = Environment.GetEnvironmentVariable("FAL_KEY");
+        MainWindow? window = null;
+        try
+        {
+            Environment.SetEnvironmentVariable("FAL_KEY", "test-key");
+            Locale.Language = language;
+            window = new MainWindow(null, url => new ComfyClient(url, http)) { Width = width, Height = 720 };
+            app.ApplyTheme(theme);
+            window.Settings.CheckForUpdates = false;
+            window.Settings.ComfyServerUrl = Lan;
+            window.Settings.SegmentationCliPath = cli ? Environment.ProcessPath! : "missing";
+            window.Show();
+            window.AddSession(EditorSession.NewCanvas(600, 400));
+            window.SelectTool(Tool.ObjectSelectionAi);
+            await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            var menu = window.GetLogicalDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
+            var headers = menu.Items.OfType<ComboBoxItem>().ToArray();
+            var expected = new List<string> { language == "ru" ? "Встроенные Layka" : "Built into Layka", "ComfyUI", "API" };
+            if (cli) expected.Add("CLI");
+            Assert.Equal(expected, headers.Select(h => Assert.IsType<TextBlock>(h.Content).Text));
+            Assert.All(headers, h => Assert.False(h.IsEnabled || h.Focusable || h.IsHitTestVisible));
+            menu.IsDropDownOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            var popup = TopLevel.GetTopLevel(headers[0]);
+            Assert.NotNull(popup);
+            Assert.True(Screenshots.Save(popup, "object-model-groups-" + language));
+            menu.IsDropDownOpen = false;
+            var choices = menu.Items.OfType<MainWindow.ObjectModelChoice>().ToArray();
+            menu.SelectedItem = choices.Last(c => c.Route == ImageGenerationRoute.BuiltIn);
+            menu.Focus();
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            Assert.Equal(choices.First(c => c.Route == ImageGenerationRoute.ComfyWorkflow), menu.SelectedItem);
+            menu.SelectedItem = menu.Items.OfType<MainWindow.ObjectModelChoice>().Single(c => c.Route == ImageGenerationRoute.DirectApi);
+            Assert.Equal(ImageGenerationRoute.DirectApi, window.Settings.ImageRouteFor(AiTaskKind.ObjectSelection));
+        }
+        finally
+        {
+            window?.Close();
+            Environment.SetEnvironmentVariable("FAL_KEY", key);
+            Locale.Language = previousLanguage;
+            app.ApplyTheme(previousTheme);
+        }
     }
 
     private sealed class Server : HttpMessageHandler
