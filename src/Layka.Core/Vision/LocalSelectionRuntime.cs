@@ -6,10 +6,49 @@ namespace Layka.Vision;
 /// <summary>Local, offline object selection and edge matting.</summary>
 public static class LocalSelectionRuntime
 {
-    private static readonly SemaphoreSlim selectionGate = new(1, 1);
     private static readonly SemaphoreSlim mattingGate = new(1, 1);
-    private static MediaPipeSelection? segmenter;
-    private static (string Path, long Length, DateTime Updated) loadedModel;
+    // Each native handle owns one active image. Never share a handle across
+    // concurrent calls or let a moving crop evict the document image.
+    private static readonly Worker document = new(), detail = new();
+    // Two simultaneous encoders need several hundred additional MiB.
+    internal static bool CanOverlap { get; } = Environment.ProcessorCount >= 4 &&
+        GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 8L * 1024 * 1024 * 1024;
+
+    private sealed class Worker
+    {
+        private readonly SemaphoreSlim gate = new(1, 1);
+        private MediaPipeSelection? segmenter;
+        private (string Path, long Length, DateTime Updated) loadedModel;
+
+        internal SKBitmap Predict(SKBitmap input, int width, int height, SKPointI? point, SKRectI? box, CancellationToken token)
+        {
+            gate.Wait(token);
+            try
+            {
+                var file = RequireMagicTouch();
+                var stamp = (file.FullName, file.Length, file.LastWriteTimeUtc);
+                if (segmenter == null || loadedModel != stamp)
+                {
+                    if (!LocalSelectionModels.MagicTouch.Verify())
+                        throw new InvalidDataException("MagicTouch V2 INT8 failed its checksum. Reinstall it in AI Settings → Models.");
+                    token.ThrowIfCancellationRequested();
+                    var replacement = new MediaPipeSelection(file.FullName);
+                    segmenter?.Dispose();
+                    segmenter = replacement;
+                    loadedModel = stamp;
+                }
+                return segmenter.Segment(input, width, height, point, box, token);
+            }
+            finally { gate.Release(); }
+        }
+
+        internal void Release()
+        {
+            gate.Wait();
+            try { segmenter?.Dispose(); segmenter = null; }
+            finally { gate.Release(); }
+        }
+    }
 
     // The optional Linux GPU worker still uses Python. These models use native ONNX Runtime instead.
     internal static bool PreferNativeGpu => OperatingSystem.IsWindows() && ModelRunner.PreferGpu;
@@ -29,7 +68,7 @@ public static class LocalSelectionRuntime
         return file;
     }
 
-    internal static SKBitmap Segment(SKBitmap source, SKPointI? point, SKRectI? box, CancellationToken cancellation)
+    internal static SKBitmap Segment(SKBitmap source, SKPointI? point, SKRectI? box, CancellationToken cancellation, bool crop = false)
     {
         var scale = Math.Min(1.0, 1200.0 / Math.Max(source.Width, source.Height));
         var width = Math.Max(1, (int)Math.Round(source.Width * scale));
@@ -44,51 +83,35 @@ public static class LocalSelectionRuntime
 
         // Normalize against the original bounds so resizing cannot move the prompt.
         var modelInput = input ?? display ?? source;
-        selectionGate.Wait(cancellation);
-        try
+        var worker = crop && CanOverlap ? detail : document;
+        var reduced = worker.Predict(modelInput, source.Width, source.Height, point, box, cancellation);
+        if (input == null) return reduced;
+        using (reduced)
         {
-            var model = LocalSelectionModels.MagicTouch;
-            var file = RequireMagicTouch();
-            var stamp = (file.FullName, file.Length, file.LastWriteTimeUtc);
-            if (segmenter == null || loadedModel != stamp)
-            {
-                if (!model.Verify())
-                    throw new InvalidDataException("MagicTouch V2 INT8 failed its checksum. Reinstall it in AI Settings → Models.");
-                cancellation.ThrowIfCancellationRequested();
-                var replacement = new MediaPipeSelection(file.FullName);
-                segmenter?.Dispose();
-                segmenter = replacement;
-                loadedModel = stamp;
-            }
-
-            var reduced = segmenter.Segment(modelInput, source.Width, source.Height, point, box, cancellation);
-            if (input == null) return reduced;
-            using (reduced)
-            {
-                var result = Pixels.NewMask(source.Width, source.Height);
-                using var canvas = new SKCanvas(result);
-                canvas.DrawImage(Pixels.ImageOf(reduced), SKRect.Create(result.Width, result.Height), new SKSamplingOptions(SKFilterMode.Nearest));
-                return result;
-            }
+            var result = Pixels.NewMask(source.Width, source.Height);
+            using var canvas = new SKCanvas(result);
+            canvas.DrawImage(Pixels.ImageOf(reduced), SKRect.Create(result.Width, result.Height), new SKSamplingOptions(SKFilterMode.Nearest));
+            return result;
         }
-        finally { selectionGate.Release(); }
     }
 
     internal static SKBitmap Matte(SKBitmap image, CancellationToken cancellation)
     {
+        using var grid = MatteGrid(image, cancellation);
+        return LocalSelectionGeometry.ScaleForeground(grid, image);
+    }
+
+    internal static SKBitmap MatteGrid(SKBitmap image, CancellationToken cancellation)
+    {
         mattingGate.Wait(cancellation);
-        try { return LocalSelectionGeometry.PredictForeground(image, LocalSelectionModels.Matting, cancellation); }
+        try { return LocalSelectionGeometry.PredictForegroundGrid(image, LocalSelectionModels.Matting, cancellation); }
         finally { mattingGate.Release(); }
     }
 
     public static void Shutdown()
     {
-        selectionGate.Wait();
-        try
-        {
-            segmenter?.Dispose();
-            segmenter = null;
-        }
-        finally { selectionGate.Release(); }
+        document.Release();
+        detail.Release();
+        ObjectEdgeRefinement.ClearCache();
     }
 }

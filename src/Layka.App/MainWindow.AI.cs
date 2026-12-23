@@ -275,6 +275,7 @@ public sealed partial class MainWindow
 
     private void RefreshAiUi()
     {
+        RefreshCutoutActions();
         if (generativeExpandButton != null) generativeExpandButton.IsEnabled = CanRunAi(AiTaskKind.GenerativeExpand);
         if (aiContextHost.Child != null) RefreshGenerationDock();
         RefreshObjectModelChoices();

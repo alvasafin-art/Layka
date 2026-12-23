@@ -1567,6 +1567,88 @@ public class GenerationDockTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(1440, "ru", 0)]
+    [InlineData(940, "en", 2)]
+    public async Task Cutout_refinement_follows_the_active_pixel_plane(int width, string language, int theme)
+    {
+        if (!Layka.Vision.ModelRunner.CanRun(Layka.Vision.LocalSelectionModels.Openings)) return;
+        var app = (App)Application.Current!;
+        var original = app.CurrentTheme;
+        var before = Locale.Language;
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = width > 1000 ? 920 : 740 };
+        app.ApplyTheme((EditorTheme)theme);
+        window.Settings.AiToolbarLabels = true;
+        window.Show();
+        using var fixture = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "SelectionFixtures", "birefnet-source.png"));
+        var session = EditorSession.NewCanvas(fixture.Width, fixture.Height);
+        var photo = Layka.Rendering.Pixels.NewColor(fixture.Width, fixture.Height);
+        using (var canvas = new SKCanvas(photo)) canvas.DrawBitmap(fixture, 0, 0);
+        session.AddImageLayer("Coffee", photo, new SKPoint(photo.Width / 2f, photo.Height / 2f), fit: false);
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            Pump();
+            if (width > 1000) ClickToolbar(window, "AiToolsToggle");
+            Button? ActionButton(string name = "RefineCutoutEdges") => window.GetVisualDescendants().OfType<Button>()
+                .SingleOrDefault(b => b.Name == name && b.IsEffectivelyVisible);
+            Assert.Null(ActionButton());
+            Assert.Null(ActionButton("CancelBackgroundRemoval"));
+            var originalPixels = session.ActiveLayer!.Pixels;
+            Assert.True(await session.RemoveBackgroundAsync());
+            Pump();
+            var action = Assert.IsType<Button>(ActionButton());
+            var cancel = Assert.IsType<Button>(ActionButton("CancelBackgroundRemoval"));
+            var panel = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "ToolOptionsPanel");
+            Assert.True(panel.IsVisualAncestorOf(action) && panel.IsVisualAncestorOf(cancel));
+            Assert.Equal(Locale.T("Refine cutout edges"), action.Content);
+            Assert.Equal(Locale.T("Cancel"), cancel.Content);
+            Assert.True(cancel.TranslatePoint(default, panel)!.Value.X < action.TranslatePoint(default, panel)!.Value.X);
+            Assert.True(action.TranslatePoint(default, panel)!.Value.X + action.Bounds.Width <= panel.Bounds.Width);
+            Assert.Null(ActionButton("AiRefineCutout"));
+            Assert.True(Screenshots.Save(window, $"cutout-edges-{language}"));
+            ClickToolbar(window, "CancelBackgroundRemoval");
+            Pump();
+            Assert.Same(originalPixels, session.ActiveLayer!.Pixels);
+            Assert.Null(ActionButton());
+            Assert.Null(ActionButton("CancelBackgroundRemoval"));
+            session.Redo();
+            Pump();
+            Assert.NotNull(ActionButton());
+            session.SelectRect(new SKRect(20, 20, 120, 140));
+            Pump();
+            Assert.Null(ActionButton("CancelBackgroundRemoval"));
+            session.Undo();
+            Pump();
+            Assert.NotNull(ActionButton());
+            if (Layka.Vision.TrimapMatting.IsAvailable)
+            {
+                ClickToolbar(window, "RefineCutoutEdges");
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (session.History.UndoName != "Refine cutout edges" && timer.Elapsed < TimeSpan.FromSeconds(30))
+                {
+                    await Task.Delay(15, TestContext.Current.CancellationToken);
+                    Pump();
+                }
+                Assert.Equal("Refine cutout edges", session.History.UndoName);
+                Assert.Null(ActionButton());
+                Assert.Null(ActionButton("CancelBackgroundRemoval"));
+                session.Undo();
+                Pump();
+                Assert.NotNull(ActionButton());
+            }
+        }
+        finally
+        {
+            session.MarkSaved("cutout.lk");
+            window.Close();
+            app.ApplyTheme(original);
+            Locale.Language = before;
+        }
+    }
+
     [AvaloniaFact]
     public async Task Built_in_Siax_can_be_chosen_on_the_toolbar_without_a_connection()
     {

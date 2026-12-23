@@ -44,6 +44,7 @@ public sealed partial class MainWindow : StudioWindow
     private readonly Border optionsHost = new() { Name = "ToolOptionsPanel", Height = 40, Background = Palette.Panel, Padding = new Thickness(12, 0) };
     private readonly Border toolOptionsHost = new() { Name = "ToolOptions" };
     private readonly StackPanel toolActions = Ui.Row(5);
+    private readonly StackPanel cutoutActions = Ui.Row(5);
     private readonly Grid combinedOptions = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
     private readonly Dictionary<Tool, ToolButton> toolButtons = [];
     private readonly TextBlock zoomText = new() { FontSize = UiTypography.Caption, Foreground = Palette.Secondary };
@@ -202,7 +203,8 @@ public sealed partial class MainWindow : StudioWindow
         aiText.IsVisible = false;
         var intelligentTools = Ui.Row(8, aiContextHost, aiText);
         toolActions.HorizontalAlignment = HorizontalAlignment.Right;
-        var optionsEnd = Ui.Row(8, intelligentTools, toolActions);
+        BuildCutoutActions();
+        var optionsEnd = Ui.Row(8, intelligentTools, toolActions, cutoutActions);
         optionsEnd.VerticalAlignment = VerticalAlignment.Center;
         AddAt(combinedOptions, optionsEnd, 1);
         optionsHost.Child = combinedOptions;
@@ -584,6 +586,7 @@ public sealed partial class MainWindow : StudioWindow
         void HistoryChanged()
         {
             UpdateTabTitle(added);
+            if (added == session) RefreshCutoutActions();
             if (added == session && !listedRegions.SequenceEqual(added.Document.PromptRegions))
                 Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiUi);
         }

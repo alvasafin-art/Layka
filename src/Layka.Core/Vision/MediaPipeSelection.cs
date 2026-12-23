@@ -19,6 +19,8 @@ internal sealed unsafe class MediaPipeSelection : IDisposable
     private byte[]? activeRgb;
     private int activeWidth;
     private int activeHeight;
+    private (int Width, int Height, SKPointI? Point, SKRectI? Box) lastPrompt;
+    private SKBitmap? lastMask;
 
     internal static bool IsAvailable => available.Value;
 
@@ -33,6 +35,7 @@ internal sealed unsafe class MediaPipeSelection : IDisposable
                 ModelBuffer = (nint)data,
                 ModelBufferCount = (uint)model.Length,
                 Delegate = 1,
+                CpuThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
                 HostSystem = OperatingSystem.IsWindows() ? 3 : 1
             };
             Check(MpInteractiveSegmenterCreate(in options, out segmenter, out var error), error);
@@ -56,8 +59,15 @@ internal sealed unsafe class MediaPipeSelection : IDisposable
             }
         }
 
+        var prompt = (promptWidth, promptHeight, point, box);
+        cancellation.ThrowIfCancellationRequested();
         if (activeWidth != source.Width || activeHeight != source.Height || !rgb.AsSpan().SequenceEqual(activeRgb))
+        {
+            lastMask?.Dispose();
+            lastMask = null;
             SetImage(rgb, source.Width, source.Height);
+        }
+        else if (lastMask != null && lastPrompt == prompt) return Pixels.Clone(lastMask);
 
         StrokePoint Normalize(int x, int y) => new((float)x / promptWidth, (float)y / promptHeight);
         Span<StrokePoint> points = point is { } pnt ? [Normalize(pnt.X, pnt.Y)]
@@ -70,7 +80,14 @@ internal sealed unsafe class MediaPipeSelection : IDisposable
             var stroke = new Stroke { Mode = points.Length == 1 ? 1 : 3, Points = data, Count = (uint)points.Length, Completed = 1 };
             var strokes = new Strokes { Data = &stroke, Count = 1 };
             Check(MpInteractiveSegmenterSegment(segmenter, in strokes, out var mask, out var error), error);
-            try { return ReadMask(mask, source.Width, source.Height, cancellation); }
+            try
+            {
+                var prediction = ReadMask(mask, source.Width, source.Height, cancellation);
+                lastMask?.Dispose();
+                lastMask = prediction;
+                lastPrompt = prompt;
+                return Pixels.Clone(prediction);
+            }
             finally { if (mask != 0) MpImageFree(mask); }
         }
     }
@@ -141,6 +158,8 @@ internal sealed unsafe class MediaPipeSelection : IDisposable
             activeImage = 0;
         }
         activeRgb = null;
+        lastMask?.Dispose();
+        lastMask = null;
     }
 
     // Field order and sizes follow MpBaseOptions in MediaPipe 1.4.0.

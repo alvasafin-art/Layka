@@ -112,6 +112,7 @@ public sealed class CommandSearchWindow : StudioWindow
     private static string Aliases(Shortcut c) => c.Title switch
     {
         "Remove Background" => "убрать фон вырезать фон удалить фон обтравка transparent background",
+        "Refine cutout edges" => "маттинг матинг шерсть волосы удалить фон matting hair fur",
         "Replace Background" or "Change Background" => "поменять заменить фон замена фона",
         "Content-Aware Fill" => "убрать зерно удалить лишнее восстановить заполнить с учетом содержимого",
         "Generative Fill" => "заменить по описанию дорисовать генеративная заливка",

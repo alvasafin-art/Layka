@@ -63,10 +63,13 @@ internal static class LocalSelectionGeometry
         return TransferInside(selection, result, alpha, area, cancellation) ? Pixels.Clone(result) : null;
     }
 
-    internal static SKBitmap PredictForeground(SKBitmap source, CancellationToken cancellation) =>
-        PredictForeground(source, LocalSelectionModels.Openings, cancellation);
+    internal static SKBitmap PredictForeground(SKBitmap source, CancellationToken cancellation)
+    {
+        using var grid = PredictForegroundGrid(source, LocalSelectionModels.Openings, cancellation);
+        return ScaleForeground(grid, source);
+    }
 
-    internal static SKBitmap PredictForeground(SKBitmap source, OnnxModel model, CancellationToken cancellation)
+    internal static SKBitmap PredictForegroundGrid(SKBitmap source, OnnxModel model, CancellationToken cancellation)
     {
         const int side = 1024;
         using var display = Pixels.IsSrgb8(source) ? null : Pixels.DisplayCopy(source);
@@ -91,16 +94,21 @@ internal static class LocalSelectionGeometry
         var (output, width, height) = ModelRunner.RunImage(model, values, side, side, cancellation, LocalSelectionRuntime.PreferNativeGpu);
         if (width != side || height != side || output.Length != plane)
             throw new InvalidDataException($"{model.Name} returned an unexpected alpha grid.");
-        using var modelAlpha = Pixels.NewMask(side, side);
+        if (output.Any(v => !float.IsFinite(v))) throw new InvalidDataException($"{model.Name} returned an invalid alpha value.");
+        var modelAlpha = Pixels.NewMask(side, side);
         var pixels = modelAlpha.GetPixelSpan();
         for (var y = 0; y < side; y++)
         for (var x = 0; x < side; x++)
         {
             var logit = output[y * side + x];
-            if (!float.IsFinite(logit)) throw new InvalidDataException($"{model.Name} returned an invalid alpha value.");
             pixels[y * modelAlpha.RowBytes + x] = (byte)MathF.Round(255 / (1 + MathF.Exp(-logit)));
         }
         Pixels.Invalidate(modelAlpha);
+        return modelAlpha;
+    }
+
+    internal static SKBitmap ScaleForeground(SKBitmap modelAlpha, SKBitmap source)
+    {
         var alpha = Pixels.NewMask(source.Width, source.Height);
         using (var canvas = new SKCanvas(alpha))
             canvas.DrawImage(Pixels.ImageOf(modelAlpha), SKRect.Create(source.Width, source.Height), new SKSamplingOptions(SKFilterMode.Linear));

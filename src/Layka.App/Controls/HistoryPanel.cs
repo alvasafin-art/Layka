@@ -264,7 +264,7 @@ public sealed class HistoryPanel : UserControl
         "Color mode" => Icons.Adjust,
         "Layout Grid" => Icons.LayoutSquares,
         "Object Selection" or "Select Subject" => Icons.ObjectSelect,
-        "Select and Mask" => Icons.Mask,
+        "Select and Mask" or "Refine cutout edges" => Icons.Mask,
         "Move Selection Pixels" or "Duplicate Selection" => Icons.Move,
         "Deselect" => Icons.Packed("deselect"),
         "Color Range" => Icons.Marquee,

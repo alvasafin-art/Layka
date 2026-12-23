@@ -201,13 +201,23 @@ public static unsafe class AlphaMatting
     private static void ConjugateGradient(float[] matrix, int[] neighbors, float[] rhs, float[] x, CancellationToken cancellation)
     {
         var n = x.Length; var residual = new float[n]; var z = new float[n]; var direction = new float[n]; var product = new float[n];
+        // Rows are independent. Preserve the summation order in each row and
+        // in the global dot products, including the convergence test.
+        var partitions = Math.Clamp(n / 4096, 1, Math.Min(4, Environment.ProcessorCount));
         void Multiply(float[] input, float[] output)
         {
-            for (var i = 0; i < n; i++)
+            if (partitions == 1) Rows(0);
+            else Parallel.For(0, partitions, Rows);
+
+            void Rows(int part)
             {
-                double sum = 0; var offset = i * 25;
-                for (var k = 0; k < 25; k++) if (neighbors[offset + k] is var id && id >= 0) sum += matrix[offset + k] * input[id];
-                output[i] = (float)sum;
+                var end = (part + 1) * n / partitions;
+                for (var i = part * n / partitions; i < end; i++)
+                {
+                    double sum = 0; var offset = i * 25;
+                    for (var k = 0; k < 25; k++) if (neighbors[offset + k] is var id && id >= 0) sum += matrix[offset + k] * input[id];
+                    output[i] = (float)sum;
+                }
             }
         }
         static double Dot(float[] a, float[] b) { double sum = 0; for (var i = 0; i < a.Length; i++) sum += (double)a[i] * b[i]; return sum; }
