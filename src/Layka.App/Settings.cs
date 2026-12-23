@@ -95,6 +95,7 @@ public sealed class Settings
     public bool AiLorasEnabled { get; set; }
     public bool UseSelectionGpu { get; set; } = true;
     public bool UseRasterFilterGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
+    public bool LowLatencyCanvas { get; set; }
     public bool UseEditorGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
     public bool AiShowContextBounds { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Layka.AI.AutomaticAiMask.DefaultContextPercent;

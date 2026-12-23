@@ -11,6 +11,8 @@ Select Brush or Eraser and open **Presets → Brush studio**. A stroke in the pa
 
 For tablet testing, draw on the pad while watching pressure, tilt and rotation. The readings reflect what the platform and driver expose through Avalonia. An inverted pen erases while the brush is active. Test lift-off, fast hooks, slow diagonals, moving across the canvas edge and losing focus mid-stroke. Compare offline and live use on a physical device before drawing conclusions about latency.
 
+On Windows, enable **Settings → Performance → Low latency canvas** and restart to request a DXGI swap chain with the normal composition backends as fallbacks. Window transparency may change. Set LAYKA_DISABLE_LOW_LATENCY=1 before launching to bypass the option if a driver misbehaves.
+
 ## Interchange
 
 **Import** in Presets accepts .lkbrush, .lkbrushset and .abr. Existing names are kept and duplicates get numbered names. Studio exports the current brush or the personal library of the active tool.

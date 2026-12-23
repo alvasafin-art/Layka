@@ -56,6 +56,19 @@ internal static class Program
         finally { Vision.LocalSelectionRuntime.Shutdown(); }
     }
 
-    public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace();
+    public static AppBuilder BuildAvaloniaApp()
+    {
+        // Win32 chooses a swap chain before App.Initialize. Reuse the same preferences at initialization.
+        var startup = Settings.Load();
+        var builder = AppBuilder.Configure(() => new App { StartupSettings = startup })
+            .UsePlatformDetect().WithInterFont().LogToTrace();
+        if (OperatingSystem.IsWindows() && startup.LowLatencyCanvas &&
+            Environment.GetEnvironmentVariable("LAYKA_DISABLE_LOW_LATENCY") != "1")
+            builder.With(new Win32PlatformOptions { CompositionMode = LowLatencyModes() });
+        return builder;
+    }
+
+    internal static Win32CompositionMode[] LowLatencyModes() =>
+        [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.WinUIComposition,
+            Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface];
 }

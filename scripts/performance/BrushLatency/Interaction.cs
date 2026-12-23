@@ -34,8 +34,7 @@ internal static partial class BrushLatency
         if (!software && !lowLatency) return;
         var options = new Win32PlatformOptions();
         if (software) options.RenderingMode = [Win32RenderingMode.Software];
-        if (lowLatency) options.CompositionMode = [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.WinUIComposition,
-            Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface];
+        if (lowLatency) options.CompositionMode = Program.LowLatencyModes();
         builder.With(options);
     }
 
@@ -177,6 +176,26 @@ internal static partial class BrushLatency
             await Task.Delay(140);
             control["brush completed"] = !session.IsStroking && session.CanUndo;
             control["complex final pixels"] = HashView(session);
+
+            if (Environment.GetEnvironmentVariable("LAYKA_PERF_ART_BRUSHES") == "1")
+            {
+                var index = 0;
+                foreach (var preset in BrushPresets.All.Skip(2))
+                {
+                    session.Brush = preset.Settings;
+                    var origin = At(.30, .32 + .065 * index++);
+                    Send(Down, origin, flags: 1);
+                    await Task.Delay(100);
+                    for (var i = 1; i <= 24; i++)
+                    {
+                        var next = new PixelPoint(origin.X + i * 13, origin.Y + (int)(Math.Sin(i * .35) * 12));
+                        await Measure("brush " + preset.Name, next, () => Send(Move, next, flags: 1));
+                    }
+                    Send(Up, new PixelPoint(origin.X + 312, origin.Y), flags: 0);
+                    await Task.Delay(140);
+                    control[preset.Name + " completed"] = !session.IsStroking && session.CanUndo;
+                }
+            }
 
             var compatible = Scene(complex: false);
             window.AddSession(compatible);

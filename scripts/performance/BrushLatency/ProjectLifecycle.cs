@@ -68,7 +68,7 @@ internal static class ProjectLifecycle
         Environment.SetEnvironmentVariable("LAYKA_PROFILE_DIR", profile);
         Environment.SetEnvironmentVariable("LAYKA_EXCHANGE_PIPE", "layka-bench-" + Environment.ProcessId);
         Settings.Persist = Environment.GetEnvironmentVariable("LAYKA_PERF_RECENT") != "0";
-        new Settings { EditorWelcomeSeen = true, LastUpdateCheck = DateTime.Now, ComfyServerUrl = "http://127.0.0.1:1" }
+        new Settings { EditorWelcomeSeen = true, CheckForUpdates = false, ComfyServerUrl = "http://127.0.0.1:1" }
             .SaveTo(Path.Combine(profile, "config", "settings.json"));
         Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
         using var memory = new MemorySampler();

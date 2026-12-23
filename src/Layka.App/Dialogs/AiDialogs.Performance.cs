@@ -38,7 +38,18 @@ public static partial class AiDialogs
                 syncing = false;
             };
 
-        var geometry = GeometryPerformance(settings, selectionGpu, lifetime, out var refreshGeometry, out applyGeometry);
+        var geometry = GeometryPerformance(settings, selectionGpu, lifetime, out var refreshGeometry, out var saveGeometry);
+        var lowLatency = new ToggleSwitch
+        {
+            Name = "LowLatencyCanvas", IsChecked = settings.LowLatencyCanvas,
+            OnContent = Locale.T("On"), OffContent = Locale.T("Off")
+        };
+        Avalonia.Automation.AutomationProperties.SetName(lowLatency, Locale.T("Low latency canvas"));
+        applyGeometry = () =>
+        {
+            saveGeometry();
+            if (OperatingSystem.IsWindows()) settings.LowLatencyCanvas = lowLatency.IsChecked == true;
+        };
         var adapter = Caption("");
         var deviceRows = Ui.Column(14);
         var skia = AddDevice("Canvas preview (Skia)", "CanvasPreviewDevice");
@@ -114,6 +125,9 @@ public static partial class AiDialogs
             SettingsGroup(Ui.Column(12, Columns("*,Auto", SettingsTitle("Hardware acceleration",
                 Locale.Language == "ru" ? "Общий переключатель управляет всеми доступными задачами." :
                 "The main switch controls all supported tasks."), master), editorGpu, rasterGpu, selectionGpu)),
+            .. OperatingSystem.IsWindows() ? new Control[] { SettingsGroup(Columns("*,Auto",
+                SettingsTitle("Low latency canvas", Locale.T("Try faster drawing with DXGI after restarting Layka. Window transparency may change.")), lowLatency)) }
+                : Array.Empty<Control>(),
             geometry, Ui.Column(10, SettingsTitle("Devices"), adapter, diagnostics)];
     }
 
