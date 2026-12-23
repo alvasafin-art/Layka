@@ -508,7 +508,7 @@ public static partial class AiDialogs
             return direct.ToArray();
         }
 
-        internal ImageConnectionFields(Settings settings, AiTaskService service, TextBox server, CancellationToken lifetime, bool firstRun)
+        internal ImageConnectionFields(Settings settings, AiTaskService service, TextBox server, CancellationToken lifetime, bool firstRun, string? initialProfile = null)
         {
             this.service = service;
             routes = DirectImageGenerator.Operations.ToDictionary(task => task, settings.ImageRouteFor);
@@ -518,7 +518,7 @@ public static partial class AiDialogs
             modelOverrides = new(settings.ImageOperationApiModels);
             operationConnections = new(settings.ImageOperationApiConnections);
             connections = ImageApiConnection.All(settings).ToList();
-            activeConnection = ImageApiConnection.For(settings, AiTaskKind.GenerateImage) ?? connections.FirstOrDefault() ??
+            activeConnection = connections.FirstOrDefault(item => item.Id == initialProfile) ?? ImageApiConnection.For(settings, AiTaskKind.GenerateImage) ?? connections.FirstOrDefault() ??
                 new(Guid.NewGuid().ToString("N"), "", "", ImageApiProvider.Automatic);
             if (connections.Count == 0) connections.Add(activeConnection);
             foreach (var task in routes.Keys.Where(task => routes[task] == ImageGenerationRoute.DirectApi))

@@ -420,6 +420,7 @@ public sealed partial class MainWindow
             Item("Workspaces…", () => _ = new WorkspacesWindow(settings, CaptureWorkspace, ApplyWorkspace).ShowDialog(this), needsDocument: false, viewOnly: true));
 
         Top("_Help", Item("Keyboard Shortcuts…", () => _ = ShowShortcuts(), Key.F1, needsDocument: false),
+            Item("Start tutorial", () => _ = ShowTutorial(), needsDocument: false, viewOnly: true),
             Item("Run Initial Setup…", () => _ = ShowEditorWelcome(reopen: true), needsDocument: false, viewOnly: true),
             Item("Check for Updates…", () => _ = CheckForUpdatesNow(), needsDocument: false),
             autoUpdates,
@@ -603,7 +604,21 @@ public sealed partial class MainWindow
         if (aiObjectSelectionEntry != null) aiObjectSelectionEntry.IsVisible = !ToolbarAiMode;
         if (aiRelightEntry != null) aiRelightEntry.IsVisible = !ToolbarAiMode;
         foreach (var (item, command) in menuItems)
-            if (Includes(item)) item.IsEnabled = command.Enabled?.Invoke() ?? true;
+            if (Includes(item))
+            {
+                item.IsEnabled = command.Enabled?.Invoke() ?? true;
+                if (command.UnavailableReason != null || command.Id is "Smart Mockup" or "Smart Mockup from Photo")
+                {
+                    ToolTip.SetShowOnDisabled(item, true);
+                    var reason = session == null ? Locale.T("Open a document first.") :
+                        command.UnavailableReason != null ? Locale.T(command.UnavailableReason) :
+                        !MockupReceivers(session).Any()
+                            ? Onboarding.TutorialCatalog.T("Добавьте фотографию поверхности под слоем с рисунком.",
+                                "Add a photo of the surface below the artwork layer.")
+                            : Onboarding.TutorialCatalog.T("Завершите текущее редактирование.","Finish the current edit.");
+                    ToolTip.SetTip(item, item.IsEnabled ? null : reason);
+                }
+            }
         foreach (var (item, isChecked) in viewToggles)
             if (Includes(item)) item.IsChecked = session != null && isChecked(session.View);
         if (Includes(tabbedPanelItem)) tabbedPanelItem!.IsChecked = dock.Tabbed;
@@ -1580,7 +1595,11 @@ public sealed partial class MainWindow
 
     private async Task Copy(bool merged)
     {
-        if (session == null || !(merged ? session.CopyMerged() : session.Copy())) { ShowProblem("There is nothing to copy here."); return; }
+        if (session == null || !(merged ? session.CopyMerged() : session.Copy()))
+        {
+            if (merged || session?.Selection == null || !ExplainEmptyCopy()) ShowProblem("There is nothing to copy here.");
+            return;
+        }
         ShowCopied();
         await PublishClipboard();
     }

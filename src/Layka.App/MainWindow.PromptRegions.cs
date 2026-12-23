@@ -122,7 +122,8 @@ public sealed partial class MainWindow
                 finishDockRegionEdit = Finish;
                 editor.Watch(Finish);
                 input.Focus();
-                input.SelectAll();
+                if (ActiveTutorial?.Id == "02в") input.SelectionStart = input.SelectionEnd = input.CaretIndex = input.Text?.Length ?? 0;
+                else input.SelectAll();
                 editor.Body.BringIntoView();
             };
             row.Children.Add(cell);
@@ -185,6 +186,10 @@ public sealed partial class MainWindow
     {
         if (session is not { } owner) return;
         finishRegionCard?.Invoke(true);
+        if (ActiveTutorial is { Id: "02в" } && string.IsNullOrEmpty(region.Prompt) && region.Number is 1 or 2)
+        {
+            region = region with { Prompt = Onboarding.LessonEdits.Boxes[region.Number - 1].Prompt };
+        }
         var editor = new RegionEditor(this, region, floating: true);
         canvasRegionEditor = editor;
         var input = editor.Input;
@@ -215,6 +220,12 @@ public sealed partial class MainWindow
         }
         finishRegionCard = Finish;
         editor.Watch(Finish);
-        Dispatcher.UIThread.Post(() => { if (!closed) { input.Focus(); input.SelectAll(); } });
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (closed) return;
+            input.Focus();
+            if (ActiveTutorial?.Id == "02в") input.SelectionStart = input.SelectionEnd = input.CaretIndex = input.Text?.Length ?? 0;
+            else input.SelectAll();
+        });
     }
 }

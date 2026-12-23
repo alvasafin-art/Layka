@@ -8,7 +8,8 @@ namespace Layka.App.AI;
 public sealed partial class AiTaskService
 {
     private async Task RunDirectSceneAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
-        Func<bool> targetAvailable, long initialState, Guid? initialLayer, CancellationTokenSource operation, Action<ImageApiRate> onCharge)
+        Func<bool> targetAvailable, long initialState, Guid? initialLayer, CancellationTokenSource operation, Action<ImageApiRate> onCharge,
+        string? example = null)
     {
         var token = operation.Token;
         if (generator.Route == ImageGenerationRoute.DirectApi && request.Task == AiTaskKind.ChangeBackground)
@@ -89,9 +90,11 @@ public sealed partial class AiTaskService
                 var prompt = mask == null || native ? source.Prompt : "The final image is the mask. Edit only its white area. " + source.Prompt;
                 var generationSettings = frame.ResolutionSettings(generator, request.Settings.Values, files.Mask != null);
                 EnsureTargetAvailable(targetAvailable, token);
-                var image = await TrackTransfer(operation, progress =>
+                var image = example != null
+                    ? await Task.Run(() => IO.ImageFiles.Load(Onboarding.TutorialCatalog.PathOf("10-1.jpg")), token)
+                    : await TrackTransfer(operation, progress =>
                     generator.GenerateAsync(prompt, frame.Width, frame.Height, token, files: files, onCharge: onCharge, edit: true,
-                        progress: progress, settings: generationSettings));
+                        progress: progress, settings: generationSettings, transport: NanoBananaTransport));
                 return await Task.Run(() => frame.Finish(image));
             }
         }

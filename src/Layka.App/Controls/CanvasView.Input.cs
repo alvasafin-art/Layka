@@ -119,11 +119,23 @@ public sealed partial class CanvasView
     public bool HasCrop => CropRect != null;
     public SKRect? CropRect => artboardDrawing || drag == Drag.Artboard ? null : cropRect;
 
+    internal bool ExpansionMode { get; private set; }
+    internal event Action? ExpansionRequested;
+
     internal void PreviewExpansion(SKRectI frame)
     {
-        if (session?.Tool != Tool.Crop || frame.IsEmpty) return;
+        if (session?.Tool != Tool.Crop) return;
+        ExpansionMode = true;
+        if (frame.IsEmpty) { ToolStateChanged?.Invoke(); return; }
         cropRect = new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom);
         cropFramePristine = false;
+        if (FitArtboardBounds(frame))
+        {
+            fitPending = false;
+            fittedView = null;
+            NoteFrameViewChange();
+            ViewChanged?.Invoke();
+        }
         InvalidateCanvas();
         ToolStateChanged?.Invoke();
     }
@@ -131,6 +143,7 @@ public sealed partial class CanvasView
     public void ResetCropToCanvas()
     {
         if (session?.Tool != Tool.Crop) return;
+        ExpansionMode = false;
         cropRect = SKRect.Create(0, 0, session.Document.Width, session.Document.Height);
         cropFramePristine = true;
         Fit();
@@ -149,7 +162,7 @@ public sealed partial class CanvasView
             PenMode = PenEditMode.Draw;
         }
         CancelInteraction();
-        if (session?.Tool != Tool.Crop) { cropRect = null; cropFramePristine = false; }
+        if (session?.Tool != Tool.Crop) { ExpansionMode = false; cropRect = null; cropFramePristine = false; }
         // With a selection, the crop starts at its bounds, as Photoshop's does: C, then Enter, crops to it.
         else if (cropRect == null && session.Selection is { } selection && SelectionMask.Bounds(selection) is { IsEmpty: false } bounds)
             cropRect = ConstrainCrop(new SKRect(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
@@ -942,7 +955,14 @@ public sealed partial class CanvasView
             case Drag.Harmonize: EndHarmonizePointer(keep: true); break;
             case Drag.SceneModel: EndModelPointer(keep: true); break;
             case Drag.Pan: UpdateCursor(); break;
-            case Drag.Stroke: session.EndStroke(); QueueBrushPreparation(); break;
+            case Drag.Stroke:
+                var beforeStroke = session.History.CurrentId;
+                session.EndStroke();
+                if (session.Selection != null && session.History.CurrentId == beforeStroke &&
+                    session.Tool is Tool.Brush or Tool.Eraser && !session.IsEditingChannel)
+                    Problem?.Invoke("The active selection limits painting.");
+                QueueBrushPreparation();
+                break;
             case Drag.PenNode:
                 guides.Clear();
                 if (!penDraftDrag && penLayer != null)
@@ -1316,6 +1336,7 @@ public sealed partial class CanvasView
     public void ApplyCrop()
     {
         if (session == null || CropRect is not { } crop) return;
+        if (ExpansionMode) { ExpansionRequested?.Invoke(); return; }
         var rect = new SKRectI((int)Math.Round(crop.Left), (int)Math.Round(crop.Top), (int)Math.Round(crop.Right), (int)Math.Round(crop.Bottom));
         cropRect = null;
         if (rect.Width >= 1 && rect.Height >= 1) session.Crop(rect);
@@ -1325,6 +1346,7 @@ public sealed partial class CanvasView
 
     public void CancelCrop()
     {
+        ExpansionMode = false;
         cropRect = null;
         InvalidateCanvas();
         ToolStateChanged?.Invoke();

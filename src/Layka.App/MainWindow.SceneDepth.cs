@@ -94,6 +94,16 @@ public sealed partial class MainWindow
             original ??= kind == SceneDepthKind.RangeMask || active.ActiveLayer?.SceneDepth?.Kind == kind ? active.ActiveLayer : null;
         if (original != null && active.PixelsLocked(original)) return null;
         var workspace = new DepthWorkspace(new SceneDepthDraft(active, kind, original, directionalLight: newLight));
+        if (original == null && ActiveTutorial is { Analysis: { } saved } lesson)
+        {
+            if (lesson.Id == "03" && workspace.Draft.UsesRelativeDepth)
+            {
+                workspace.Draft.SetSource(saved.Registration.SourceLayer, false);
+                workspace.Draft.SetDetail(RelativeSceneDepth.DetailOf(saved.Map) ?? SceneDepthDetail.Standard);
+            }
+            if (lesson.Id == "11" && newLight)
+                workspace.Draft.SetControls(saved.Controls);
+        }
         depthWorkspaces.Add(active, workspace);
         ShowSceneDepthProperties();
         RefreshDepthPresentation();
@@ -189,7 +199,13 @@ public sealed partial class MainWindow
                 candidates.AddRange(document.AllLayers().Select(layer => layer.SceneModel?.Map).OfType<MoGeMap>());
             }
             MoGeMap? analysis = null;
-            if (candidates.Count > 0)
+            if (ActiveTutorial is { Analysis: { } saved } lesson && lesson.Editor == workspace.Draft.Parent &&
+                saved.Registration.SourceLayer == input.Source &&
+                (relative && RelativeSceneDepth.DetailOf(saved.Map) == detail ||
+                 directional && SceneLightAnalysis.UsesModel(saved.Map, SceneLightNormalModel.Metric3D)) &&
+                (await input.Fingerprint(cancellation.Token)).Matches(saved.Map))
+                analysis = saved.Map;
+            if (analysis == null && candidates.Count > 0)
             {
                 var current = await input.Fingerprint(cancellation.Token);
                 analysis = candidates.FirstOrDefault(map => (relative ? RelativeSceneDepth.DetailOf(map) == detail :
@@ -551,7 +567,12 @@ public sealed partial class MainWindow
             SceneDepthKind.SceneLight => "Place light",
             _ => "Pick fog start"
         }, "DepthPick", () => Tool(kind == SceneDepthKind.SceneLight ? SceneDepthPointer.PlaceLight : SceneDepthPointer.Pick));
-        var before = SceneComparison("DepthBefore", () => { workspace.Before = !workspace.Before; RefreshDepthPresentation(); });
+        var before = SceneComparison("DepthBefore", held =>
+        {
+            workspace.Before = held;
+            if (workspace.Before && ActiveTutorial is { Id: "11" } lesson) lesson.Compared = true;
+            RefreshDepthPresentation();
+        });
         var progress = SceneProgress("DepthProgress");
         var resetEffect = SceneReset("DepthReset", () =>
         {

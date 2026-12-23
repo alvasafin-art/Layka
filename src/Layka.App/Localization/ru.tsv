@@ -45,7 +45,7 @@ Choose a folder	Выбрать папку
 Codex CLI · AVS Prompt Helper	Codex CLI · помощник по промптам AVS
 ComfyUI connection timed out.	Истекло время ожидания подключения к ComfyUI.
 More AI operations	Другие операции ИИ
-Smart Mockup	Умный мокап
+Smart Mockup	Смарт-мокап
 Built-in Siax	Встроенный Siax
 The result opens in a new tab.	Результат откроется в новой вкладке.
 Install built-in model	Установка встроенной модели
@@ -3825,3 +3825,4 @@ Service	Сервис
 This action has no offline example. Reopen the lesson or skip this step.	Для этого действия нет готового примера. Откройте урок заново или пропустите шаг.
 Restore the lesson image and prompt to try this example.	Верните исходное изображение и запрос из урока, чтобы попробовать этот пример.
 Lesson result	Результат урока
+Start tutorial	Запустить обучение

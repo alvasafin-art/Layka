@@ -171,12 +171,18 @@ public sealed partial class MainWindow
     private bool CropExpands => session?.Tool == Tool.Crop && canvas.CropRect is { } crop &&
         (crop.Left < 0 || crop.Top < 0 || crop.Right > session.Document.Width || crop.Bottom > session.Document.Height);
 
+    // The canvas-edge preset can fill transparent margins without enlarging the document.
+    private bool CanApplyExpansion => !ToolbarBusy && session?.Tool == Tool.Crop &&
+        canvas.CropRect is { } frame && (CropExpands || frame == (SKRect)session.Document.Bounds);
+
     private bool CanRunAi(AiTaskKind task) =>
         AiAvailability(task).Available && aiTasks.OperationFor(session)?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
 
     private AiTaskAvailability AiAvailability(AiTaskKind task, EditorSession? target = null)
     {
         target ??= session;
+        if (ActiveTutorial is { IsEdit: true } run && target == run.Editor && LessonEdits.TaskFor(run.Operation) == task)
+            return new(task, true, null);
         if (LessonSession.Find(target, out var lesson)) return lesson.Availability(target, task);
         if (!AiGenerationControls.IsOperationEnabled(task)) return new(task, false, "Unavailable");
         if (task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && PanelRoute(task) == ImageGenerationRoute.BuiltIn)
@@ -184,7 +190,7 @@ public sealed partial class MainWindow
         if (DirectImageFor(task) is { } direct)
         {
             if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
-                && ImageOperationModels.GenerationOnly(settings)?.Contains(direct.Model) == true)
+                && ImageOperationModels.GenerationOnly(settings, direct)?.Contains(direct.Model) == true)
                 return new(task, false, "This API model generates images only. Choose an image editing model.");
             var references = ReferencesFor(target)?.Count ?? 0;
             var options = AiOptions(task, PanelEngine(task));
@@ -257,17 +263,12 @@ public sealed partial class MainWindow
     private Button CompareVariants(EditorSession target, Guid group)
     {
         var button = Ui.IconButton(Icons.Eye, "Hold to compare with the original", () => { });
-        button.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        button.Name = "CompareAiVariants";
+        Controls.HoldComparison.Attach(button, held =>
         {
-            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
-            e.Pointer.Capture(button); target.CompareWithoutVariants(group); e.Handled = true;
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        button.PointerReleased += (_, e) => { target.CompareWithoutVariants(null); e.Pointer.Capture(null); };
-        button.PointerCaptureLost += (_, _) => target.CompareWithoutVariants(null);
-        button.AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Space) { target.CompareWithoutVariants(group); e.Handled = true; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        button.AddHandler(KeyUpEvent, (_, e) => { if (e.Key == Key.Space) { target.CompareWithoutVariants(null); e.Handled = true; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        button.LostFocus += (_, _) => target.CompareWithoutVariants(null);
-        button.DetachedFromVisualTree += (_, _) => target.CompareWithoutVariants(null);
+            target.CompareWithoutVariants(held ? group : null);
+            if (!held && ActiveTutorial is { } run && run.Editor == target) run.Compared = true;
+        });
         return button;
     }
 
@@ -395,6 +396,11 @@ public sealed partial class MainWindow
 
     private void RefreshAiContextBounds()
     {
+        if (ActiveTutorial is { Id: "02а" } run && run.Editor.Selection != null)
+        {
+            canvas.AiContextBounds = run.Editor.Document.Bounds;
+            return;
+        }
         if (previewContext is { } preview) { canvas.AiContextBounds = preview; return; }
         if (editorInToolbar && session != null && !aiToolsOpen && session.Tool != Tool.RemoveObject)
         {
@@ -477,6 +483,8 @@ public sealed partial class MainWindow
         aiAdvanced.MinWidth = 0;
         aiPixelAlignment = AiGenerationControls.AlignmentToggle(settings.AiAlignMaskedEdits, align =>
         {
+            if (ActiveTutorial is { } run) { run.Aligned = align; return; }
+            advice.Learn("pixel");
             settings.AiAlignMaskedEdits = align;
             settings.Save();
         });
@@ -578,13 +586,14 @@ public sealed partial class MainWindow
         finally { refreshingAiEngine = false; }
     }
 
-    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Length > 0;
+    private bool HasPanelModels(AiTaskKind task) => ActiveTutorial is { IsEdit: true } run
+        ? LessonEdits.TaskFor(run.Operation) == task : PanelModels(ImageOperationModels.ModelTask(task)).Length > 0;
 
-    private ImageModelChoice[] PanelModels(AiTaskKind task)
+    private ImageModelChoice[] PanelModels(AiTaskKind task, bool includeHidden = false)
     {
         if (!settings.ExternalModelsEnabled)
             return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection(settings)] : [];
-        if (panelModelChoices.TryGetValue(task, out var cached)) return cached;
+        if (!includeHidden && panelModelChoices.TryGetValue(task, out var cached)) return cached;
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
         var selected = ConfiguredPanelChoice(task);
         var direct = DirectImageGenerator.For(settings, task) with { Route = ImageGenerationRoute.DirectApi };
@@ -601,7 +610,9 @@ public sealed partial class MainWindow
             settings.Workflows, settings, connected, credits,
             ImageOperationModels.ConfiguredDirectChoices(settings, direct,
                 localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
-                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected);
+                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected,
+                hidden: includeHidden ? new HashSet<string>() : null);
+        if (includeHidden) return choices;
         // Keep the selected NB3 route actionable so launch can report the live provider check.
         if (selected != null && ChecksNanoBananaAtLaunch(task, selected) &&
             !choices.Any(choice => choice.SelectionKey == selected.SelectionKey))
@@ -671,9 +682,10 @@ public sealed partial class MainWindow
         if (lastAiEditor != null && AiEditorContaining(lastAiEditor) == null) TrackAiEditorInput(null);
         var expanded = editorInToolbar || DockEditorVisible || !settings.AiFloatingCollapsed;
         var task = EditorTask;
-        var hasModels = aiEngineCombo?.SelectedItem is ImageModelChoice;
+        var practice = ActiveTutorial;
+        var hasModels = practice != null ? practice.IsEdit : aiEngineCombo?.SelectedItem is ImageModelChoice;
         var fillEngine = PanelEngine(task);
-        var acceptsReferences = aiTasks.SupportsReferenceImages(task, fillEngine, PanelUsesAssignedWorkflow(task));
+        var acceptsReferences = practice != null ? practice.Id == "09" : aiTasks.SupportsReferenceImages(task, fillEngine, PanelUsesAssignedWorkflow(task));
         if (aiHeaderReference != null)
         {
             aiHeaderReference.IsVisible = expanded && acceptsReferences;
@@ -683,14 +695,14 @@ public sealed partial class MainWindow
         aiFloatingPrompt.SetImages(acceptsReferences ? AiImageMentions(task, aiReferences.Count) : []);
         aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale)
             && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject or AiTaskKind.DecomposeImage);
-        aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
+        aiPixelAlignment.IsChecked = practice?.Aligned ?? settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
-        if (aiEnhance != null) aiEnhance.IsVisible = settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
+        if (aiEnhance != null) aiEnhance.IsVisible = practice == null && settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded &&
             (hasModels || aiInlineRun?.Holding == true);
         if (aiConnectModels != null)
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
-        if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && aiEngineCombo.ItemCount > 0;
+        if (aiEngineCombo != null) aiEngineCombo.IsVisible = practice == null && expanded && aiEngineCombo.ItemCount > 0;
 
         if (aiFloatingHeader != null) aiFloatingHeader.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingMore != null) aiFloatingMore.IsVisible = !settings.AiFloatingCollapsed;
@@ -704,7 +716,7 @@ public sealed partial class MainWindow
         aiPixelAlignment.IsEnabled = hasModels && !busy;
         aiFloatingPrompt.IsEnabled = hasModels && !busy;
         if (aiEnhance != null) aiEnhance.IsEnabled = hasModels && !busy;
-        aiAdvanced.IsEnabled = hasModels && !busy;
+        aiAdvanced.IsEnabled = practice == null && hasModels && !busy;
         aiReferenceHost.IsEnabled = hasModels && !busy;
         promptRegionList.IsEnabled = hasModels && !busy;
         foreach (var region in listedRegions)
@@ -744,7 +756,7 @@ public sealed partial class MainWindow
             Locale.Tip(aiFloatingGenerate, incomplete ? "Describe every enabled region" : string.IsNullOrEmpty(status) ? "Run one variant" : status);
         var activeWorkflow = settings.Workflows.Active(task, fillEngine?.Id, PanelUsesAssignedWorkflow(task));
         var directApi = direct is { Route: ImageGenerationRoute.DirectApi };
-        aiPriceBadge.IsVisible = expanded && hasModels && !busy && aiInlineRun?.Holding != true && (directApi || direct == null &&
+        aiPriceBadge.IsVisible = practice == null && expanded && hasModels && !busy && aiInlineRun?.Holding != true && (directApi || direct == null &&
             (activeWorkflow == null ? fillEngine?.PaidApi == true : ComfyClient.UsesApiCredits(activeWorkflow.Graph)));
         PartnerPriceEstimate? estimate = null;
         if (aiPriceBadge.IsVisible && directApi)
@@ -824,6 +836,16 @@ public sealed partial class MainWindow
     private async Task PickAiReferences(List<AiReferenceItem>? references, Window owner)
     {
         if (references == null) return;
+        if (ActiveTutorial is { Id: "09" } run && references == ReferencesFor(run.Editor))
+        {
+            using var preview = new Bitmap(TutorialCatalog.PathOf("09-weave.png"));
+            var sample = new DialogWindow(Locale.T("Choose Reference Images"),
+                Ui.Column(10, new Image { Source = preview, Width = 205, Height = 205 },
+                    Ui.Label("Ткань.png")), Locale.T("Open"));
+            GuideConfirmation(sample, TutorialCatalog.T("Нажмите «Открыть», чтобы добавить ткань.", "Click Open to attach the fabric."));
+            if (await sample.Ask(owner) && ActiveTutorial == run) AddLessonFabric(run);
+            return;
+        }
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = Locale.T("Choose Reference Images"), AllowMultiple = true, FileTypeFilter = [ImageType]
@@ -901,6 +923,7 @@ public sealed partial class MainWindow
             Avalonia.Automation.AutomationProperties.SetName(remove, Locale.Message("Remove reference: " + item.Name));
             remove.Click += (_, e) => { e.Handled = true; RemoveAiReference(owner, item); };
             remove.ZIndex = 1;
+            remove.Name = "RemoveAiReference";
             Locale.Tip(remove, "Remove reference");
             var caption = Ui.Label(mention.Label, Palette.Window, 11, weight: FontWeight.SemiBold);
             caption.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1096,7 +1119,15 @@ public sealed partial class MainWindow
         SettingsTransfer.Changed += UpdateStatus;
         try
         {
-            if (!await setup.InstallAsync()) ShowProblem(SettingsTransfer.Status);
+            if (!await setup.InstallAsync())
+            {
+                ShowProblem(SettingsTransfer.Status);
+                if (IsActive && session != null && ActiveTutorial == null && OnScreen(documentBar))
+                    PresentHelp(documentBar, Locale.T("Models"),
+                        Onboarding.TutorialCatalog.T("Установка не завершена. Проверьте, какие файлы ещё нужны.",
+                            "Installation stopped. Check which files are still missing."),
+                        Onboarding.TutorialCatalog.T("Открыть модели","Open models"), () => _ = ShowAiSettings(1), false);
+            }
             else
             {
                 modelDrafts.Clear();
@@ -1124,7 +1155,7 @@ public sealed partial class MainWindow
     }
 
     internal async Task ShowAiSettings(int page = 6, string? field = null, AiTaskKind? operation = null,
-        bool firstRun = false, Action? firstRunBack = null)
+        bool firstRun = false, Action? firstRunBack = null, Action? firstRunAccepted = null)
     {
         try
         {
@@ -1136,6 +1167,7 @@ public sealed partial class MainWindow
                 if (!await setup.CreateWindow(this).Ask(this)) return;
                 settings.Save();
                 _ = InstallFirstRunModels(setup);
+                firstRunAccepted?.Invoke();
             }
             else if (!await AiDialogs.SettingsDialog(this, settings, aiTasks, page, field, operation)) return;
             dock.SetTabbed(settings.TabbedPanels);
@@ -1196,6 +1228,11 @@ public sealed partial class MainWindow
         {
             cancellation.ThrowIfCancellationRequested();
             if (assistantSelectionTarget != null) throw new InvalidOperationException(Locale.T(LessonSession.Unavailable));
+            if (ActiveTutorial is { IsEdit: true } run && run.Editor == target)
+            {
+                await ReplayTutorial(run, task, initialPrompt, runCount, appendTo != null);
+                return;
+            }
             var reason = collectVariants || appendTo != null || sourceLayer != null ? LessonSession.WrongInput :
                 lesson.Replay(target, task, initialPrompt, runCount, ReferencesFor(target)?.Count ?? 0);
             if (reason != null) AiFailed(Locale.T(reason));
@@ -1213,6 +1250,7 @@ public sealed partial class MainWindow
             var reason = availability.Reason ?? "This AI task is unavailable.";
             if (assistantSelectionTarget != null) throw new InvalidOperationException(reason);
             AiFailed(reason);
+            if (!GeminiImageProfile.IsSpecialOperation(task)) GuideFailure(task, reason);
             if (GeminiImageProfile.IsSpecialOperation(task))
                 await Prompts.Alert(this, "AI operation unavailable", reason);
             return;
@@ -1394,7 +1432,14 @@ public sealed partial class MainWindow
             AiFailed(error.Message);
             await Prompts.Alert(this, "AI operation unavailable", error.Message);
         }
-        catch (Exception error) when (assistantSelectionTarget == null) { if (target == session) AiFailed(error.Message); }
+        catch (Exception error) when (assistantSelectionTarget == null)
+        {
+            if (target == session)
+            {
+                AiFailed(error.Message);
+                GuideFailure(task, error.Message);
+            }
+        }
     }
 
     private const string MaskSizeWarning = "For masked edits, choose Auto, 1K or 2K in generation settings.";

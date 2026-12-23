@@ -1068,7 +1068,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     private static async Task ApplyPixelPerfectLayersAsync(EditorSession session, AiTaskKind task, AiOutputMode mode,
         IReadOnlyList<SKBitmap> images, AiTaskInputs inputs, bool outputIsComposited, bool variants, Guid? appendTo,
-        SKBitmap? localOutputMask, Func<bool>? targetAvailable, Guid? artboard, CancellationToken token)
+        SKBitmap? localOutputMask, Func<bool>? targetAvailable, Guid? artboard, CancellationToken token, bool compareUnaligned = false)
     {
         var outputs = new List<AiOutput>();
         var adopted = false;
@@ -1085,6 +1085,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     using var stitchedMask = support == null ? null
                         : AiResultPostprocessor.CompositedMask(images[i], inputs.ContextImage, support, selection);
                     var name = images.Count == 1 ? "AI " + task.DisplayName() : $"AI {task.DisplayName()} {i + 1}";
+                    using var original = compareUnaligned ? Pixels.Clone(images[i]) : null;
                     if (PixelPerfect.CreateLayer(name, images[i], inputs.ContextImage,
                         selection == null ? null : localOutputMask ?? stitchedMask ?? selection, token) is { } output)
                     {
@@ -1095,6 +1096,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                         // A no-op variant still represents the original canvas.
                         outputs.Add(new AiOutput(name, Pixels.NewColor(1, 1), Pixels.NewMask(1, 1)));
                     }
+                    if (original != null)
+                        outputs.Add(new AiOutput(Onboarding.TutorialCatalog.T("Без Pixel Perfect · имитация", "Without Pixel Perfect · simulated"), Onboarding.LessonEdits.SimulateDrift(original)));
                 }
             }, token);
             await WaitForResultTargetAsync(session, targetAvailable, token, artboard);

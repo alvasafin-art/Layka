@@ -563,6 +563,7 @@ public sealed partial class LayersPanel : UserControl
             var maskThumb = Thumb(new Image { Source = state.Mask, Stretch = Stretch.Uniform, Opacity = layer.MaskEnabled ? 1 : 0.35 },
                 state.ActiveMask, mask: true);
             host.MaskThumb = maskThumb;
+            maskThumb.Name = "LayerMaskThumbnail";
             maskThumb.PointerPressed += (_, e) =>
             { if (e.GetCurrentPoint(maskThumb).Properties.IsLeftButtonPressed) thumbnailTarget = true; };
             Locale.Tip(maskThumb, "Layer mask: click to paint on it, Shift-click to disable, Ctrl-click to load as selection");

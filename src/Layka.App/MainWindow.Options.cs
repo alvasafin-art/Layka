@@ -339,7 +339,7 @@ public sealed partial class MainWindow
             Refresh();
             Add(find);
         }
-        Control Title(string text)
+        TextBlock Title(string text)
         {
             var label = Ui.Label(Locale.T(text), Palette.Foreground, weight: Avalonia.Media.FontWeight.SemiBold);
             label.Classes.Add("tool-title");
@@ -615,7 +615,9 @@ public sealed partial class MainWindow
                 if (!ToolbarAiMode) Add(expand);
                 var readout = Ui.Label(Locale.T("Drag on the canvas to choose the area to keep"), Palette.Secondary);
                 var apply = Ui.TextButton("Apply", canvas.ApplyCrop, accent: true);
+                apply.Name = "ApplyCrop";
                 var cancel = Ui.TextButton("Cancel", canvas.CancelCrop);
+                cancel.Name = "CancelCrop";
                 foreach (var action in new[] { cancel, apply, expand })
                 {
                     action.Height = Controls.SliderField.DefaultHeight;
@@ -634,7 +636,11 @@ public sealed partial class MainWindow
                 refreshOptions = () =>
                 {
                     refreshConversion?.Invoke();
-                    apply.IsEnabled = cancel.IsEnabled = canvas.HasCrop;
+                    // AI presets arm generation explicitly. Ordinary Crop and its Enter key stay local.
+                    expand.IsVisible = !canvas.ExpansionMode;
+                    cancel.IsEnabled = canvas.HasCrop;
+                    apply.IsEnabled = canvas.ExpansionMode ? CanApplyExpansion : canvas.HasCrop;
+                    cropTitle.Text = Locale.T(canvas.ExpansionMode ? "Generative expand" : "Crop");
                     expand.IsEnabled = CanRunAi(AiTaskKind.GenerativeExpand);
                     readout.Text = canvas.CropRect is { } crop ? Locale.Message($"{Math.Round(crop.Width)} × {Math.Round(crop.Height)} px") : Locale.T("Drag on the canvas to choose the area to keep");
                 };
@@ -1461,11 +1467,14 @@ public sealed partial class MainWindow
             target.IsEnabled = enabled && s.IndependentMaskTarget == null && !s.IsEditingChannel;
             RememberToolSettings();
         });
+        autoSelect.Name = "MoveAutoSelect";
         autoSelect.IsEnabled = !s.IsEditingChannel;
         Locale.Tip(autoSelect, "Click a layer's pixels to select it. Off, a drag moves the current layer from anywhere; Ctrl-click still picks.");
         row.Children.Add(autoSelect);
         row.Children.Add(target);
-        row.Children.Add(Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
+        var handles = Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); });
+        handles.Name = "MoveTransformControls";
+        row.Children.Add(handles);
         if (s.IndependentMaskTarget != null) row.Children.Add(Ui.Label(Locale.T("Mask"), Palette.Secondary));
     }
 

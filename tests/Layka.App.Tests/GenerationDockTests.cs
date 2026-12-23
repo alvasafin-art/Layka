@@ -829,6 +829,7 @@ public class GenerationDockTests
     [AvaloniaTheory]
     [InlineData(AiTaskKind.RemoveObject, "Remove Object", "dock")]
     [InlineData(AiTaskKind.GenerativeExpand, "Gen Expand", "dock")]
+    [InlineData(AiTaskKind.GenerativeExpand, "ApplyCrop", "preset")]
     [InlineData(AiTaskKind.RemoveObject, "Remove Object", "main")]
     [InlineData(AiTaskKind.GenerativeExpand, "Generative Expand", "main")]
     [InlineData(AiTaskKind.RemoveObject, "Remove Object", "quick")]
@@ -843,7 +844,7 @@ public class GenerationDockTests
         window.Show();
         var session = EditorSession.NewCanvas(160, 120, SKColors.White);
         window.AddSession(session);
-        session.SelectRect(new(30, 30, 90, 65));
+        if (entry != "preset") session.SelectRect(new(30, 30, 90, 65));
         var before = session.History.CurrentId;
         try
         {
@@ -851,8 +852,18 @@ public class GenerationDockTests
             var section = dock.Section("AI Generation"); dock.SetVisible(section, true);
             await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
             Pump();
-            MenuItem item; MenuFlyout? menu = null;
-            if (entry == "main")
+            Button? apply = null;
+            MenuItem? item = null; MenuFlyout? menu = null;
+            if (entry == "preset")
+            {
+                window.SelectTool(Tool.Crop);
+                window.Canvas.PreviewExpansion(new SKRectI(-24,-12,184,132));
+                Pump();
+                Assert.Empty(server.Graphs);
+                apply = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == label);
+                Assert.True(apply.IsEnabled && apply.IsEffectivelyVisible);
+            }
+            else if (entry == "main")
             {
                 var top = window.GetVisualDescendants().OfType<MenuItem>().Single(i => i.Header?.ToString()?.Replace("_", "") == "AI");
                 item = top.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
@@ -865,8 +876,14 @@ public class GenerationDockTests
                 menu.ShowAt(chooser); Pump();
                 item = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
             }
-            Assert.True(item.IsEnabled);
-            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); menu?.Hide(); Pump();
+            if (apply != null) apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            else
+            {
+                Assert.True(item!.IsEnabled);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                menu?.Hide();
+            }
+            Pump();
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (window.AiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running && DateTime.UtcNow < deadline)
             { await Task.Delay(10, TestContext.Current.CancellationToken); Pump(); }
@@ -874,6 +891,11 @@ public class GenerationDockTests
             Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
             Assert.Single(server.Graphs);
             Assert.Equal(new[] { "apiSource" }, server.Uploads);
+            if (entry == "preset")
+            {
+                Assert.False(window.Canvas.ExpansionMode);
+                Assert.Equal(208, session.Document.Width);
+            }
             Assert.NotEqual(before, session.History.CurrentId);
             session.Undo();
             Assert.Equal(before, session.History.CurrentId);
@@ -1810,9 +1832,16 @@ public class GenerationDockTests
             prompt.Text = "Заменить выделение";
             Pump();
             Assert.NotNull(window.Canvas.AiContextBounds);
-            void Create()
+            ClickToolbar(window, "AiPrimary");
+            Assert.False(prompt.IsEffectivelyVisible);
+            Assert.NotNull(owner.Selection);
+            ClickToolbar(window, "AiPrimary");
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("Заменить выделение", prompt.Text);
+            Assert.NotNull(window.Canvas.AiContextBounds);
+            void Create(string anchor = "AiOperationChoice")
             {
-                ClickToolbar(window, "AiOperationChoice");
+                ClickToolbar(window, anchor);
                 var menu = window.GetVisualDescendants().OfType<MenuFlyoutPresenter>().Single();
                 var create = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Locale.T("AI create")));
                 var at = create.TranslatePoint(new Point(26, create.Bounds.Height / 2), window)!.Value;
@@ -1825,6 +1854,11 @@ public class GenerationDockTests
             Create();
             prompt.Text = "Создать градиент";
             Pump();
+            Create("AiMoreTools");
+            Assert.False(prompt.IsEffectivelyVisible);
+            Create("AiMoreTools");
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("Создать градиент", prompt.Text);
             foreach (var collapse in new[] { true, false })
             {
                 ClickToolbar(window, collapse ? "CollapseAiPrompt" : "CloseAiPrompt");
@@ -1840,8 +1874,10 @@ public class GenerationDockTests
         finally { owner.MarkSaved("selection.lk"); window.Close(); Locale.Language = language; }
     }
 
-    [AvaloniaFact]
-    public void Toolbar_blank_canvas_with_a_selection_offers_fill_and_uses_the_same_draft_when_collapsed()
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Toolbar_blank_canvas_with_a_selection_offers_fill_and_uses_the_same_draft_when_collapsed(bool compact)
     {
         var window = new MainWindow { Width = 1152, Height = 720 };
         window.Show();
@@ -1849,9 +1885,9 @@ public class GenerationDockTests
         try
         {
             window.AddSession(owner);
-            window.ApplyEditorArrangement(EditorLayoutPreset.Classic, AiPanelPlacement.Toolbar);
+            window.ApplyEditorArrangement(compact ? EditorLayoutPreset.Modern : EditorLayoutPreset.Classic, AiPanelPlacement.Toolbar);
             ConnectFixture(window);
-            window.Settings.AiToolbarLabels = true;
+            window.Settings.AiToolbarLabels = !compact;
             window.Canvas.Fit();
             Pump();
             void Click(string name)
@@ -1866,15 +1902,17 @@ public class GenerationDockTests
             prompt.Text = "a winter lake";
             Pump();
             Assert.True(window.Canvas.ToScreen(new SKPoint(300, 450)).Y < before.Y);
-            Click("CollapseAiPrompt");
+            Click(compact ? "AiPrimary" : "CollapseAiPrompt");
+            Assert.False(prompt.IsEffectivelyVisible);
             Click("AiPrimary");
+            Assert.True(prompt.IsEffectivelyVisible);
             Assert.Equal("a winter lake", prompt.Text);
             Click("CloseAiPrompt");
             owner.SelectRect(new SKRect(10, 10, 100, 100));
             Pump();
             var primary = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiPrimary" && b.IsEffectivelyVisible);
             Assert.Equal(Locale.T("AI fill"), AutomationProperties.GetName(primary));
-            Screenshots.Save(window, "ai-toolbar-side");
+            Screenshots.Save(window, compact ? "ai-toolbar-create-bottom" : "ai-toolbar-side");
             window.SetCanvasOnly(true);
             Pump();
             Assert.False(primary.IsEffectivelyVisible);

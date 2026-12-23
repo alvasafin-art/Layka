@@ -326,7 +326,8 @@ public sealed partial class MainWindow
 
     private void ModelToolbar(StackPanel row, ModelWorkspace state)
     {
-        var mode = Flat(state.Before ? "After" : "Before", () => { state.Before = !state.Before; RefreshSceneModel(); RebuildOptions(); });
+        var mode = Flat("Compare", () => { });
+        Controls.HoldComparison.Attach(mode, held => { state.Before = held; RefreshSceneModel(); });
         mode.Name = "SceneModelBefore";
         state.ApplyButton = SceneActions("SceneModel", ShowSceneModelProperties, keep => _ = FinishSceneModel(state, keep));
         state.ApplyButton.IsEnabled = state.Draft.Ready;

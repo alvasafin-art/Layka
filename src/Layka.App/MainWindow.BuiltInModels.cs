@@ -20,7 +20,12 @@ public sealed partial class MainWindow
 
     internal static async Task<bool> EnsureBuiltInModels(Avalonia.Controls.Window owner, IReadOnlyList<OnnxModel> models)
     {
-        var missing = await Task.Run(() => models.Where(model => !model.Verify()).ToArray());
+        if (owner is MainWindow { ActiveTutorial: { } lesson })
+        {
+            lesson.Feedback = Locale.T(Onboarding.LessonSession.Unavailable);
+            return false;
+        }
+        var missing = await Task.Run(() => models.Where(model => !model.Verify()).DistinctBy(model => model.Sha256).ToArray());
         if (missing.Length == 0) return true;
 
         var total = missing.Sum(model => model.Bytes);
@@ -63,7 +68,7 @@ public sealed partial class MainWindow
 
     private async Task OpenBuiltInModel(OnnxModel model)
     {
-        await ShowAiSettings(6, field: "builtin:" + model.Id);
+        await ShowAiSettings(1, field: "builtin:" + model.Id);
     }
 
     private OnnxModel SelectedGeometryWeight => MockupDepthAnalyzer.SelectedVersion == MoGeVersion.MoGe3

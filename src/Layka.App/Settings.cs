@@ -45,6 +45,11 @@ public sealed class Settings
     public IconStyle IconStyle { get; set; }
     public bool EditorWelcomeSeen { get; set; }
     public int EditorWelcomeRevision { get; set; }
+    public bool ShowToolTipsOnFirstUse { get; set; } = true;
+    public bool AnimateToolTips { get; set; } = true;
+    public HashSet<string> LearnedTips { get; set; } = [];
+    public int TutorialRevision { get; set; } = 2;
+    public Dictionary<string, int> TutorialProgress { get; set; } = new();
     public bool CanvasOnly { get; set; }
     public Dictionary<string, WorkspaceLayout> Workspaces { get; set; } = [];
     public int JpegQuality { get; set; } = 90;
@@ -404,6 +409,8 @@ public sealed class Settings
         value.HiddenImageModels ??= [];
         if (!EditorSetup.Themes.Contains(value.Theme)) value.Theme = EditorTheme.Classic;
         value.Dock ??= [];
+        value.TutorialProgress ??= [];
+        value.LearnedTips ??= [];
         if (value.Dock.TryGetValue("AI Generation", out var retired) && retired != null)
             value.Dock["AI Generation"] = retired with { Visible = false };
 
@@ -464,6 +471,18 @@ public sealed class Settings
             var layout = MainWindow.BuiltinLayout(MainWindow.DefaultPreset);
             value.Dock = layout.Panels;
             if (!document.RootElement.TryGetProperty(nameof(ToolsPosition), out _)) value.ToolsPosition = layout.ToolsPosition;
+        }
+        if (!document.RootElement.TryGetProperty(nameof(TutorialRevision), out _) || value.TutorialRevision < 2)
+        {
+            // Keep completed courses. Partial v1 projects have different layers and step boundaries.
+            var progress = value.TutorialProgress;
+            foreach (var topic in Onboarding.TutorialCatalog.All)
+            {
+                if (!progress.TryGetValue(topic.Id, out int saved)) continue;
+                int oldLength = topic.Id switch { "05" => 5, "02в" => 4, _ => topic.Steps.Length };
+                progress[topic.Id] = saved >= oldLength ? topic.Steps.Length : 0;
+            }
+            value.TutorialRevision = 2;
         }
         if (!document.RootElement.TryGetProperty(nameof(PromptSelectionRevision), out _))
         {

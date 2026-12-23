@@ -48,9 +48,16 @@ internal sealed class LessonSession
         return editor;
     }
 
-    internal bool RemoveBackground(EditorSession editor) =>
-        cutout != null && cutout.Handle != IntPtr.Zero && Find(editor, out var owner) && owner == this && IsOriginal(editor) &&
-        editor.ApplyBackgroundRemoval(cutout);
+    private long? cutoutState;
+    internal bool CutoutApplied(EditorSession editor) => cutoutState == editor.History.CurrentId;
+
+    internal bool RemoveBackground(EditorSession editor)
+    {
+        if (cutout == null || cutout.Handle == IntPtr.Zero || !Find(editor, out var owner) || owner != this ||
+            !IsOriginal(editor) || !editor.ApplyBackgroundRemoval(cutout)) return false;
+        cutoutState = editor.History.CurrentId;
+        return true;
+    }
 
     private bool IsOriginal(EditorSession editor) =>
         !editor.IsInteracting && editor.History.CurrentId == initialState &&

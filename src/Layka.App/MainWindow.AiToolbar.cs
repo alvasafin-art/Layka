@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private bool ToolbarAiMode => settings.AiToolbar && generationSection?.State.Visible != true;
+    private bool ToolbarAiMode => ActiveTutorial is { IsEdit: true } or { Id: "07" } || settings.AiToolbar && generationSection?.State.Visible != true;
     private bool ToolbarBusy => aiTasks.OperationFor(session)?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
     private readonly Dictionary<Control, Border> toolbarSlots = [];
     private readonly StackPanel aiTools = Ui.Row(0);
@@ -171,6 +171,7 @@ public sealed partial class MainWindow
         state.Task = task;
         RefreshAiUi();
         if (focus && aiFloatingPrompt.IsEnabled) aiFloatingPrompt.Focus();
+        ScheduleHelp();
     }
 
     private void ToggleAiRegions()
@@ -213,18 +214,24 @@ public sealed partial class MainWindow
 
     private void ChooseToolbarOperation(AiTaskKind task)
     {
-        if (session == null || ToolbarBusy || !AiGenerationControls.IsOperationEnabled(task)) return;
-        if (task == AiTaskKind.GenerativeFill && session.Selection == null) { ShowNote("Make a selection first."); return; }
+        if (session == null || ToolbarBusy || ActiveTutorial == null && !AiGenerationControls.IsOperationEnabled(task)) return;
+        if (ActiveTutorial is { } lesson && (!lesson.IsEdit || task != Onboarding.LessonEdits.TaskFor(lesson.Operation)))
+        {
+            lesson.Feedback = Locale.T(Onboarding.LessonSession.Unavailable);
+            return;
+        }
+        if (task == AiTaskKind.GenerativeFill && session.Selection == null) { GuideFailure(task, "Make a selection first."); return; }
         if (session.Tool == Tool.PromptRegion && !RegionPrompt.Supports(task)) FinishAiRegions();
         if (task == AiTaskKind.Upscale) { _ = ChooseDocumentUpscale(); return; }
         if (task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or
             AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg)
         {
-            OpenToolbarPrompt(task);
+            if (aiComposer.IsVisible && EditorTask == task) HideToolbarPrompt(true);
+            else OpenToolbarPrompt(task);
             return;
         }
         if (!CanRunAi(task) && !GeminiImageProfile.IsSpecialOperation(task))
-        { _ = ShowAiSettings(0, operation: task); return; }
+        { GuideFailure(task, AiAvailability(task).Reason); return; }
         if (task == AiTaskKind.RemoveObject && session.Selection == null)
         {
             HideToolbarPrompt(true);
@@ -246,6 +253,11 @@ public sealed partial class MainWindow
     {
         if (session == null) return;
         var flyout = AiCommandMenu(all ? PlacementMode.TopEdgeAlignedLeft : PlacementMode.TopEdgeAlignedRight);
+        if (ActiveTutorial?.Id is "07" or "10")
+        {
+            lessonFlyout = flyout;
+            flyout.Closed += (_, _) => { if (lessonFlyout == flyout) lessonFlyout = null; };
+        }
         void Add(string title, Icons.Icon icon, Action action, bool enabled = true)
         {
             var item = new MenuItem { Header = Locale.T(title), Icon = Icons.Create(icon, 16), IsEnabled = enabled };
@@ -289,6 +301,11 @@ public sealed partial class MainWindow
     {
         if (session is not { } owner) return;
         var menu = AiCommandMenu(PlacementMode.TopEdgeAlignedRight);
+        if (ActiveTutorial?.Id == "08")
+        {
+            lessonFlyout = menu;
+            menu.Closed += (_, _) => { if (lessonFlyout == menu) lessonFlyout = null; };
+        }
         var w = owner.Document.Width;
         var h = owner.Document.Height;
         bool CurrentDocument() => session == owner && owner.Document.Width == w && owner.Document.Height == h;
@@ -300,7 +317,7 @@ public sealed partial class MainWindow
                 if (!CurrentDocument()) return;
                 HideToolbarPrompt(true);
                 SelectTool(Tool.Crop);
-                if (width == 0) return;
+                if (width == 0) { canvas.PreviewExpansion(SKRectI.Empty); return; }
                 var left = (w - width) / 2;
                 var top = (h - height) / 2;
                 canvas.PreviewExpansion(new SKRectI(left, top, left + width, top + height));
@@ -327,7 +344,7 @@ public sealed partial class MainWindow
             };
             more.Items.Add(item);
         }
-        if (owner.Selection != null || CropExpands)
+        if (!canvas.ExpansionMode && (owner.Selection != null || CropExpands))
         {
             var run = new MenuItem { Header = Locale.T("Generative expand") };
             run.Click += (_, _) =>
@@ -738,6 +755,21 @@ public sealed partial class MainWindow
             if (aiToolsOpen && (settings.AiResultsBelow || !settings.AiKeepPrompt || !dock.Presents(dock.Section("Properties"))))
                 state.Prompt = false;
         }
-        if (session == owner) RefreshAiUi();
+        if (session == owner)
+        {
+            RefreshAiUi();
+            if (ActiveTutorial == null)
+            {
+                advice.Learn(task switch
+                {
+                    AiTaskKind.ImageEdit => "edit", AiTaskKind.GenerativeFill => "fill",
+                    AiTaskKind.GenerativeExpand => "expand", AiTaskKind.Harmonize => "harmonize",
+                    AiTaskKind.RemoveObject => "remove", _ => "ai"
+                });
+                if (regions.Length > 0) advice.Learn("regions");
+                if (references.Length > 0) advice.Learn("sample");
+                ScheduleHelp();
+            }
+        }
     }
 }

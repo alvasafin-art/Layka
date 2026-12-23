@@ -274,8 +274,8 @@ public sealed partial class MainWindow
 
     private void BuildHarmonizeToolbar(StackPanel row, HarmonizeWorkspace state)
     {
-        var compare = Flat("Before", () => { state.Before = !state.Before; RefreshHarmonize(); RebuildOptions(); });
-        compare.Content = Locale.T(state.Before ? "After" : "Before");
+        var compare = Flat("Compare", () => { });
+        Controls.HoldComparison.Attach(compare, held => { state.Before = held; RefreshHarmonize(); });
         compare.Name = "HarmonizeBefore";
         SceneActions("Harmonize", ShowHarmonizeProperties, keep => _ = FinishHarmonize(state, keep));
         row.Children.AddRange([Ui.Label(Locale.T("Geometric Harmonize"), weight: FontWeight.SemiBold),

@@ -178,7 +178,7 @@ public sealed partial class MainWindow : StudioWindow
             new DockSection("Resources", libraryPanel, DefaultResourcePlacement),
             new DockSection("Document Info", documentInfoPanel, new(Height: 26, Order: int.MaxValue, Standalone: true), compactHeight: 26));
         dock.RestoreLayout(settings.Dock, persist: false);
-        dock.LayoutChanged += () => { if (!editingFilterProperties) { settings.Dock = dock.CaptureLayout(); settings.Save(); } };
+        dock.LayoutChanged += () => { if (!editingFilterProperties && ActiveTutorial == null) { settings.Dock = dock.CaptureLayout(); settings.Save(); } };
         AddAt(center, Chrome(dock.LeftHost), 1);
         AttachPanelDrag(toolSurface, "Tools", topOnly: true);
         PlaceTools(settings.ToolsPosition);
@@ -212,7 +212,10 @@ public sealed partial class MainWindow : StudioWindow
         documentBar = BuildTabBar();
         AddRow(root, Chrome(documentBar), 1);
         AddRow(root, Chrome(optionsHost), 2);
-        AddRow(root, center, 3);
+        AddRow(root, TutorialWorkspace(center), 3);
+        Grid.SetRowSpan(guideOverlay, 4);
+        root.Children.Add(guideOverlay);
+        InstallHelp(root);
         Grid.SetRowSpan(inspectorOverlay, 4);
         root.Children.Add(inspectorOverlay);
         Closed += (_, _) => CloseInspectorPopup();
@@ -230,8 +233,15 @@ public sealed partial class MainWindow : StudioWindow
         canvas.ViewChanged += () => { UpdateZoomStatus(); RefreshAiFloatingPosition(); };
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);
         canvas.PaintShapeRequested += ChooseShapePaintTarget;
-        canvas.Problem += message => { problem = message; UpdateStatus(); };
+        canvas.Problem += message =>
+        {
+            if (!ExplainPaintProblem(message)) { problem = message; UpdateStatus(); }
+        };
         canvas.TransformPreviewChanged += QueueTransformFields;
+        canvas.ExpansionRequested += () =>
+        {
+            if (CanApplyExpansion) ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
+        };
         canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
         canvas.CanCreateArtboard = () => session != null && !embeddedTabs.ContainsKey(session);
         canvas.AiToolsAvailable = () => settings.ImageRouteFor(AiTaskKind.RemoveObject) == ImageGenerationRoute.ComfyWorkflow
@@ -409,7 +419,7 @@ public sealed partial class MainWindow : StudioWindow
         if (recovery != null)
         {
             var autosave = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
-            autosave.Tick += async (_, _) => { await recovery.Save(sessions); UpdateStatus(); };
+            autosave.Tick += async (_, _) => { await recovery.Save(sessions.Where(s => !Onboarding.LessonSession.Find(s, out _)).ToList()); UpdateStatus(); };
             Closed += (_, _) => autosave.Stop();
             autosave.Start();
         }
@@ -418,7 +428,7 @@ public sealed partial class MainWindow : StudioWindow
             if (Settings.Persist) _ = DiscoverStartupScripts();
             if (settings.StorageNotice is { } notice) ShowNote(notice);
             if (recovery != null) await OfferRecovery();
-            if (Settings.Persist && IsVisible) await ShowEditorWelcome();
+            if (Settings.Persist && IsVisible && session == null) await ShowEditorWelcome();
         };
         InitializeDisplayColor();
         InitializeLinkedSources();
@@ -529,7 +539,7 @@ public sealed partial class MainWindow : StudioWindow
             return;
         }
         // The first document starts from the remembered view options; later ones inherit them from the current tab.
-        if (lastToolSource == null)
+        if (lastToolSource == null && !Onboarding.LessonSession.Find(added, out _))
         {
             added.View = settings.View; added.PaintBrush = settings.Brush.ForEditor();
             added.EraserBrush = (settings.EraserBrush ?? settings.Brush).ForEditor();
@@ -591,6 +601,9 @@ public sealed partial class MainWindow : StudioWindow
                 ShowTool(added.Tool);
             }
             if (added.IsChangingArtboardFocus) floatingBoundsMask = null;
+            if (ActiveTutorial is { Id: "03", Step: 4 } lesson && VisibleDepthEdit == null &&
+                lesson.Effect(SceneDepthKind.Fog)?.Visible == false) lesson.Hidden = true;
+            if (ActiveTutorial is { Id: "10", Step: 2 } scene && scene.Shadow?.Visible == false) scene.Hidden = true;
             OnSessionLayersChanged();
             UpdateStatus();
         }
@@ -649,6 +662,8 @@ public sealed partial class MainWindow : StudioWindow
 
     private void SetSession(EditorSession? next)
     {
+        DismissHelp();
+        lastProblem = null;
 #if CANVAS_PERFORMANCE
         var sessionStart = Stopwatch.GetTimestamp();
 #endif
@@ -699,6 +714,7 @@ public sealed partial class MainWindow : StudioWindow
         }
         if (session != next && CameraFor(session) is { } previousCamera) StopCameraWork(previousCamera);
         if (session != next) ClearAiWarning();
+        SwitchTutorial(next);
         session = next;
         TrackAiEditorInput(null);
         libraryPanel.TrackInput(null);
@@ -749,6 +765,11 @@ public sealed partial class MainWindow : StudioWindow
     private void CarryToolState(EditorSession target, Tool tool)
     {
         target.Detect = LocalDetect;
+        if (Onboarding.LessonSession.Find(target, out _))
+        {
+            ShowTool(target.Tool);
+            return;
+        }
         if (lastToolSource is { } from && from != target)
         {
             target.CopyBrushColorsFrom(from);
@@ -955,7 +976,7 @@ public sealed partial class MainWindow : StudioWindow
         await WaitForSave(item);
         // Text still being typed is an open edit: commit it so it counts as a change and is in what gets saved.
         if (item.IsEditingText) item.FinishText();
-        if (item.IsModified)
+        if (item.IsModified && !Onboarding.LessonSession.Find(item, out _))
         {
             if (item != session) SetSession(item);
             var answer = await Dialogs.Prompts.SaveChanges(this, item.Title);
@@ -979,7 +1000,9 @@ public sealed partial class MainWindow : StudioWindow
         embeddedTabs.Remove(item);
         recovery?.Forget(item);
         if (detachSessionHandlers.Remove(item, out var detach)) detach();
-        if (item == session) SetSession(sessions.Count == 0 ? null : sessions[Math.Clamp(index, 0, sessions.Count - 1)]);
+        var previous = ReleaseTutorial(item);
+        if (item == session) SetSession(previous != null && sessions.Contains(previous) ? previous :
+            sessions.Count == 0 ? null : sessions[Math.Clamp(index, 0, sessions.Count - 1)]);
         else RebuildTabs();
         if (lastToolSource == item) lastToolSource = null;
         item.ReleaseClosedResources(sessions);
@@ -1009,6 +1032,7 @@ public sealed partial class MainWindow : StudioWindow
     /// </summary>
     private void RememberToolSettings()
     {
+        if (Onboarding.LessonSession.Find(session, out _)) return;
         settings.ShowPixelGrid = canvas.ShowPixelGrid;
         settings.ShowTransformControls = canvas.ShowTransformControls;
         settings.AutoSelect = canvas.AutoSelect;
@@ -1162,7 +1186,7 @@ public sealed partial class MainWindow : StudioWindow
             if (!CommitWarp(item)) { e.Cancel = true; return; }
         }
         if (session?.IsEditingText == true) session.FinishText();
-        if (closingConfirmed || (saving.Count == 0 && sessions.All(s => !s.IsModified)))
+        if (closingConfirmed || (saving.Count == 0 && sessions.All(s => !s.IsModified || Onboarding.LessonSession.Find(s, out _))))
         {
             if (recovery?.ForgetAll() is { IsCompleted: false } cleanup)
             {
@@ -1184,7 +1208,7 @@ public sealed partial class MainWindow : StudioWindow
         e.Cancel = true;
         // Saves still writing finish before the window goes, so no file is cut short.
         while (saving.Count > 0) await WaitForSave(saving.Keys.First());
-        while (sessions.FirstOrDefault(s => s.IsModified) is { } item)
+        while (sessions.FirstOrDefault(s => s.IsModified && !Onboarding.LessonSession.Find(s, out _)) is { } item)
             if (!await CloseSession(item)) return;
         closingConfirmed = true;
         restartForUpdate = applyUpdate;
@@ -1415,6 +1439,7 @@ public sealed partial class MainWindow : StudioWindow
         var colors = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
         colors.Children.Add(swatches);
         var swap = Ui.IconButton(Icons.Swap, "Swap colors (X) · D resets to black and white", () => { session?.SwapColors(); UpdateColors(); }, 14);
+        swap.Name = "SwapPaintColors";
         swap.HorizontalAlignment = HorizontalAlignment.Center;
         colors.Children.Add(swap);
 

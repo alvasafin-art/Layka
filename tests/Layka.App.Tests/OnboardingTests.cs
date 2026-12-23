@@ -19,13 +19,14 @@ namespace Layka.App.Tests;
 public sealed class OnboardingTests
 {
     private static string Material(string name) =>
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../docs/onboarding/materials", name));
+        Path.Combine(Screenshots.Root, "docs/onboarding/materials", name);
 
     [Theory]
-    [InlineData("01-start.lk", "летний", "Georgia", 2, 0)]
-    [InlineData("01-crunch.lk", "сочный", "Georgia", 2, 0)]
-    [InlineData("05-start.lk", "Сезон", "Times New Roman", 4, 0)]
-    [InlineData("05-market.lk", "Сезон", "Times New Roman", 4, 1)]
+    [InlineData("01-start.lk", "fresh", "Georgia", 2, 0)]
+    [InlineData("01-crunch.lk", "fresh", "Georgia", 2, 0)]
+    [InlineData("05-type.lk", "Season", "Times New Roman", 4, 0)]
+    [InlineData("05-start.lk", "Season", "Times New Roman", 4, 0)]
+    [InlineData("05-market.lk", "Season", "Times New Roman", 4, 1)]
     public void Posters_keep_editable_system_font_references_without_embedding_fonts(
         string file, string title, string family, int texts, int layouts)
     {
@@ -37,7 +38,14 @@ public sealed class OnboardingTests
         var layers = document.AllLayers().ToArray();
         Assert.Equal(layouts, layers.Count(l => l.AutoLayout != null));
         var labels = layers.Select(l => l.Text).OfType<TextStyle>().ToArray();
+        foreach (var layer in layers.Where(l => l.Text != null))
+        {
+            var pixels = Assert.IsType<SKBitmap>(layer.Pixels);
+            Assert.Equal(layer.Transform.Width / pixels.Width, layer.Transform.Height / pixels.Height, 5);
+        }
         Assert.Equal(texts, labels.Length);
+        string[] expected = texts == 2 ? ["fresh", "crunch"] : ["Season", "FRUIT MARKET", "16 AUGUST", "CITY GARDEN"];
+        Assert.Equal(expected.Order(), labels.Select(label => label.Text).Order());
         Assert.Equal(family, labels.Single(l => l.Text == title).FontFamily);
         Assert.All(labels, label => Assert.Equal(texts == 2 || label.Text == title ? family : "Segoe UI", label.FontFamily));
     }

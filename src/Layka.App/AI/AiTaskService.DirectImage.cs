@@ -16,8 +16,21 @@ public sealed partial class AiTaskService
             (captured, token) => RunDirectImageCoreAsync(editor, generator, captured, targetAvailable, token, expansionFrameUnchanged, allowTransaction),
             cancellationToken);
 
+    // Replay substitutes only the model response. The queue, document checks, framing,
+    // alignment, masks, variants and undo use the same path as an ordinary editor run.
+    internal Task<bool> RunLessonEdit(EditorSession target, string example, SKBitmap? fabric, Func<bool> available)
+    {
+        if (example is not ("02а" or "02б" or "02в" or "08" or "expand" or "09" or "10"))
+            throw new InvalidOperationException(Onboarding.LessonSession.Unavailable);
+        var request = Onboarding.LessonEdits.Request(example, target, fabric);
+        return RunQueuedAsync(target, request, available,
+            (captured, token) => RunDirectImageCoreAsync(new EditorCommandService(target), Onboarding.LessonEdits.Profile(example),
+                captured, available, token, null, false, example), CancellationToken.None, localExample: true);
+    }
+
     private async Task<bool> RunDirectImageCoreAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
-        Func<bool> targetAvailable, CancellationToken cancellationToken, Func<bool>? expansionFrameUnchanged, bool allowTransaction)
+        Func<bool> targetAvailable, CancellationToken cancellationToken, Func<bool>? expansionFrameUnchanged, bool allowTransaction,
+        string? example = null)
     {
         if (request.Task == AiTaskKind.MatchToScene && request.Scene.MatchMode == SceneMatchMode.ToneAndColor)
         {
@@ -37,7 +50,10 @@ public sealed partial class AiTaskService
                 Settings = request.Settings with { Variants = 1 } };
         }
         generator = generator with { Task = request.Task };
-        var unavailable = generator.Availability(request.Task, request.ReferenceImages.Count + (request.ReferenceImage == null ? 0 : 1),
+        if (example != null && (generator.IsGeminiInteractions || request.Task is not
+            (AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand or AiTaskKind.Harmonize)))
+            throw new InvalidOperationException(Onboarding.LessonSession.Unavailable);
+        var unavailable = example != null ? null : generator.Availability(request.Task, request.ReferenceImages.Count + (request.ReferenceImage == null ? 0 : 1),
             request.Task == AiTaskKind.GenerativeExpand ? request.ExpansionMode == AiExpansionMode.MaskedRegion : null);
         if (unavailable != null) throw new InvalidOperationException(unavailable);
         if (request.Settings.Variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
@@ -71,7 +87,7 @@ public sealed partial class AiTaskService
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
             {
                 await RunDirectSceneAsync(editor, generator, request, () => targetAvailable() && DocumentUnchanged(),
-                    initialState, initialLayer, linked, ReportCharge);
+                    initialState, initialLayer, linked, ReportCharge, example);
                 return false;
             }
             if (generator.IsGeminiInteractions && generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
@@ -216,7 +232,9 @@ public sealed partial class AiTaskService
                 }
                 else
                 {
-                    image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
+                    image = example != null
+                        ? await Task.Run(() => ImageFiles.Load(Onboarding.TutorialCatalog.PathOf($"{example}-{i + 1}.jpg")), linked.Token)
+                        : await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
                         editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit,
                         progress: progress, settings: generationSettings, transport: NanoBananaTransport));
                     if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image, linked.Token));
@@ -254,7 +272,7 @@ public sealed partial class AiTaskService
             {
                 await ApplyPixelPerfectLayersAsync(target, request.Task, mode, remaining, prepared!, outputIsComposited: false,
                     variants: variants > 1 || request.CollectVariants, appendTo: layerOnly ? null : request.AppendToVariants,
-                    localOutputMask: outputMask, targetAvailable, artboard, linked.Token);
+                    localOutputMask: outputMask, targetAvailable, artboard, linked.Token, compareUnaligned: example is "02б" or "02в");
                 remaining.Clear();
             }
             else

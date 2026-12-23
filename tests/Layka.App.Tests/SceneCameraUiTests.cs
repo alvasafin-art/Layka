@@ -394,9 +394,12 @@ public sealed class SceneCameraUiTests
             var photoStill = CountDifferences(baseline, noFill, new(30, 28, 355, 195));
             Assert.Equal(0, photoStill);
 
-            Press(window, "CameraBefore");
-            Assert.Equal("Show result", Avalonia.Automation.AutomationProperties.GetName(FindButton(window, "CameraBefore")));
-            Press(window, "CameraBefore");
+            var compare = FindButton(window, "CameraBefore");
+            var position = compare.TranslatePoint(new Point(12,12),window)!.Value;
+            window.MouseDown(position,MouseButton.Left);
+            Assert.Equal("Show result", Avalonia.Automation.AutomationProperties.GetName(compare));
+            window.MouseUp(position,MouseButton.Left);
+            Assert.Equal("Show original", Avalonia.Automation.AutomationProperties.GetName(compare));
             Assert.True(await window.WaitForSceneCameraPreview());
             var pose = draft.Settings.Subject;
             draft.SetPose(SceneCameraTarget.Subject, pose with
