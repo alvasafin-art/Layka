@@ -69,8 +69,27 @@ jobs:
 
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        # Avoid running both Skia-heavy test hosts at the same time on one runner.
-        run: dotnet test tests/Layka.App.Tests/Layka.App.Tests.csproj --configuration Release --no-build -m:1
+        # Release Skia and ONNX native allocations between groups. Include every other
+        # namespace and any newly added suites in the final, complementary filter.
+        shell: bash
+        run: |
+          project=tests/Layka.App.Tests/Layka.App.Tests.csproj
+          result=0
+          remaining=''
+          run_tests() {
+            dotnet test "$project" --configuration Release --no-build -m:1 --filter "$1" || result=1
+          }
+          for group in ABC DEF GHI JKLM NOPQ RS; do
+            selected=''
+            for ((i=0; i<${#group}; i++)); do
+              prefix="Layka.App.Tests.${group:i:1}"
+              selected="${selected:+$selected|}FullyQualifiedName~$prefix"
+              remaining="${remaining:+$remaining&}FullyQualifiedName!~$prefix"
+            done
+            run_tests "$selected"
+          done
+          run_tests "$remaining"
+          exit "$result"
 
       - name: Upload direct image API screenshots
         if: always()
@@ -122,7 +141,7 @@ jobs:
           # ONNX Runtime retains model arenas for the life of the host. Release
           # each before loading another model or exercising large RGB16 images.
           # Generate the complementary filter so new tests always run by default.
-          isolated=(LocalSelectionGeometryTests PreciseObjectSelectionTests SubjectModelTests PyramidPatchTests LayerEffectsPerformanceTests)
+          isolated=(LocalSelectionGeometryTests PreciseObjectSelectionTests SubjectModelTests PromptSegmentationTests SceneDepthTests ViewportOcclusionTests PyramidPatchTests LayerEffectsPerformanceTests)
           remaining=''
           result=0
           run_tests() {
