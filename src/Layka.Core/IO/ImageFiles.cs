@@ -62,6 +62,29 @@ public static class ImageFiles
         return Upright(bitmap, codec.EncodedOrigin);
     }
 
+    /// <summary>Best-effort first frame for recent files. No external decoders or full-size document allocations.</summary>
+    public static SKBitmap? LoadPreview(string path, int maxSide)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (stream.Length > DocumentLimits.MaxPreviewDecodeBytes) return null;
+        using var codec = SKCodec.Create(stream);
+        if (codec == null || !DocumentLimits.FitsSurface(codec.Info.Width, codec.Info.Height)) return null;
+        var scale = Math.Min(1, (double)maxSide / Math.Max(codec.Info.Width, codec.Info.Height));
+        // JPEG and WebP can decode at reduced resolution. Some codecs (notably PNG) require a full frame.
+        var size = codec.GetScaledDimensions((float)scale);
+        if (!DocumentLimits.FitsSurface(size.Width, size.Height) ||
+            (long)size.Width * size.Height * 4 > DocumentLimits.MaxPreviewDecodeBytes) return null;
+        using var decoded = new SKBitmap(Pixels.ColorInfo(size.Width, size.Height));
+        if (codec.GetPixels(decoded.Info, decoded.GetPixels()) != SKCodecResult.Success) return null;
+        var sample = Pixels.NewColor(Math.Max(1, (int)Math.Round(codec.Info.Width * scale)),
+            Math.Max(1, (int)Math.Round(codec.Info.Height * scale)));
+        using (var canvas = new SKCanvas(sample))
+        using (var image = SKImage.FromBitmap(decoded))
+            canvas.DrawImage(image, new SKRect(0, 0, sample.Width, sample.Height),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        return Upright(sample, codec.EncodedOrigin);
+    }
+
     private static SKBitmap Upright(SKBitmap bitmap, SKEncodedOrigin origin)
     {
         if (origin is SKEncodedOrigin.TopLeft or SKEncodedOrigin.Default) return bitmap;

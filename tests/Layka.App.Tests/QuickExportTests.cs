@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.Editing;
 using Layka.IO;
+using Layka.Model;
 using SkiaSharp;
 
 namespace Layka.App.Tests;
@@ -76,6 +77,54 @@ public class QuickExportTests
             session.MarkSaved("quick.lk", session.History.CurrentId);
             window.Close();
             Locale.Language = old;
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(ColorDepth.Eight, 0)]
+    [InlineData(ColorDepth.Sixteen, 128)]
+    public async Task Configurable_export_preserves_transparency_without_changing_any_options(ColorDepth depth, byte alpha)
+    {
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        var session = EditorSession.NewCanvas(480, 320, new SKColor(60, 100, 160, alpha), depth);
+        session.AddImageLayer("Layka", ImageFiles.Load(Path.Combine(Screenshots.Root, "packaging/icons/layka-256.png")));
+        session.MarkSaved("Icon.lk");
+        window.AddSession(session);
+        var path = Path.Combine(Path.GetTempPath(), $"alpha-{Guid.NewGuid():N}.png");
+        try
+        {
+            string? extension = null;
+            var pending = window.ExportImage(false, picker =>
+            {
+                extension = picker.DefaultExtension;
+                return Task.FromResult<string?>(extension == "png" ? path : null);
+            });
+            Window? dialog = null;
+            for (var i = 0; i < 300 && dialog == null; i++)
+            {
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+                Dispatcher.UIThread.RunJobs();
+                dialog = window.OwnedWindows.FirstOrDefault(w =>
+                    w.GetVisualDescendants().OfType<Image>().Any(c => c.Name == "ExportPreview" && c.Source != null));
+            }
+            Assert.NotNull(dialog);
+            var format = Assert.Single(dialog.GetVisualDescendants().OfType<RadioButton>(),
+                r => r.GroupName == "ExportFormat" && r.IsChecked == true);
+            Assert.Equal("PNG", format.Content);
+            if (alpha == 0) Assert.True(Screenshots.Save(dialog, "export-transparent-png"));
+            dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.Equal("png", extension);
+            using var image = ImageFiles.Load(path);
+            Assert.Equal(alpha, image.GetPixel(0, 0).Alpha);
+            Assert.Equal(255, image.GetPixel(240, 160).Alpha);
+        }
+        finally
+        {
+            window.Close();
             File.Delete(path);
         }
     }

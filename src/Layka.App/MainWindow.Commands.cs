@@ -1029,7 +1029,7 @@ public sealed partial class MainWindow
             document.SetActive(layer.Id);
             AddSession(opened = new EditorSession(document) { SuggestedName = Path.GetFileNameWithoutExtension(path) });
         }
-        if (Settings.Persist) _ = RecentPreviews.Remember(path, opened.Document.Clone());
+        if (Previews != null) _ = Previews.Remember(path, opened.Document.Clone());
 
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
@@ -1436,7 +1436,7 @@ public sealed partial class MainWindow
             target.MarkSaved(path, state);
             fileVersions[target] = (path, written!);
         }
-        if (Settings.Persist) _ = RecentPreviews.Remember(path,
+        if (Previews != null) _ = Previews.Remember(path,
             snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ??
             snapshot.Artboards.FirstOrDefault()?.Contents ?? snapshot);
         if (!target.IsModified) recovery?.Forget(target);
@@ -1470,8 +1470,15 @@ public sealed partial class MainWindow
                     ExportBackground.Transparent, snapshot.ColorMode != CanvasColorMode.CMYK, KeepMetadata: false);
             else
             {
-                if (!await ExportStep("Rendering export preview…", _ => { flattened = DocumentRenderer.Flatten(snapshot); })) return;
-                if (await RasterExportDialog.Show(this, flattened!, snapshot, name, ExportFormat.Jpeg, jpegQuality) is not { } chosen) return;
+                var initialFormat = ExportFormat.Png;
+                if (!await ExportStep("Rendering export preview…", token =>
+                {
+                    flattened = DocumentRenderer.Flatten(snapshot);
+                    token.ThrowIfCancellationRequested();
+                    using var pixels = flattened.PeekPixels();
+                    if (pixels.ComputeIsOpaque()) initialFormat = ExportFormat.Jpeg;
+                })) return;
+                if (await RasterExportDialog.Show(this, flattened!, snapshot, name, initialFormat, jpegQuality) is not { } chosen) return;
                 options = chosen;
             }
             var extension = options.Extension;

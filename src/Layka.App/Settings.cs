@@ -17,6 +17,7 @@ public sealed class Settings
     public Layka.AI.RegionDelivery RegionMode(string engineId) => RegionModes.GetValueOrDefault(engineId,
         engineId is "flux3-image-klein" or AI.IdeogramWorkflow.EngineId ? Layka.AI.RegionDelivery.Coordinates : Layka.AI.RegionDelivery.Overlay);
 
+    internal const int RecentFileLimit = 12;
     public List<string> RecentFiles { get; set; } = [];
     public List<Dialogs.CanvasPreset> RecentCanvasPresets { get; set; } = [];
     public List<Dialogs.CanvasPreset> UserCanvasPresets { get; set; } = [];
@@ -569,7 +570,7 @@ public sealed class Settings
     {
         RecentFiles.Remove(path);
         RecentFiles.Insert(0, path);
-        if (RecentFiles.Count > 12) RecentFiles.RemoveRange(12, RecentFiles.Count - 12);
+        if (RecentFiles.Count > RecentFileLimit) RecentFiles.RemoveRange(RecentFileLimit, RecentFiles.Count - RecentFileLimit);
         Save();
     }
 }

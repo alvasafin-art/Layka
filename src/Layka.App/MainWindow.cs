@@ -4,7 +4,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.VisualTree;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System.Diagnostics;
@@ -221,7 +220,6 @@ public sealed partial class MainWindow : StudioWindow
         Grid.SetRowSpan(colorOverlay, 4);
         root.Children.Add(colorOverlay);
         Content = root;
-        aiFloatingLayer.IsVisible = !settings.CanvasOnly;
 
         ConfigureUpdates();
         if (Settings.Persist && OperatingSystem.IsWindows())
@@ -729,6 +727,7 @@ public sealed partial class MainWindow : StudioWindow
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
         welcome.IsVisible = session == null;
+        RefreshEditorChrome();
         if (session == null) dock.DismissFlyout();
         dock.LeftHost.IsVisible = dock.IsVisible = session != null;
         RebuildTabs();
@@ -1435,60 +1434,6 @@ public sealed partial class MainWindow : StudioWindow
             foreach (var button in rail.Children.OfType<ToolButton>()) button.Height = height;
         };
         return tools;
-    }
-
-    private Panel BuildWelcome()
-    {
-        var content = Ui.Column(12);
-        content.HorizontalAlignment = HorizontalAlignment.Center;
-        content.VerticalAlignment = VerticalAlignment.Center;
-        content.Width = 390;
-        content.Children.Add(Ui.Label("Layka", size: 30, weight: FontWeight.SemiBold));
-        content.Children.Add(Ui.Row(8, Ui.TextButton("Open…", () => _ = Open(), accent: true),
-            Ui.TextButton("New Canvas…", () => _ = NewCanvas())));
-        var recent = new StackPanel { Spacing = 2, Margin = new Thickness(0, 12, 0, 0) };
-        void RefreshRecent()
-        {
-            foreach (var image in recent.GetVisualDescendants().OfType<Image>())
-                if (image.Source is IDisposable bitmap) { image.Source = null; bitmap.Dispose(); }
-            recent.Children.Clear();
-            if (availableRecentPaths.Length == 0) { recent.Children.Add(Ui.Label(Locale.T("Drop an image or project here"), Palette.Secondary)); return; }
-            recent.Children.Add(Ui.Label(Locale.T("Recent files"), Palette.Secondary, 12, FontWeight.SemiBold));
-            foreach (var path in availableRecentPaths.Take(5))
-            {
-                var tile = new Border { Width = 42, Height = 36, Child = Icons.Create(Icons.Layers, 18, Palette.Secondary),
-                    CornerRadius = new CornerRadius(4), Background = Palette.PanelRaised };
-                var name = Ui.Label(Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), weight: FontWeight.SemiBold);
-                var folder = Ui.Label(Path.GetDirectoryName(path) ?? "", Palette.Secondary, 11);
-                name.TextTrimming = folder.TextTrimming = TextTrimming.CharacterEllipsis;
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,12,*") };
-                row.Children.Add(tile); AddAt(row, Ui.Column(2, name, folder), 2);
-                var open = new Button { Classes = { "flat" }, Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Padding = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Stretch };
-                ToolTip.SetTip(open, path); open.Click += (_, _) => _ = OpenPaths([path]);
-                recent.Children.Add(open);
-                if (Settings.Persist) _ = LoadPreview(tile, path);
-            }
-        }
-        async Task LoadPreview(Border tile, string path)
-        {
-            var preview = await Task.Run(() => RecentPreviews.Load(path));
-            if (preview == null) return;
-            if (TopLevel.GetTopLevel(tile) == this && tile.IsEffectivelyVisible)
-                tile.Child = new Image { Source = preview, Stretch = Stretch.Uniform };
-            else preview.Dispose();
-        }
-        content.Children.Add(recent);
-        var panel = new Panel { Children = { content } };
-        void ShowRecent()
-        {
-            RefreshRecent();
-            _ = RefreshRecentPaths();
-        }
-        RecentPathsChanged += () => { if (panel.IsEffectivelyVisible) RefreshRecent(); };
-        panel.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty && panel.IsVisible) ShowRecent(); };
-        panel.AttachedToVisualTree += (_, _) => { if (panel.IsVisible) ShowRecent(); };
-        return panel;
     }
 
     private void UpdateColors()
