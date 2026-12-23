@@ -1,3 +1,4 @@
+using System.Numerics;
 using Layka.ColorManagement;
 using Layka.Editing;
 using Layka.IO;
@@ -10,6 +11,83 @@ namespace Layka.Core.Tests;
 
 public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(.413f, .52f, 0)]
+    [InlineData(.45f, .51f, 0)]
+    [InlineData(.439f, .56f, 21)]
+    [InlineData(.409f, .53f, -24)]
+    public void Stamp_keeps_material_coordinates_and_aligns_coverage_at_a_diagonal_cut(float x, float y, float angle)
+    {
+        const int mapWidth = 90, mapHeight = 60, width = 540, height = 360;
+        const float aspect = 1.5f, span = .31f;
+        static float Edge(float v) => .70f - .29f * v;
+        var depth = new float[mapWidth * mapHeight];
+        for (int row = 0; row < mapHeight; row++)
+            for (int col = 0; col < mapWidth; col++)
+                depth[row * mapWidth + col] = (col + .5f) / mapWidth < Edge((row + .5f) / mapHeight) ? 1 : 2.65f;
+        var map = new MoGeMap(mapWidth, mapHeight, 1.25f * mapHeight, depth, new float[3 * depth.Length]);
+        var center = new Vector2(aspect * x, y);
+        var frame = MockupQuad.FromRect(SKRect.Create(x * width - span * height / 2, y * height - span * height / 2,
+            span * height, span * height));
+        var stamp = new SurfaceStamp(new(center.X, center.Y), span, 1, frame);
+        var projection = StampProjection.Fit(StampGeometry.For(map), stamp, angle)!;
+        var (sine, cosine) = MathF.SinCos(angle * MathF.PI / 180);
+        Vector2 Local(Vector2 position)
+        {
+            var delta = position - center;
+            return new Vector2(cosine * delta.X + sine * delta.Y, -sine * delta.X + cosine * delta.Y) / span;
+        }
+
+        using var photo = Pixels.NewColor(width, height);
+        photo.Erase(new SKColor(48, 68, 84));
+        using (var canvas = new SKCanvas(photo))
+        using (var face = new SKPath())
+        using (var paint = new SKPaint { Color = new(208, 176, 133), IsAntialias = true })
+        {
+            face.MoveTo(0, 0);
+            face.LineTo(width * Edge(0), 0);
+            face.LineTo(width * Edge(1), height);
+            face.LineTo(0, height);
+            face.Close();
+            canvas.DrawPath(face, paint);
+        }
+        using var ink = Pixels.NewColor(64, 64);
+        ink.Erase(SKColors.White);
+        using var baseline = SurfaceStampRenderer.Render(ink, photo.Info.Rect, false, stamp, angle, map);
+        using var refined = SurfaceStampRenderer.Render(ink, photo.Info.Rect, false, stamp, angle, map, photo);
+        Assert.Equal(baseline.Bounds, refined.Bounds);
+
+        int cutSamples = 0;
+        double baselineError = 0, refinedError = 0;
+        for (int row = refined.Bounds.Top; row < refined.Bounds.Bottom; row++)
+        {
+            float v = (row + .5f) / height;
+            for (int col = refined.Bounds.Left; col < refined.Bounds.Right; col++)
+            {
+                float u = (col + .5f) / width;
+                if (Math.Abs(u - Edge(v)) > .014f) continue;
+                var point = new Vector2(aspect * u, v);
+                var sample = projection.Sample(point, null);
+                var local = Local(point);
+                if (sample.HasCut && sample.Coverage > .01f)
+                {
+                    Assert.InRange(Vector2.Distance(local + new Vector2(.5f), sample.Uv), 0, .002f);
+                    cutSamples++;
+                }
+                float margin = Math.Max(Math.Abs(local.X), Math.Abs(local.Y)) - .5f;
+                if (Math.Abs(margin) < .012f || Math.Abs(u - Edge(v)) < 1f / width) continue;
+                int expected = margin < 0 && u < Edge(v) ? 255 : 0;
+                int cx = col - refined.Bounds.Left, cy = row - refined.Bounds.Top;
+                baselineError += Math.Abs(expected - baseline.Bitmap.GetPixel(cx, cy).Alpha);
+                refinedError += Math.Abs(expected - refined.Bitmap.GetPixel(cx, cy).Alpha);
+            }
+        }
+        Assert.True(cutSamples > 100);
+        Assert.True(refinedError < baselineError * .55, $"Expected a cleaner silhouette: {refinedError} vs {baselineError}.");
+        int centerX = (int)(x * width) - refined.Bounds.Left, centerY = (int)(y * height) - refined.Bounds.Top;
+        Assert.Equal(255, refined.Bitmap.GetPixel(centerX, centerY).Alpha);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

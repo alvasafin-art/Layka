@@ -162,7 +162,8 @@ public sealed partial class EditorSession
                     if (mockup is { Shape: { } shape, Artwork: { } quad })
                     {
                         var baked = new MockupSurfaceMapping(quad, shape).RenderLit(artwork, document.Bounds, interactive: false,
-                            lighting, receiver?.Matrix ?? SKMatrix.Identity, mockup.Lighting, mockup.SurfaceTexture, mockup.Masking, mockup.PhotoDepth);
+                            lighting, receiver?.Matrix ?? SKMatrix.Identity, mockup.Lighting, mockup.SurfaceTexture, mockup.Masking, mockup.PhotoDepth,
+                            receiver?.Pixels);
                         view = baked.Bitmap;
                         var bounds = baked.Bounds;
                         target.Transform = new LayerTransform { X = bounds.Left, Y = bounds.Top, Width = bounds.Width, Height = bounds.Height };

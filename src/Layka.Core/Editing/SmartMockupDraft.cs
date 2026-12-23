@@ -62,7 +62,7 @@ public sealed class SmartMockupDraft
     private SKBitmap? receiverPixels;
     private MockupIllumination? illumination;
     private SKBitmap? shaded;
-    private (SKBitmap Texture, MockupQuad Artwork, MockupSurfaceDetails Shape, Guid Receiver, double Light, double Detail, MockupMasking? Mask, bool Reduced)? mappedKey;
+    private (SKBitmap Texture, MockupQuad Artwork, MockupSurfaceDetails Shape, Guid Receiver, double Light, double Detail, MockupMasking? Mask, MoGeMap? Geometry, bool Reduced)? mappedKey;
     private (SKBitmap Pixels, SKRectI Bounds) mappedAppearance;
     private (SKBitmap Texture, MockupQuad Artwork, Guid Receiver, double Light, double Detail, MockupMasking? Mask) shadeKey;
     private MockupLightMap? intrinsic;
@@ -669,12 +669,12 @@ public sealed class SmartMockupDraft
         LayerTransform transform;
         if (state.Shape is { } shape)
         {
-            var key = (image, state.Artwork, shape, state.Receiver, state.Light, state.SurfaceTexture, state.Masking, dragging);
+            var key = (image, state.Artwork, shape, state.Receiver, state.Light, state.SurfaceTexture, state.Masking, state.Geometry, dragging);
             if (mappedKey != key)
             {
                 var mapped = new MockupSurfaceMapping(state.Artwork, shape).RenderLit(image, parent.Document.Bounds, dragging,
                     receiver?.Pixels == null ? null : illumination, receiver?.Matrix ?? SKMatrix.Identity,
-                    state.Light, state.SurfaceTexture, state.Masking, state.Geometry);
+                    state.Light, state.SurfaceTexture, state.Masking, state.Geometry, receiver?.Pixels);
                 mappedAppearance = (mapped.Bitmap, mapped.Bounds);
                 mappedKey = key;
             }
