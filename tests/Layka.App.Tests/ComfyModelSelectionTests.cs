@@ -22,6 +22,65 @@ public class ComfyModelSelectionTests
 {
     private static string Engines => Path.Combine(AppContext.BaseDirectory, "ai", "engines");
     [Theory]
+    [InlineData(2, 0)]
+    [InlineData(4, 8)]
+    public void Kandinsky_uses_the_selected_factor_and_creativity(int factor, int creativity)
+    {
+        var catalog = new EngineCatalog(Engines);
+        var engine = Assert.Single(catalog.Profiles, p => p.Id == KandinskySr.Id);
+        var graph = catalog.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, AiTaskKind.Upscale));
+        var slots = catalog.ModelSlots(engine);
+        Assert.Equal(2, slots.Count);
+        Assert.All(slots, slot => Assert.NotNull(ComfyModelInstallation.KnownDownload(slot, slot.Default)));
+        Assert.Equal(KandinskySr.Weights, Assert.Single(slots, s => s.Kind == EngineAssetKind.DiffusionModel).Default);
+        Assert.Equal(4, new Settings().OperationFor(engine.Id, AiTaskKind.Upscale).KandinskyCreativity);
+        WorkflowExecution.Upscale(graph, factor, 512, 256);
+        KandinskySr.Configure(graph, factor, creativity);
+        Assert.Equal("x" + factor, graph["upscale"]!["inputs"]!["upscale_factor"]!.GetValue<string>());
+        Assert.Equal(creativity, graph["upscale"]!["inputs"]!["creativity"]!.GetValue<int>());
+        Assert.Equal(0.25, graph["upscale"]!["inputs"]!["overlap"]!.GetValue<double>());
+    }
+
+    [AvaloniaFact]
+    public async Task Kandinsky_creativity_follows_the_selected_upscaler()
+    {
+        var settings = new Settings();
+        var standard = new ImageModelChoice("Standard", "standard", new EngineProfile { Id = "standard" });
+        var sr = new ImageModelChoice("Kandinsky Image SR 2.0", KandinskySr.Weights, new EngineProfile { Id = KandinskySr.Id });
+        var picked = await AiDialogs.Upscale(new Window(), settings, 80, 60, false, standard, [standard, sr], showPanel: body =>
+        {
+            ComboBox? Field(string name) => body.GetLogicalDescendants().OfType<ComboBox>().SingleOrDefault(c => c.Name == name);
+            var picker = Assert.IsType<ComboBox>(Field("UpscaleModelPicker"));
+            Assert.Null(Field("KandinskyCreativity"));
+            picker.SelectedItem = sr;
+            var slider = Assert.IsType<ComboBox>(Field("KandinskyCreativity"));
+            Assert.Equal(4, slider.SelectedIndex);
+            slider.SelectedIndex = 7;
+            picker.SelectedItem = standard;
+            Assert.Null(Field("KandinskyCreativity"));
+            picker.SelectedItem = sr;
+            return Task.FromResult(true);
+        });
+        Assert.Same(sr, picked);
+        Assert.Equal(7, settings.OperationFor(sr.Engine.Id, AiTaskKind.Upscale).KandinskyCreativity);
+        Assert.Equal(4, settings.OperationFor(standard.Engine.Id, AiTaskKind.Upscale).KandinskyCreativity);
+    }
+
+    [Fact]
+    public void Kandinsky_does_not_count_downloadable_weights_as_installed()
+    {
+        using var info = JsonDocument.Parse("""
+            {
+              "KandinskyImageSRModelLoader":{"input":{"required":{"model_name":[["kandinsky_image_sr_2.0_fp8.safetensors","kandinsky_image_sr_2.0_bf16.safetensors"]]}}},
+              "UNETLoader":{"input":{"required":{"unet_name":["COMBO",{"options":["kandinsky_image_sr_2.0_fp8.safetensors","other.safetensors"]}]}}}
+            }
+            """);
+        var server = ComfyClient.ParseCapabilities(info.RootElement);
+        Assert.Equal(KandinskySr.Weights, Assert.Single(server.ModelChoices["KandinskyImageSRModelLoader.model_name"]));
+        Assert.DoesNotContain("kandinsky_image_sr_2.0_bf16.safetensors", server.Assets[EngineAssetKind.DiffusionModel]);
+    }
+
+    [Theory]
     [InlineData("ideogram-4.6-dev")]
     [InlineData("nano-banana-3")]
     public void Extended_edit_operations_resolve_to_installed_graphs(string id)

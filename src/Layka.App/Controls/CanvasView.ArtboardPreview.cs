@@ -31,7 +31,7 @@ public sealed partial class CanvasView
     internal int ArtboardPreviewComputations { get; private set; }
 
     private readonly record struct ArtboardLayoutKey(Guid Active, int FocusRevision, int LayoutRevision,
-        SKMatrix View, Size Size, float Scaling, RgbProfile Profile);
+        SKMatrix View, Size Size, float Scaling, RgbProfile Profile, bool HideOthers);
     private readonly record struct ArtboardArtwork(Guid Id, long Version, RgbProfile Profile);
     private readonly record struct ArtboardLevel(ArtboardArtwork Artwork, float Scale, SKPoint Phase);
     private readonly record struct ArtboardTileKey(ArtboardLevel Level, SKRectI Region, SKRectI Sampled)
@@ -104,7 +104,7 @@ public sealed partial class CanvasView
     {
         if (session?.ActiveArtboard is not { } active) return null;
         var key = new ArtboardLayoutKey(active.Id, session.ArtboardRevision, session.ArtboardLayoutRevision,
-            view, size, (float)Scaling, DisplayProfile);
+            view, size, (float)Scaling, DisplayProfile, session.HideOtherArtboards);
         if (artboardLayout?.Key != key) PlanArtboardPreview(active, key);
         return artboardLayout;
     }

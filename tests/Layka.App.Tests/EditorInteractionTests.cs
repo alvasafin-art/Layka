@@ -399,32 +399,38 @@ public class EditorInteractionTests
     public void Comparison_button_holds_original_with_space_or_mouse() => Run((w, s) =>
     {
         var g = Layer.Group("Variants");
-        g.Tags.Add("ai-variants");
-        g.Children.Add(Layer.Raster("1", EditorSession.NewCanvas(320, 220, SKColors.Gold).ActiveLayer!.Pixels!));
-        g.Children.Add(Layer.Raster("2", EditorSession.NewCanvas(320, 220, SKColors.Red).ActiveLayer!.Pixels!));
+        g.AddAiVariant(Layer.Raster("1", EditorSession.NewCanvas(320, 220, SKColors.Gold).ActiveLayer!.Pixels!));
+        g.AddAiVariant(Layer.Raster("2", EditorSession.NewCanvas(320, 220, SKColors.Red).ActiveLayer!.Pixels!));
         g.Children[1].Visible = false;
         s.Document.Layers.Add(g);
+        var overlay = Layer.Raster("Overlay", EditorSession.NewCanvas(20, 20, SKColors.Green).ActiveLayer!.Pixels!, 15, 15);
+        s.Document.Layers.Add(overlay);
+        s.MoveLayers([overlay], g, LayerDrop.Into);
         s.SelectLayer(g.Id);
         s.NotifyLayersChanged();
         Pump();
+        Assert.Equal(2, w.GetVisualDescendants().OfType<Button>().Count(button => button.IsEffectivelyVisible &&
+            button.Name is "AiVariant0" or "AiVariant1" or "AiVariant2"));
         var eye = w.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Hold to compare with the original");
         Assert.True(eye.Focus());
         Pump();
-        SKColor Read()
+        SKColor Read(int coordinate = 5)
         {
             using var px = Layka.Rendering.Pixels.NewColor(320, 220);
             s.RenderView(px, s.Document.Bounds, new Layka.Rendering.RenderView(1, SKPoint.Empty));
-            return px.GetPixel(5, 5);
+            return px.GetPixel(coordinate, coordinate);
         }
         var before = Read();
         Press(w, PhysicalKey.Space);
         var during = Read();
+        Assert.Equal(SKColors.Green, Read(20));
         w.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
         Pump();
         var pt = eye.TranslatePoint(new Point(eye.Bounds.Width / 2, eye.Bounds.Height / 2), w)!.Value;
         w.MouseDown(pt, MouseButton.Left);
         Pump();
         var mouse = Read();
+        Assert.Equal(SKColors.Green, Read(20));
         w.MouseUp(pt, MouseButton.Left);
         Pump();
         Assert.Equal(mouse, during);

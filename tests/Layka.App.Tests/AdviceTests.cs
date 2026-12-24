@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -18,11 +19,94 @@ namespace Layka.App.Tests;
 
 public class AdviceTests
 {
+    private static void UseDefaultWorkspace(MainWindow w)
+    {
+        w.ApplyWorkspace(MainWindow.BuiltinLayout(MainWindow.DefaultPreset));
+        var layout = w.CaptureWorkspace();
+        Assert.True(layout.Panels["Layers"].Left);
+        Assert.False(layout.Panels["Properties"].Left);
+        Assert.Equal("Bottom", layout.ToolsPosition);
+    }
+
     private static void Pump()
     {
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1280)]
+    [InlineData("en", EditorTheme.LightNeutral, 940)]
+    public void Workspace_tour_survives_an_unrelated_click_and_leads_to_AI(string language, EditorTheme theme, int width)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var old = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        app.ApplyTheme(theme);
+        var w = new MainWindow { Width = width, Height = 840 };
+        UseDefaultWorkspace(w);
+        w.Settings.Theme = theme;
+        app.ApplyTheme(theme);
+        w.Show();
+        try
+        {
+            w.AddSession(EditorSession.NewCanvas(500, 350, SKColors.White));
+            Pump();
+            w.SuggestHelp();
+            Pump();
+            var card = w.GetVisualDescendants().OfType<TutorialGuide>().Single(c => c.Name == "ContextHelp");
+            Assert.True(card.IsVisible);
+            var message = card.Instruction;
+            w.MouseDown(new Point(12, 12), MouseButton.Left);
+            w.MouseUp(new Point(12, 12), MouseButton.Left);
+            Pump();
+            Assert.True(card.IsVisible);
+            Assert.Equal(message, card.Instruction);
+            Assert.True(Screenshots.Save(w, "workspace-guide-" + language));
+            for (int index = 0; index < 6 && card.Target?.Name != "AiToolsToggle"; index++)
+            {
+                var next = card.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "HelpAction");
+                next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            Assert.Equal("AiToolsToggle", card.Target?.Name);
+            var toggle = Assert.IsAssignableFrom<Button>(card.Target);
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            w.SuggestHelp();
+            Pump();
+            Assert.Equal("AiMoreTools", card.Target?.Name);
+            Assert.True(Screenshots.Save(w, "workspace-more-" + language));
+        }
+        finally { w.Close(); Locale.Language = old.Language; app.ApplyTheme(old.CurrentTheme); }
+    }
+
+    [AvaloniaFact]
+    public async Task Opening_a_document_does_not_interrupt_painting_with_the_workspace_guide()
+    {
+        var window = new MainWindow { Width = 1280, Height = 840 };
+        var editor = EditorSession.NewCanvas(500, 350, SKColors.White);
+        try
+        {
+            UseDefaultWorkspace(window);
+            window.Show();
+            window.AddSession(editor);
+            window.SelectTool(Tool.Brush);
+            Assert.True(editor.BeginStroke(new SKPoint(200, 150), out _));
+            await Task.Delay(900, TestContext.Current.CancellationToken);
+            Pump();
+            var guide = window.GetVisualDescendants().OfType<TutorialGuide>().Single(c => c.Name == "ContextHelp");
+            Assert.False(guide.IsVisible);
+            window.SuggestHelp();
+            Assert.False(guide.IsVisible);
+            editor.CancelStroke();
+            Pump();
+            window.SuggestHelp();
+            Pump();
+            Assert.True(guide.IsVisible);
+        }
+        finally { editor.CancelStroke(); window.Close(); }
     }
 
     [AvaloniaFact]
@@ -206,6 +290,7 @@ public class AdviceTests
         app.ApplyTheme(theme);
         var w = new MainWindow { Width = width, Height = 800 };
         app.ApplyTheme(theme,accent);
+        UseDefaultWorkspace(w);
         w.Settings.Theme = theme;
         w.Settings.InterfaceAccent = accent;
         w.Settings.ShowToolTipsOnFirstUse = available;

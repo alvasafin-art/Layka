@@ -11,50 +11,34 @@ namespace Layka.Core.Tests;
 public class BackgroundMattingTests
 {
     [Fact]
-    public void Matte_can_restore_a_soft_edge_without_losing_a_second_subject()
+    public void Blend_preserves_hard_anchors_and_limits_disagreements()
     {
-        using var prior = SelectionMask.FromRect(256, 160, new(20, 20, 100, 140));
-        using (var canvas = new SKCanvas(prior))
-        using (var paint = new SKPaint { Color = SKColors.White })
-        {
-            canvas.DrawRect(165, 40, 70, 80, paint);
-            canvas.DrawRect(125, 30, 3, 100, paint);
-        }
-        using var matte = SelectionMask.FromRect(256, 160, new(20, 20, 100, 140));
-        matte.SetPixel(19, 80, new SKColor(0, 0, 0, 87));
-        matte.SetPixel(60, 80, new SKColor(0, 0, 0, 219));
-        using var result = BackgroundMatting.Combine(prior, matte, default);
-        Assert.Equal(87, result.GetPixel(19, 80).Alpha);
-        Assert.Equal(255, result.GetPixel(60, 80).Alpha);
-        Assert.Equal(255, result.GetPixel(200, 80).Alpha);
-        Assert.Equal(255, result.GetPixel(165, 80).Alpha);
-        Assert.Equal(255, result.GetPixel(126, 80).Alpha);
-        Assert.Equal(0, prior.GetPixel(19, 80).Alpha);
+        using var image = Pixels.NewColor(4, 1);
+        image.Erase(SKColors.Red);
+        using var prior = SelectionMask.FromRect(4, 1, new(1, 0, 3, 1));
+        using var detail = SelectionMask.FromRect(4, 1, new(2, 0, 3, 1));
+        detail.SetPixel(3, 0, new SKColor(0, 0, 0, 64));
+        using var result = BackgroundMatting.Combine(image, prior, detail, default);
+        Assert.Equal(0, result.GetPixel(0, 0).Alpha);
+        Assert.InRange(result.GetPixel(1, 0).Alpha, 165, 166);
+        Assert.Equal(255, result.GetPixel(2, 0).Alpha);
+        Assert.Equal(48, result.GetPixel(3, 0).Alpha);
     }
 
     [Fact]
-    public void Recovery_requires_the_larger_matte_to_contain_the_first_pass()
+    public void Local_colour_fit_recovers_the_mixture_and_cleans_only_soft_pixels()
     {
-        using var prior = SelectionMask.FromRect(200, 160, new(30, 60, 60, 90));
-        using var matching = SelectionMask.FromRect(200, 160, new(20, 20, 160, 140));
-        using var unrelated = SelectionMask.FromRect(200, 160, new(100, 20, 190, 140));
-        using var recovered = BackgroundMatting.Combine(prior, matching, default);
-        using var protectedMask = BackgroundMatting.Combine(prior, unrelated, default);
-        Assert.Equal(255, recovered.GetPixel(130, 80).Alpha);
-        Assert.Equal(0, protectedMask.GetPixel(130, 80).Alpha);
-        Assert.Equal(255, protectedMask.GetPixel(45, 75).Alpha);
-    }
-
-    [Fact]
-    public void An_empty_first_pass_can_recover_a_subject_but_not_an_opaque_frame()
-    {
-        using var empty = Pixels.NewMask(128, 128);
-        using var full = Pixels.NewMask(128, 128, 255);
-        using var subject = SelectionMask.FromRect(128, 128, new(30, 30, 90, 90));
-        using var recovered = BackgroundMatting.Combine(empty, subject, default);
-        using var rejected = BackgroundMatting.Combine(empty, full, default);
-        Assert.Equal(subject.Bytes, recovered.Bytes);
-        Assert.Equal(empty.Bytes, rejected.Bytes);
+        using var image = Pixels.NewColor(21, 1);
+        for (int x = 0; x < 21; x++)
+            image.SetPixel(x, 0, x < 10 ? SKColors.Blue : x == 10 ? new SKColor(128, 0, 127) : SKColors.Red);
+        using var prior = SelectionMask.FromRect(21, 1, new(10, 0, 21, 1));
+        prior.SetPixel(10, 0, new SKColor(0, 0, 0, 176));
+        using var result = BackgroundMatting.Combine(image, prior, prior, default);
+        Assert.InRange(result.GetPixel(10, 0).Alpha, 126, 145);
+        using var cut = CutoutColors.Apply(image, result, default);
+        Assert.True(cut.GetPixel(10, 0).Red > 200);
+        Assert.Equal(SKColors.Red, cut.GetPixel(20, 0));
+        Assert.Equal(0, cut.GetPixel(1, 0).Alpha);
     }
 
     [Theory]
@@ -81,8 +65,8 @@ public class BackgroundMattingTests
     {
         public CutoutModelsFactAttribute()
         {
-            if (!ModelRunner.CanRun(LocalSelectionModels.Openings) || !TrimapMatting.IsAvailable)
-                Skip = "Requires both local BiRefNet models.";
+            if (!LocalSelectionModels.Background.All(ModelRunner.CanRun))
+                Skip = "Requires BiRefNet V1 and ViTMatte.";
         }
     }
 

@@ -53,6 +53,7 @@ internal static class ImageOperationModels
         {
             var filename = file.Replace('\\', '/').Split('/').Last();
             var title = Path.GetFileNameWithoutExtension(filename);
+            if (engine.Id == KandinskySr.Id) title = engine.DisplayName;
             if (engine.Id.StartsWith("seedvr2", StringComparison.Ordinal)) title = $"{engine.ModelName ?? engine.DisplayName} · {title}";
             yield return primary with { Name = title, Identifier = file };
         }
@@ -77,15 +78,9 @@ internal static class ImageOperationModels
         return new(name, utility && !direct.UsesConfiguredUpscaler && !direct.UsesConfiguredCutout ? direct.Label : direct.Model, direct.PromptProfile(), direct, connection);
     }
 
-    internal static ImageModelChoice LocalSelection(Settings settings)
+    internal static ImageModelChoice LocalSelection()
     {
-        var name = settings.ObjectSelectionModel switch
-        {
-            ObjectSelectionSource.MobileSam => "MobileSAM",
-            ObjectSelectionSource.Person => "Person",
-            ObjectSelectionSource.PlainBackdrop => "Plain backdrop",
-            _ => "MagicTouch V2 INT8"
-        };
+        const string name = "MobileSAM INT8 + ViTMatte Small D646";
         return new(name, name, new EngineProfile { Id = "built-in-selection", DisplayName = name }, Connection: "Built-in", BuiltIn: true);
     }
 
@@ -147,7 +142,7 @@ internal static class ImageOperationModels
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
         if (api.ConnectionDisabled) yield break;
         if (apiEnabled && api.Connection is null or { Legacy: true } && api.UsesGeminiProtocol && api.ModelFamily != ImageModelFamily.Basic)
-            apiModels = apiModels.Prepend((NanoBanana.Model3, "Nano Banana 3"));
+            apiModels = apiModels.Append((api.Api.SharedService?.NanoBanana3Id ?? NanoBanana.Model3, "Nano Banana 3"));
         var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
             .DistinctBy(item => item.Id).ToArray();
         if (GeminiImageProfile.IsLayered(draft.Task))
@@ -214,7 +209,7 @@ internal static class ImageOperationModels
     {
         if (onlyCurrent && current == null) return [];
         var result = new List<ImageModelChoice>();
-        if (task == AiTaskKind.ObjectSelection) result.Add(LocalSelection(settings));
+        if (task == AiTaskKind.ObjectSelection) result.Add(LocalSelection());
         result.AddRange(direct.Where(choice => choice.Available));
         if (connected && service.ServerCapabilities is { } capabilities)
         {

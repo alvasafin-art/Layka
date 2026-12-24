@@ -220,7 +220,7 @@ public sealed partial class LaykaTools
         Filter(document, layer, new FilterSettings { Kind = FilterKind.LensCorrection, Distortion = Math.Clamp(distortion, -100, 100) });
 
     [McpServerTool(Name = "filter_remove_background")]
-    [Description("Remove Background using the local BiRefNet V2 Lite DIS5K FP16 model.")]
+    [Description("Remove Background using local BiRefNet V1 Lite Matting and ViTMatte Small D646.")]
     public Task<string> FilterRemoveBackground([Description(TargetLayer)] string? layer = null, int? document = null, CancellationToken cancellationToken = default) =>
         OnUi(async () =>
         {

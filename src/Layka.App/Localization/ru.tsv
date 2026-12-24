@@ -1145,7 +1145,6 @@ Offset X	Смещение X
 Offset Y	Смещение Y
 Constrain Crop	Обрезать пустые края
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
-Install BiRefNet V1 Lite Matting for precise edges in AI Settings → Models.	Для точных краёв установите BiRefNet V1 Lite Matting в разделе «Настройки ИИ → Модели».
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.
 Preferences could not be saved: {0}	Не удалось сохранить настройки. {0}
 Preferences restored from the last backup.	Настройки восстановлены из резервной копии.
@@ -2585,7 +2584,7 @@ Delete region	Удалить область
 Regions	Области
 Show regions	Показать рамки
 Hide regions	Скрыть рамки
-Enter to save · Esc to cancel	Enter — готово · Esc — отмена
+Autosave · Esc to cancel	Автосохранение · Esc — отмена
 Coordinates	Координаты
 Mark source image	Разметка на изображении
 Draw an AI region to preview the request.	Нарисуйте область для предпросмотра запроса.
@@ -2624,6 +2623,7 @@ Cancelling…	Отмена…
 Credits spent	Списано кредитов
 Estimated credits	Оценка в кредитах
 Describe the edit…	Опишите изменение…
+For example, “Put the car and the dog on separate layers.” Leave blank to let AI choose.	Например, «Помести машину и собаку на отдельные слои». Если оставить поле пустым, ИИ сам выберет объекты.
 Short seconds	с
 Align to Canvas	По холсту
 Align to the selection bounds. Click a selected object again to keep it in place as the key object.	Выровнять по границе выделения. Повторный щелчок назначает опорный объект и оставляет его на месте.
@@ -2954,8 +2954,6 @@ Download	Скачать
 Fog, scene light, blur, Smart Mockup and Viewpoint	Туман, свет, размытие, смарт-мокап и смена ракурса
 Refine selection and remove backgrounds	Уточнение выделения и удаление фона
 Object selection and depth edges	Выделение объектов и края карты глубины
-Subject selection and depth edges	Выделение объектов и края карты глубины
-Person selection	Выделение человека
 Drag to turn it · Shift snaps to 90° · Arrow keys or scroll wheel turn by 1°	Перетащите указатель · Shift привязывает к 90° · Стрелки или колесо меняют угол на 1°
 Change viewpoint with AI	Сменить ракурс с ИИ
 This model must accept both Panorama Stickers images.	Для Panorama Stickers нужна модель с поддержкой двух изображений.
@@ -3542,6 +3540,8 @@ Delete “{0}” and all its layers?	Удалить «{0}» и все её сл�
 Move Layers to Artboard	Переместить слои в монтажную область
 Fit Active Artboard	Показать активную область
 Fit All Artboards	Показать все области
+Hide Other Artboards	Скрыть другие области
+Show All Artboards	Показать все области
 Export Artboards	Экспорт монтажных областей
 Exporting artboards…	Экспорт монтажных областей…
 Exported {0} artboards.	Экспортировано областей: {0}.
@@ -3739,7 +3739,7 @@ Fill styles	Стили заливки
 Stroke styles	Стили обводки
 Remove artboard background	Убрать фон монтажной области
 Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
-Drag outside an artboard to draw · Drag inside to move · Shift locks direction or proportions · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · Shift фиксирует направление или пропорции · С Alt для копирования
+Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping	Тяните снаружи для создания · Внутри для перемещения · Alt копирует · Shift фиксирует направление или пропорции · Ctrl отключает привязку
 Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
 Combine Shapes	Объединение контуров
 Vector Mask	Векторная маска
@@ -3768,6 +3768,7 @@ Custom size	Свой размер
 New Artboard	Новая монтажная область
 Create Artboard	Создать монтажную область
 Create Artboard from Selection	Создать монтажную область по выделению
+Create from Selection	Создать по выделению
 Android · Large	Android · Большой экран
 40 mm	40 мм
 44 mm	44 мм
@@ -3817,14 +3818,14 @@ Fine details and text	Тонкие детали и текст
 Refine openings	Уточнить просветы
 Refining openings…	Уточнение просветов…
 No openings changed.	Маска просветов не изменилась.
-Selecting with MagicTouch…	Выделение через MagicTouch…
-The MediaPipe library is missing or could not load.	Не удалось загрузить библиотеку MediaPipe. Проверьте установку Layka.
-Install MagicTouch V2 INT8 in AI Settings → Models.	Установите MagicTouch V2 INT8 в разделе «Настройки ИИ → Модели».
-MagicTouch V2 INT8 failed its checksum. Reinstall it in AI Settings → Models.	Контрольная сумма MagicTouch V2 INT8 не совпала. Переустановите модель в разделе «Настройки ИИ → Модели».
+Selecting with MobileSAM…	Выделение через MobileSAM…
+Install MobileSAM INT8 and ViTMatte Small D646 in AI Settings → Models.	Установите MobileSAM INT8 и ViTMatte Small D646 в разделе «Настройки ИИ → Модели».
+Install BiRefNet V1 Lite Matting and ViTMatte Small D646 in AI Settings → Models.	Установите BiRefNet V1 Lite Matting и ViTMatte Small D646 в разделе «Настройки ИИ → Модели».
+Object and cutout edges	Края выделения и вырезанного объекта
+Background removal, edge refinement and depth masks	Удаление фона, уточнение краёв и маски по глубине
 Click an object or drag a box around it. Use Alt for corrections.	Нажмите на объект или обведите его рамкой. Для уточнения используйте Alt.
 Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K FP16 в настройках ИИ на странице «Модели».
 Selection and background removal	Выделение и удаление фона
-Background removal and opening refinement	Удаление фона и уточнение просветов
 Refine edges	Уточнение краёв
 Subject selection	Выделение объектов
 Object selection	Выделение объектов

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-24
+
+- Combine transformations in one Ctrl+T session, move the pivot and repeat a transform. Check dimensions and move offsets in Properties.
+- Preview artboard copies while dragging, snap to edges, centers and equal gaps, and hide other artboards to focus on one.
+- Select objects locally with MobileSAM INT8 and refine edges with ViTMatte. Remove Background uses BiRefNet and ViTMatte to preserve fine detail. Install the new models on demand.
+- Compare AI variants without changing the visibility of ordinary layers or results from other operations. Layka saves variant membership in the project.
+- Keep the Windows taskbar icon sharp at different display scales.
+- Explore the workspace and AI controls with tips that stay open until dismissed. Flatten an image from the Layers panel.
+- Keep soft brush edges smooth at full flow and present brush strokes as a single viewport in Windows remote sessions.
+- Open Illustrator SVG paths with rectangular clipping and linked gradients. Paste supported Illustrator artwork as editable layers.
+- Run edits directly after describing regions. The current prompt is saved on launch. Canvas boxes and their Properties section appear only while the Regions tool is active.
+- Name the objects to separate into layers with Nano Banana 3, or leave the prompt empty for automatic separation.
+- Use optional Kandinsky Image SR 2.0 upscaling in ComfyUI with adjustable creativity. Improve BetterToken model selection and layered Gemini SVG responses.
+
 ## [1.2.0] - 2026-12-23
 
 - Explore 12 interactive lessons with offline examples, including Scene Light, Smart Mockup and regional AI edits. First-use tips follow the active tool and can be disabled.
@@ -32,5 +46,5 @@
 ## [1.0.0] - 2026-12-18
 
 - Introduced Layka with its own installer and updates, editable .lk files, and legacy .cmps support.
-- Integrated native MediaPipe MagicTouch selection, FP16 ONNX BiRefNet, artboard export and document close fixes, viewpoint input ordering and provider-aware image model choices.
+- Integrated native interactive selection, FP16 ONNX BiRefNet, artboard export and document close fixes, viewpoint input ordering and provider-aware image model choices.
 - Moved model downloads to on-demand installation, with licensing information in Settings.

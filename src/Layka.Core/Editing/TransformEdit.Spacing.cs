@@ -22,19 +22,7 @@ public sealed partial class TransformEdit
 
         spacing ??= new SpacingIndex(session.Document, MovingLayerIds);
         var box = moveBounds ??= InitialBounds();
-        var row = horizontal != false ? spacing.Find(box, dx, y, true, tolerance) : null;
-        if (row is { } h && (lineX == null || Math.Abs(h.Position - dx) < Math.Abs(x - dx)))
-            (x, lineX) = (h.Position, null);
-        var column = horizontal != true ? spacing.Find(box, dy, x, false, tolerance) : null;
-        if (column is { } v && (lineY == null || Math.Abs(v.Position - dy) < Math.Abs(y - dy)) &&
-            (row is not { } match || match.Position != x || match.Overlaps(box.Top + v.Position, box.Bottom + v.Position)))
-            (y, lineY) = (v.Position, null);
-        if (row == null && column == null) return (x, y, lineX, lineY, []);
-        var gaps = new List<GapGuide>(4);
-        if (row is { } r && r.Position == x) r.AddGuides(gaps, true, box.Top + y, box.Bottom + y);
-        if (column is { } c && c.Position == y && c.Overlaps(box.Left + x, box.Right + x))
-            c.AddGuides(gaps, false, box.Left + x, box.Right + x);
-        return (x, y, lineX, lineY, gaps.ToArray());
+        return spacing.Resolve(box, dx, dy, tolerance, horizontal, x, y, lineX, lineY);
     }
 }
 
@@ -45,12 +33,19 @@ internal sealed class SpacingIndex
     private readonly record struct Interval(float Start, float End, float Low, float High);
     private readonly Interval[] rows, columns;
 
-    internal SpacingIndex(Document document, IReadOnlySet<Guid> moving)
+    internal SpacingIndex(IEnumerable<SKRect> bounds)
+    {
+        rows = bounds.Select(b => new Interval(b.Left, b.Right, b.Top, b.Bottom)).ToArray();
+        columns = bounds.Select(b => new Interval(b.Top, b.Bottom, b.Left, b.Right)).ToArray();
+    }
+
+    internal SpacingIndex(Document document, IReadOnlySet<Guid> moving) : this(LayerBounds(document, moving)) { }
+
+    private static List<SKRect> LayerBounds(Document document, IReadOnlySet<Guid> moving)
     {
         var bounds = new List<SKRect>();
         Collect(document.Layers);
-        rows = bounds.Select(b => new Interval(b.Left, b.Right, b.Top, b.Bottom)).ToArray();
-        columns = bounds.Select(b => new Interval(b.Top, b.Bottom, b.Left, b.Right)).ToArray();
+        return bounds;
 
         void Collect(List<Layer> layers)
         {
@@ -64,7 +59,26 @@ internal sealed class SpacingIndex
         }
     }
 
-    internal readonly record struct Match(float Position, float First, float Second, float Gap, float Low, float High)
+    internal (float Dx, float Dy, float? X, float? Y, GapGuide[] Gaps) Resolve(
+        SKRect box, float dx, float dy, float tolerance, bool? horizontal,
+        float x, float y, float? lineX, float? lineY, bool wholePixels = false)
+    {
+        var row = horizontal != false ? Find(box, dx, y, true, tolerance, wholePixels) : null;
+        if (row is { } h && (lineX == null || Math.Abs(h.Position - dx) < Math.Abs(x - dx)))
+            (x, lineX) = (h.Position, null);
+        var column = horizontal != true ? Find(box, dy, x, false, tolerance, wholePixels) : null;
+        if (column is { } v && (lineY == null || Math.Abs(v.Position - dy) < Math.Abs(y - dy)) &&
+            (row is not { } match || match.Position != x || match.Overlaps(box.Top + v.Position, box.Bottom + v.Position)))
+            (y, lineY) = (v.Position, null);
+        if (row == null && column == null) return (x, y, lineX, lineY, []);
+        var gaps = new List<GapGuide>(4);
+        if (row is { } r && r.Position == x) r.AddGuides(gaps, true, box.Top + y, box.Bottom + y);
+        if (column is { } c && c.Position == y && c.Overlaps(box.Left + x, box.Right + x))
+            c.AddGuides(gaps, false, box.Left + x, box.Right + x);
+        return (x, y, lineX, lineY, gaps.ToArray());
+    }
+
+    private readonly record struct Match(float Position, float First, float Second, float Gap, float Low, float High)
     {
         public bool Overlaps(float low, float high) => low < High && high > Low;
         public void AddGuides(List<GapGuide> lines, bool horizontal, float low, float high)
@@ -76,7 +90,7 @@ internal sealed class SpacingIndex
         }
     }
 
-    internal Match? Find(SKRect box, float offset, float cross, bool horizontal, float tolerance)
+    private Match? Find(SKRect box, float offset, float cross, bool horizontal, float tolerance, bool wholePixels)
     {
         var start = horizontal ? box.Left : box.Top;
         var end = horizontal ? box.Right : box.Bottom;
@@ -111,6 +125,7 @@ internal sealed class SpacingIndex
 
         void Consider(Interval a, Interval b, float position, float first, float second, float gap)
         {
+            if (wholePixels && (position != MathF.Round(position) || Math.Abs(position) > Artboard.MaxPosition)) return;
             var min = Math.Max(a.Low, b.Low);
             var max = Math.Min(a.High, b.High);
             var distance = Math.Abs(position - offset);

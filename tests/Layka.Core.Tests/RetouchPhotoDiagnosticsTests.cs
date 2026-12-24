@@ -45,12 +45,11 @@ public class RetouchPhotoDiagnosticsTests
                     canvas.DrawBitmap(image, new SKRect(x - 40, y - 40, x + 40, y + 40), new SKRect(i * 160, 0, (i + 1) * 160, 160));
             ImageFiles.Save(comparison, Path.Combine(output, name + "-source-dirty-old-new.png"), ExportFormat.Png);
         }
-        foreach (var model in new[] { PromptModels.MobileSam, PromptModels.EfficientSamTi, PromptModels.EfficientSamS })
         {
             var session = EditorSession.NewCanvas(portrait.Width, portrait.Height);
             session.AddImageLayer("Photo", Pixels.Clone(portrait), fit: false);
             var region = new SKRectI((int)(portrait.Width * .065), (int)(portrait.Height * .17), (int)(portrait.Width * .79), (int)(portrait.Height * .98));
-            await session.SelectPromptObjectAsync(model, null, region, SelectionMode.Replace);
+            await session.SelectLocalObjectAsync(null, region, ObjectSelectionProfile.Normal, SelectionMode.Replace);
             var mask = session.Selection!; var bounds = SelectionMask.Bounds(mask, 128);
             Assert.False(bounds.IsEmpty); Assert.Equal((byte)0, mask.GetPixel(5, 5).Alpha);
             var pixels = mask.GetPixelSpan().ToArray(); session.Undo(); session.Redo(); Assert.Equal(pixels, session.Selection!.GetPixelSpan().ToArray());
@@ -60,7 +59,7 @@ public class RetouchPhotoDiagnosticsTests
                 { var color = overlay.GetPixel(x, y); overlay.SetPixel(x, y, new SKColor((byte)((color.Red + 255) / 2), (byte)(color.Green / 2), (byte)((color.Blue + 180) / 2))); }
             using var small = Pixels.NewColor(536, 960);
             using (var canvas = new SKCanvas(small)) canvas.DrawBitmap(overlay, new SKRect(0, 0, 536, 960));
-            ImageFiles.Save(small, Path.Combine(output, model.Kind + "-selection.png"), ExportFormat.Png);
+            ImageFiles.Save(small, Path.Combine(output, "MobileSAM-selection.png"), ExportFormat.Png);
         }
         File.WriteAllText(Path.Combine(output, "metrics.json"), JsonSerializer.Serialize(metrics, new JsonSerializerOptions { WriteIndented = true }));
     }

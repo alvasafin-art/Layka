@@ -1713,7 +1713,7 @@ public sealed partial class CanvasView
             {
                 Key.LeftShift or Key.RightShift => KeyModifiers.Shift,
                 Key.LeftAlt or Key.RightAlt => KeyModifiers.Alt,
-                Key.LeftCtrl or Key.RightCtrl when IsResizeDrag || drag is Drag.Crop or Drag.MoveSelection ||
+                Key.LeftCtrl or Key.RightCtrl when IsResizeDrag || drag is Drag.Crop or Drag.MoveSelection or Drag.ArtboardMove or Drag.ArtboardCopy ||
                     drag == Drag.Transform && handle == TransformHandle.Move => KeyModifiers.Control,
                 _ => KeyModifiers.None
             };

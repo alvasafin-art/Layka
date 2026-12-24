@@ -128,7 +128,10 @@ public sealed partial class MainWindow : StudioWindow
         canvas.PickIndividualLayers = settings.PickIndividualLayers;
         jpegQuality = Math.Clamp(settings.JpegQuality, 1, 100);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://layka/Assets/icon.png")));
+        // The Win32 backend selects an ICO frame at the taskbar's DPI.
+        var iconAsset = OperatingSystem.IsWindows() ? "layka.ico" : "icon.png";
+        using (var icon = Avalonia.Platform.AssetLoader.Open(new Uri($"avares://layka/Assets/{iconAsset}")))
+            Icon = new WindowIcon(icon);
 
         welcome = BuildWelcome();
         aiFloatingHost.Child = BuildAiFloatingMenu();
@@ -238,6 +241,7 @@ public sealed partial class MainWindow : StudioWindow
             if (!ExplainPaintProblem(message)) { problem = message; UpdateStatus(); }
         };
         canvas.TransformPreviewChanged += QueueTransformFields;
+        canvas.ArtboardCopySourceChanged += layers.ShowArtboardCopySource;
         canvas.ExpansionRequested += () =>
         {
             if (CanApplyExpansion) ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
@@ -756,7 +760,7 @@ public sealed partial class MainWindow : StudioWindow
         UpdateColors();
         UpdateStatus();
         RefreshAiUi();
-        if (session != null) canvas.Focus();
+        if (session != null) { canvas.Focus(); ScheduleHelp(); }
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Set session", sessionStart);
 #endif
@@ -767,7 +771,6 @@ public sealed partial class MainWindow : StudioWindow
     /// <summary>Tool choice, colors and brush settings follow the user from tab to tab.</summary>
     private void CarryToolState(EditorSession target, Tool tool)
     {
-        target.Detect = LocalDetect;
         if (Onboarding.LessonSession.Find(target, out _))
         {
             ShowTool(target.Tool);
@@ -1490,10 +1493,13 @@ public sealed partial class MainWindow : StudioWindow
     {
         finishColor?.Invoke(true);
         if (session == null) return;
+        var changingRegions = (session.Tool == Tool.PromptRegion) != (tool == Tool.PromptRegion);
+        if (changingRegions && session.Tool == Tool.PromptRegion) CommitRegionPromptOutside(null);
         session.Tool = tool;
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
+        if (changingRegions && editorInToolbar) RefreshToolbarAi();
         if (tool == Tool.Artboard)
         {
             if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection)
@@ -1510,6 +1516,7 @@ public sealed partial class MainWindow : StudioWindow
     private void ShowTool(Tool tool)
     {
         if (session == null) return;
+        UpdatePromptRegionVisibility();
         if (RailTool(tool) == Tool.Wand) selectionTool = tool == Tool.SelectionBrush ? tool : Tool.Wand;
         if (tool is Tool.CloneStamp or Tool.Patch) stampUsesPatch = tool == Tool.Patch;
         if (RailTool(tool) == Tool.CloneStamp) stampGroupTool = tool == Tool.Patch ? Tool.CloneStamp : tool;
@@ -1588,7 +1595,7 @@ public sealed partial class MainWindow : StudioWindow
         Tool.RemoveObject => "Paint over the object · release to remove with AI · [ ] changes size",
         Tool.Bucket => "Click to fill connected pixels with the foreground color",
         Tool.Artboard when s.ActiveArtboard == null => "Choose a preset or drag to draw · Drag the title to move the canvas",
-        Tool.Artboard => "Drag outside an artboard to draw · Drag inside to move · Shift locks direction or proportions · Alt-drag to duplicate",
+        Tool.Artboard => "Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping",
         Tool.Crop => "Drag to crop · Shift keeps proportions · Alt symmetric · Enter applies · Escape cancels",
         Tool.Brush or Tool.Eraser => (s.EraserMode ? "Drag to erase" : "Drag to paint · Alt-click picks a color") + " · Shift-click draws a line · [ ] size · { } hardness · 1–0 opacity",
         Tool.SpotHealing => "Drag over blemishes to heal · [ ] size",

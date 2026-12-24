@@ -443,7 +443,8 @@ public partial class CanvasFrameSchedulerTests
     [InlineData(.85, "Gouache", ColorDepth.Sixteen)]
     [InlineData(1, "Broken chalk", ColorDepth.Eight)]
     [InlineData(2, "Dry bristles", ColorDepth.Sixteen)]
-    public async Task Brush_tiles_preserve_monitor_colors_and_match_the_full_composite(double zoom, string name, ColorDepth depth)
+    [InlineData(.85, "Gouache", ColorDepth.Sixteen, true)]
+    public async Task Brush_tiles_preserve_monitor_colors_and_match_the_full_composite(double zoom, string name, ColorDepth depth, bool remote = false)
     {
         Settings.Persist = false;
         GpuAcceleration.Configure(false, false);
@@ -455,6 +456,7 @@ public partial class CanvasFrameSchedulerTests
         try
         {
             window.SelectTool(Tool.Brush);
+            canvas.IsRemoteDisplay = () => remote;
             s.Foreground = new SKColor(9, 83, 220);
             s.Brush = BrushPresets.All.Single(p => p.Name == name).Settings;
             s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
@@ -473,8 +475,8 @@ public partial class CanvasFrameSchedulerTests
                 s.ContinueBrushSample(new(new(256 + i * 16, 214 + i * 4), .75f, 15, -10, Time: i * 5));
                 await Ready(canvas);
             }
-            Assert.Equal(count + 7, canvas.StrokeTileFrames);
-            Assert.Equal(copied, canvas.FrameCopiedPixels);
+            Assert.Equal(count + (remote ? 0 : 7), canvas.StrokeTileFrames);
+            if (!remote) Assert.Equal(copied, canvas.FrameCopiedPixels);
             var painted = CanvasRegion(window, region);
             Assert.False(original.SequenceEqual(painted));
             s.InvalidateAll();

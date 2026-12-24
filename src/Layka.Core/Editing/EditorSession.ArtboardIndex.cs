@@ -13,10 +13,12 @@ public sealed partial class EditorSession
         ArtboardLayoutRevision++;
     }
 
-    /// <summary>Finds artboards intersecting a rectangle in project coordinates, in paint order.</summary>
+    /// <summary>Finds visible artboards intersecting a rectangle in project coordinates, in paint order.</summary>
     public IReadOnlyList<Artboard> ArtboardsIn(SKRect bounds)
     {
         if (project == null) return [];
+        if (HideOtherArtboards)
+            return ActiveArtboard is { IsPasteboard: false } active && bounds.IntersectsWith(active.Bounds) ? [active] : [];
         artboardIndex ??= new(Artboards);
         return artboardIndex.Find(Artboards, bounds);
     }

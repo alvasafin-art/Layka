@@ -316,6 +316,12 @@ public sealed partial class EditorSession
             try { RouteCanvasObjects(); }
             catch (InvalidOperationException error) { Cancel(); Problem?.Invoke(error.Message); return; }
         }
+        if (!promptRegionsOnly && variantVisibility == null)
+        {
+            foreach (var layer in document.AllLayers()) layer.PruneAiVariants();
+            if (source != null && source.Contents != document)
+                foreach (var layer in source.Contents.AllLayers()) layer.PruneAiVariants();
+        }
         History.Push(pendingName, pendingBefore, variantVisibility, promptRegionsOnly);
         if (!promptRegionsOnly) DepthSourceRevision++;
         pendingBefore = null;
@@ -745,9 +751,14 @@ public sealed partial class EditorSession
         if (comparisonGroup is { } id && document.Find(id) is { } group)
         {
             var overrides = options?.Overrides ?? new Dictionary<Guid, Layer>();
-            var hidden = group.Clone();
-            hidden.Visible = false;
-            overrides[id] = hidden;
+            foreach (var layer in group.AiVariants())
+            {
+                var visible = overrides.GetValueOrDefault(layer.Id, layer);
+                if (!visible.Visible) continue;
+                var hidden = visible.Clone();
+                hidden.Visible = false;
+                overrides[layer.Id] = hidden;
+            }
             options = new RenderOptions { Overrides = overrides };
         }
         using var patch = options == null ? StrokeEffectPatch(area, view) : null;

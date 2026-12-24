@@ -67,7 +67,7 @@ public class AiSetupWizardTests
                     detail.BringIntoView();
                     Dispatcher.UIThread.RunJobs();
                     var terms = window.GetVisualDescendants().OfType<Button>().Select(button => ToolTip.GetTip(button)?.ToString()).ToArray();
-                    Assert.Contains(terms, tip => tip?.Contains("/mediapipe/issues/6400") == true);
+                    Assert.Contains(terms, tip => tip?.Contains("/MobileSAM/blob/master/LICENSE") == true);
                     Assert.Contains(terms, tip => tip?.EndsWith("/LICENSE-BiRefNet-MIT.txt") == true);
                     Assert.Contains(terms, tip => tip?.EndsWith("/BiRefNet-V2_lite-DIS5K#license") == true);
                     Capture("licences");
@@ -194,7 +194,7 @@ public class AiSetupWizardTests
             selection.BringIntoView();
             Dispatcher.UIThread.RunJobs();
             var labels = selection.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
-            foreach (var name in new[] { "MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "BiRefNet V2 Lite DIS5K FP16" })
+            foreach (var name in new[] { "MobileSAM INT8", "ViTMatte Small D646", "BiRefNet V1 Lite Matting", "BiRefNet V2 Lite DIS5K FP16" })
                 Assert.Contains(labels, label => label?.StartsWith(name, StringComparison.Ordinal) == true);
             Assert.True(Screenshots.Save(dialog, "studio-narrow-selection-" + language + "-" + theme));
             var weightTerms = Find<StackPanel>(dialog, "MoGeWeightTerms");
@@ -348,7 +348,8 @@ public class AiSetupWizardTests
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "MoGe-3 ViT-L FP16");
             Assert.DoesNotContain(wizard.SelectedGroups, g => g.Name.StartsWith("Metric3D"));
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "4x NMKD Siax 200k");
-            Assert.Contains(wizard.SelectedGroups, g => g.Name == "MagicTouch V2 INT8");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "MobileSAM INT8");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "ViTMatte Small D646");
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V1 Lite Matting");
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V2 Lite DIS5K FP16");
             Assert.Empty(wizard.RemovalPlan());

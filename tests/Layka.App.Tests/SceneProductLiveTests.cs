@@ -28,7 +28,7 @@ public class SceneProductLiveTests
             using var photo=ImageFiles.Load(photoPath);
             using var white=Pixels.NewColor(900,(int)Math.Round(photo.Height*900d/photo.Width)); white.Erase(SKColors.White);
             using(var draw=new SKCanvas(white)) draw.DrawImage(Pixels.ImageOf(photo),SKRect.Create(white.Width,white.Height),new SKSamplingOptions(SKCubicResampler.Mitchell));
-            Pixels.Invalidate(white); using var matte=ProductMask(white);
+            Pixels.Invalidate(white); using var matte=await ProductMask(white);
             var cutout=Pixels.NewColor(white.Width,white.Height);
             using(var draw=new SKCanvas(cutout)) {draw.DrawImage(Pixels.ImageOf(photo),SKRect.Create(cutout.Width,cutout.Height),new SKSamplingOptions(SKCubicResampler.Mitchell));using var paint=new SKPaint {BlendMode=SKBlendMode.DstIn};draw.DrawImage(Pixels.ImageOf(matte),0,0,paint);}
             Pixels.Invalidate(cutout); using(cutout) ImageFiles.Save(cutout,cleanPath,ExportFormat.Png);
@@ -94,18 +94,21 @@ public class SceneProductLiveTests
             File.WriteAllText(Path.Combine(output,"metrics.json"),JsonSerializer.Serialize(metrics,new JsonSerializerOptions {WriteIndented=true}));
         }
     }
-    private static SKBitmap ProductMask(SKBitmap photo)
+    private static async Task<SKBitmap> ProductMask(SKBitmap photo)
     {
         var token=TestContext.Current.CancellationToken;
         if(Environment.GetEnvironmentVariable("LAYKA_PRODUCT_SAM_BOX") is {Length:>0} box)
         {
             var coordinates=box.Split(',').Select(value=>int.Parse(value,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
             if(coordinates.Length!=4)throw new ArgumentException("SAM box needs left,top,right,bottom.");
-            var model=PromptModels.EfficientSamS;var image=PromptSegmentation.Encode(photo,model,token);
+            var model=PromptModels.MobileSam;var image=PromptSegmentation.Encode(photo,model,token);
             using var decoded=PromptSegmentation.Decode(image,model,photo.Width,photo.Height,null,new SKRectI(coordinates[0],coordinates[1],coordinates[2],coordinates[3]),token);
             return Pixels.Clone(decoded);
         }
-        return SubjectFinder.Matte(photo,SubjectDetect.Any,token)??throw new InvalidOperationException("Product mask failed");
+        var session = EditorSession.NewCanvas(photo.Width, photo.Height);
+        session.AddImageLayer("Product", Pixels.Clone(photo), new(photo.Width / 2f, photo.Height / 2f), fit: false);
+        if (!await session.RemoveBackgroundAsync(token)) throw new InvalidOperationException("Product mask failed");
+        return SceneEditInput.Alpha(session.ActiveLayer!.Pixels!);
     }
     private sealed class Capture(string folder,string item)
     {

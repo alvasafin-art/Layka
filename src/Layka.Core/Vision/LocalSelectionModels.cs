@@ -6,11 +6,16 @@ internal sealed record SelectionModelFile(string Key, string DisplayName, string
 
 public static class LocalSelectionModels
 {
-    public static readonly OnnxModel MagicTouch = new SelectionModelFile(
-        "magictouch-v2", "MagicTouch V2 INT8", "magictouch-v2.task",
-        "38431bc66b883404e8397f74c3579404315b9b52b04a46c6346fe906a7309b03", 30525312,
-        "Apache-2.0", "Google LLC", "https://github.com/google-ai-edge/mediapipe/issues/6400",
-        "https://storage.googleapis.com/mediapipe-models/interactive_segmenter_v2/magic_touch/int8/1/interactive_segmentation.task");
+    internal const string Download = "https://github.com/alvasafin-art/Layka/releases/download/models-selection-v1/";
+
+    public static readonly OnnxModel Detail = new SelectionModelFile(
+        "vitmatte-small-d646", "ViTMatte Small D646", "vitmatte-small-d646.onnx",
+        "fc815b104a3df608a4bb7aee742537969b699c0f9d4fe356b732a44cdc50490e", 52312449,
+        "Apache-2.0 (weights), MIT (project)", "Hust Vision Lab. ONNX export and FP16 storage by Layka",
+        "https://huggingface.co/hustvl/vitmatte-small-distinctions-646", Download + "vitmatte-small-d646.onnx");
+
+    public static OnnxModel[] Selection => [PromptModels.MobileSam.Encoder, PromptModels.MobileSam.Decoder, Detail];
+    public static OnnxModel[] Background => [Matting, Detail];
 
     public static readonly OnnxModel Matting = new SelectionModelFile(
         "birefnet-v1-lite-matting", "BiRefNet V1 Lite Matting", "birefnet-v1-lite-matting.onnx",

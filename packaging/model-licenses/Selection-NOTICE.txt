@@ -1,0 +1,22 @@
+MobileSAM, Copyright (c) 2023 Chaoning Zhang and MobileSAM authors, Apache-2.0.
+Source: https://github.com/ChaoningZhang/MobileSAM
+SAM prompt decoder, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
+Source: https://github.com/facebookresearch/segment-anything
+ONNX conversion by Viet Anh Nguyen: https://huggingface.co/vietanhdev/segment-anything-onnx-models (mobile_sam_20230629.zip).
+Layka changed the decoder to return three native mask logits and IoU scores.
+Both ONNX graphs store large weights in INT8 with per-channel dequantization.
+See Apache-2.0.txt.
+
+ViTMatte Small Distinctions-646, Copyright (c) 2023 Hust Vision Lab.
+Source and model card (Apache-2.0)
+https://huggingface.co/hustvl/vitmatte-small-distinctions-646/tree/6a0e75d7214b01f4d1163ede0f15b23afbbd480b
+Model weights clarification by the authors (MIT)
+https://github.com/hustvl/ViTMatte/issues/9#issuecomment-1636223809
+Layka exported the original HUST checkpoint to ONNX using Hugging Face
+Transformers and stored large floating-point weights in FP16 with FP32 casts.
+See ViTMatte-MIT.txt and Apache-2.0.txt. No training images are distributed.
+
+SHA-256
+172ddd5320be132dd2081fc516d43d398b004607c0a89f64b59f2b34ddde3a32  mobile-sam-encoder-int8.onnx
+f3e64817237ed8b7018e7240dda0ca08d904e55b57920712c07021983dd15880  mobile-sam-decoder-int8.onnx
+fc815b104a3df608a4bb7aee742537969b699c0f9d4fe356b732a44cdc50490e  vitmatte-small-d646.onnx

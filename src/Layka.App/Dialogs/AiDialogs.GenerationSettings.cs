@@ -100,6 +100,9 @@ public static partial class AiDialogs
         var background = GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
             gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var rows = new List<(string, Control)>();
+        var creativity = Math.Clamp(profile.KandinskyCreativity, 0, 8);
+        if (engine?.Id == KandinskySr.Id && task == AiTaskKind.Upscale)
+            rows.Add(("Creativity", Ui.Combo(Enumerable.Range(0, 9), creativity, i => i.ToString(), i => creativity = i, double.NaN)));
         var sections = Ui.Column(0);
         var extraRows = new List<(string, Control)>();
 
@@ -208,7 +211,7 @@ public static partial class AiDialogs
 
         read = () => profile with
         {
-            Scene = scene.Normalized(), Megapixels = mp, OriginalSize = original, ApiQuality = quality,
+            KandinskyCreativity = creativity, Scene = scene.Normalized(), Megapixels = mp, OriginalSize = original, ApiQuality = quality,
             NanoBananaThinkingLevel = thinking, NanoBananaMaskMode = maskMode, LorasEnabled = enabled,
             IdeogramMagicPrompt = magicPrompt,
             NanoBananaBackground = background, GeminiWebSearch = webSearch, GeminiImageSearch = imageSearch,

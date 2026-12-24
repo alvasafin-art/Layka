@@ -9,7 +9,7 @@ dotnet build Layka.slnx
 dotnet test Layka.slnx --no-build -m:1
 ```
 
-Для тестов выбора используйте закреплённые модели и MediaPipe из шагов `Fetch ...` в CI. Целевой набор включает `DirectApiSetupTests`, `DirectApiProviderContractTests`, `DirectImageEditTests`, `GeminiImageTests`, `ImageConnectionTests` и сценарии первого запуска.
+Для тестов выбора используйте закреплённые модели из шагов `Fetch ...` в CI. Целевой набор включает `DirectApiSetupTests`, `DirectApiProviderContractTests`, `DirectImageEditTests`, `GeminiImageTests`, `ImageConnectionTests` и сценарии первого запуска.
 
 | Проверка | Ожидаемый результат |
 | --- | --- |

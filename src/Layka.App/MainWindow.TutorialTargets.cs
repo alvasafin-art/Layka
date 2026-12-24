@@ -119,21 +119,30 @@ public sealed partial class MainWindow
         }
         void Compare() => ButtonAt("CompareAiVariants", T("Удерживайте «Сравнить», чтобы увидеть исходник.", "Hold Compare to view the original."));
         void ApplyEffect() => ButtonAt("DepthApply", T("Нажмите «Применить».", "Click Apply."));
+        void RegionsTool()
+        {
+            if (lessonFlyout is { IsOpen: true } menu &&
+                menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Header, Locale.T("Regions"))) is { } item)
+                At(item, T("Выберите «Области».", "Choose Regions."));
+            else if (GuideControl("AiRegions") == null && aiComposer.IsVisible)
+                Ai("AiOperationChoice", T("Откройте меню и выберите «Области».", "Open the menu and choose Regions."));
+            else Ai("AiRegions");
+        }
         void PhotoRegions()
         {
             int index = step - 1;
             var zones = doc.PromptRegions;
-            if (canvasRegionEditor != null || dockRegionEditor != null)
+            if (zones.Count > index && (canvasRegionEditor?.Value ?? dockRegionEditor?.Value)?.Number == zones[index].Number)
             {
                 var prompt = LessonEdits.Boxes[index].Prompt;
                 At(canvasRegionEditor?.Input ?? dockRegionEditor?.Input,
-                    T($"Запрос для этой рамки — «{prompt}». Нажмите Enter.", $"The box prompt is «{prompt}». Press Enter."));
+                    T($"Укажите «{prompt}». Запрос сохранится автоматически.", $"Enter «{prompt}». The prompt saves automatically."));
             }
             else if (zones.Count > index && !run.Matches(zones[index].Bounds, LessonEdits.Boxes[index].Bounds))
                 CanvasAt(LessonEdits.Boxes[index].Bounds, T("Подгоните рамку к подсвеченной области за угловые маркеры.", "Drag the handles to match the highlighted area."));
             else if (zones.Count > index)
                 ButtonAt("RegionPrompt" + step, T($"Укажите «{LessonEdits.Boxes[index].Prompt}».", $"Enter «{LessonEdits.Boxes[index].Prompt}»."));
-            else if (editor.Tool != Tool.PromptRegion) Ai("AiPromptBoxes", T("Вернитесь к инструменту «Области».", "Return to Regions."));
+            else if (editor.Tool != Tool.PromptRegion) RegionsTool();
             else CanvasAt(LessonEdits.Boxes[index].Bounds);
         }
         void PixelComparison()
@@ -202,16 +211,13 @@ public sealed partial class MainWindow
                 if (!run.Switched) ButtonAt("AiVariant1", T("Посмотрите второй вариант вазы.", "View the second vase."));
                 else Compare();
                 break;
-            case ("02в", 0): Ai("AiRegions"); break;
+            case ("02в", 0): RegionsTool(); break;
             case ("02в", 1 or 2): PhotoRegions(); break;
-            case ("02в", 3) when editor.Tool == Tool.PromptRegion:
-                Ai("AiPromptBoxes", T("Завершите разметку повторным нажатием.", "Click Regions again to finish drawing.")); break;
             case ("02б", 1): case ("02в", 3) when !run.Aligned:
                 Ai("AiPixelAlignment", T("Включите Pixel Perfect, чтобы сохранить окружение.", "Enable Pixel Perfect to preserve the surroundings.")); break;
             case ("02б", 2): case ("09", 2): case ("02в", 3):
                 Ai("AiRun", T("Нажмите «Изменить».", "Click Edit.")); break;
-            case ("02в", 4): ButtonAt("ToggleAllPromptRegions"); break;
-            case ("02в", 5): case ("02б", 3): PixelComparison(); break;
+            case ("02в", 4 or 5): case ("02б", 3): PixelComparison(); break;
             case ("08", 1):
                 if (editor.AiVariantGroup == null) Ai("AiRemove", T(
                     "Нажмите «Удалить».\n\nМожно и без выделения. Сразу выберите «Удалить» на панели ИИ и закрасьте объект кистью.",

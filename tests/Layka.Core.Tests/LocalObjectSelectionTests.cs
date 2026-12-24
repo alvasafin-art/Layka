@@ -9,39 +9,25 @@ namespace Layka.Core.Tests;
 public class LocalObjectSelectionTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Overlapping_predictions_prefer_the_complete_crop_and_dispose_both_inputs(bool clipped)
+    [InlineData(.9f, .9f, .2f, 0)]
+    [InlineData(.1f, .9f, .2f, 1)]
+    [InlineData(.1f, .2f, .9f, 2)]
+    public void MobileSam_uses_only_the_highest_predicted_IoU(float a, float b, float c, int expected)
     {
-        using var source = Pixels.NewColor(600, 450);
-        SKBitmap? full = null, local = null;
-        SKBitmap Predict(SKBitmap image, SKPointI? point, SKRectI? box, CancellationToken token)
-        {
-            if (image == source)
-                return full = SelectionMask.FromRect(600, 450, new(50, 20, 500, 350));
-            return local = clipped ? SelectionMask.All(image.Width, image.Height)
-                : SelectionMask.FromRect(image.Width, image.Height, new(94, 95, 107, 105));
-        }
-        using var result = LocalObjectSelection.FindInstance(source, new(400, 180), Predict, default, out var area, overlap: true);
-        Assert.NotNull(result);
-        Assert.NotNull(local);
-        Assert.NotNull(full);
-        Assert.Equal(IntPtr.Zero, local.Handle);
-        Assert.Equal(IntPtr.Zero, full.Handle);
-        using var placed = PromptSegmentation.Place(result, area, source.Info.Rect);
-        Assert.Equal(clipped ? new SKRectI(50, 20, 500, 350) : new SKRectI(394, 175, 407, 185), SelectionMask.Bounds(placed));
+        const int area = 256 * 256;
+        var masks = new float[3 * area];
+        for (int i = 0; i < 3; i++) masks[i * area] = i;
+        var result = PromptSegmentation.SelectMobileMask(new(masks, [1, 3, 256, 256]), new([a, b, c], [1, 3]));
+        Assert.Equal(area, result.Length);
+        Assert.Equal((float)expected, result[0]);
     }
 
     [Fact]
-    public void Unused_full_frame_failure_does_not_override_a_valid_detail()
+    public void MobileSam_rejects_nonfinite_or_single_predictions()
     {
-        using var source = Pixels.NewColor(600, 450);
-        SKBitmap Predict(SKBitmap image, SKPointI? point, SKRectI? box, CancellationToken token) =>
-            image == source ? throw new InvalidOperationException("Unused fallback")
-                : SelectionMask.FromRect(image.Width, image.Height, new(90, 90, 110, 110));
-        using var result = LocalObjectSelection.FindInstance(source, new(400, 180), Predict, default, out _, overlap: true);
-        Assert.NotNull(result);
-        Assert.Equal(255, result.GetPixel(100, 100).Alpha);
+        ModelRunner.Output masks = new(new float[3 * 256 * 256], [1, 3, 256, 256]);
+        Assert.Throws<InvalidDataException>(() => PromptSegmentation.SelectMobileMask(masks, new([1, float.NaN, 0], [1, 3])));
+        Assert.Throws<InvalidDataException>(() => PromptSegmentation.SelectMobileMask(masks, new([1], [1, 1])));
     }
 
     [Fact]
@@ -88,55 +74,6 @@ public class LocalObjectSelectionTests
         Assert.Equal(0, instance.GetPixel(40, 65).Alpha);
         Assert.Equal(0, instance.GetPixel(73, 35).Alpha);
         Assert.Equal(before, mask.Bytes);
-    }
-
-    [Theory]
-    [InlineData(430, 300)]
-    [InlineData(6, 180)]
-    public void Small_target_uses_the_local_grid_and_returns_to_the_clicked_document_pixel(int x, int y)
-    {
-        using var source = Pixels.NewColor(600, 450);
-        var calls = 0;
-        SKBitmap Predict(SKBitmap image, SKPointI? point, SKRectI? box, CancellationToken token)
-        {
-            calls++;
-            Assert.Null(box);
-            Assert.True(image.Width < source.Width);
-            var p = point!.Value;
-            return SelectionMask.FromRect(image.Width, image.Height, new(p.X - 6, p.Y - 4, p.X + 7, p.Y + 5));
-        }
-        using var result = LocalObjectSelection.FindInstance(source, new(x, y), Predict, default, out var area);
-        Assert.NotNull(result);
-        using var placed = PromptSegmentation.Place(result, area, source.Info.Rect);
-        Assert.Equal(new SKRectI(x - 6, y - 4, x + 7, y + 5), SelectionMask.Bounds(placed));
-        Assert.Equal(1, calls);
-    }
-
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public void Clipped_or_missed_local_prediction_retries_once_and_never_accepts_an_unrelated_mask(bool clipped, bool found)
-    {
-        using var source = Pixels.NewColor(600, 450);
-        var click = new SKPointI(400, 180);
-        var calls = 0;
-        SKBitmap Predict(SKBitmap image, SKPointI? point, SKRectI? box, CancellationToken token)
-        {
-            calls++;
-            if (calls == 1 && clipped) return SelectionMask.All(image.Width, image.Height);
-            if (calls == 2 && found)
-            {
-                Assert.Equal(click, point);
-                return SelectionMask.FromRect(image.Width, image.Height, new(50, 20, 500, 350));
-            }
-            return SelectionMask.FromRect(image.Width, image.Height, new(10, 10, 40, 40));
-        }
-        using var result = LocalObjectSelection.FindInstance(source, click, Predict, default, out var area);
-        Assert.Equal(2, calls);
-        Assert.Equal(source.Info.Rect, area);
-        if (found) Assert.Equal(255, result!.GetPixel(click.X, click.Y).Alpha);
-        else Assert.Null(result);
     }
 
     [Fact]

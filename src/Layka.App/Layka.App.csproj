@@ -46,6 +46,7 @@
     <PackageReference Include="Jint" Version="4.9.2" />
     <PackageReference Include="Velopack" Version="1.2.161" />
     <AvaloniaResource Include="Assets/**" />
+    <AvaloniaResource Include="../../packaging/icons/layka.ico" Link="Assets/layka.ico" />
     <AvaloniaResource Include="../../packaging/layka-wordmark.svg" Link="Assets/layka-wordmark.svg" />
     <Content Include="../../docs/onboarding/materials/*.lk;../../docs/onboarding/materials/*.jpg;../../docs/onboarding/materials/*.png;../../docs/onboarding/materials/*.webp"
              Exclude="../../docs/onboarding/materials/01-crunch.lk;../../docs/onboarding/materials/05-market.lk;../../docs/onboarding/materials/04-recording.lk;../../docs/onboarding/materials/04-cover.png;../../docs/onboarding/materials/04-knit.jpg;../../docs/onboarding/materials/11-recording.lk;../../docs/onboarding/materials/10-recording.lk;../../docs/onboarding/materials/05-start.lk;../../docs/onboarding/materials/01-apple.png;../../docs/onboarding/materials/04-kid.png;../../docs/onboarding/materials/10-table.png" Link="tutorial/%(Filename)%(Extension)"

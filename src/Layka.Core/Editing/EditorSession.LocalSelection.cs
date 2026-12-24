@@ -15,17 +15,16 @@ public sealed partial class EditorSession
     public async Task<bool> RemoveBackgroundAsync(CancellationToken cancellation = default, Func<bool>? canApply = null)
     {
         if (!CanRemoveBackground || ActiveLayer is not { Pixels: { } source } layer) return false;
-        if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
-            throw new InvalidOperationException("Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.");
+        BackgroundMatting.RequireModels();
         var revision = Revision;
         var history = History.CurrentId;
         var removal = await Task.Run(() =>
         {
-            var grid = LocalSelectionGeometry.PredictForegroundGrid(source, LocalSelectionModels.Openings, cancellation);
+            var grid = LocalSelectionRuntime.MatteGrid(source, cancellation);
             try
             {
-                using var alpha = LocalSelectionGeometry.ScaleForeground(grid, source);
-                return (Pixels: ApplyForegroundAlpha(source, alpha), Grid: grid);
+                using var alpha = BackgroundMatting.Refine(source, grid, cancellation);
+                return (Pixels: CutoutColors.Apply(source, alpha, cancellation), Grid: grid);
             }
             catch { grid.Dispose(); throw; }
         }, cancellation);
@@ -67,6 +66,19 @@ public sealed partial class EditorSession
             canvas.DrawBitmap(alpha, 0, 0, paint);
         Pixels.Invalidate(cutout);
         return cutout;
+    }
+
+    // Selection/history snapshots share immutable coverage planes. A weak key carries
+    // cutout intent through undo/redo without retaining old document-sized masks.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, object> foregroundSelections = new();
+    public bool HasForegroundSelection => Selection is { } mask && foregroundSelections.TryGetValue(mask, out _);
+
+    private void SelectForeground(SKBitmap mask, SelectionMode mode, string name)
+    {
+        var combined = SelectionMask.Combine(Selection, mask, mode);
+        if (combined != null) foregroundSelections.GetOrCreateValue(combined);
+        if (combined != mask && Selection != mask) mask.Dispose();
+        SetSelection(name, combined);
     }
 
     public async Task<bool?> SelectLocalObjectAsync(SKPointI? point, SKRectI? box, ObjectSelectionProfile profile,

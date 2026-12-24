@@ -191,7 +191,9 @@ public sealed class EditorWorkflowUiTests
                 for (int x = (int)topLeft.X; x < (int)bottomRight.X; x++)
                     Assert.Equal(before.GetPixel(x, y), after.GetPixel(x, y));
 
-            await Task.Delay(550, TestContext.Current.CancellationToken);
+            // Wait past the first-use hint delay. The second double-click must still reach the artwork.
+            await Task.Delay(1150, TestContext.Current.CancellationToken);
+            Pump();
             Click(w, titlePoint); Click(w, titlePoint);
             Assert.Equal(title.Id, s.ActiveLayer?.Id);
             s.SelectLayer(first.Id);

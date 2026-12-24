@@ -39,7 +39,9 @@ internal static class WideBandDepthCoverage
             if (box.Width >= 2 && box.Height >= 2 && LocalSelectionRuntime.CanSelect)
                 return LocalSelectionRuntime.Segment(image, null, box, cancellation);
         }
-        return ModelRunner.CanRun(SubjectModels.U2NetP) ? SubjectMatting.Matte(image, SubjectModels.U2NetP, cancellation) : null;
+        // With no usable box, use the same whole-image prior as Remove Background.
+        // The depth trimap supplies its own edge refinement.
+        return LocalSelectionRuntime.CanMatte ? LocalSelectionRuntime.Matte(image, cancellation) : null;
     }
 
 }

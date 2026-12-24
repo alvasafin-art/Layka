@@ -46,6 +46,58 @@ public class GenerationDockTests
         return window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiComposer" && b.IsEffectivelyVisible);
     }
 
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1280, "машину и собаку")]
+    [InlineData("en", EditorTheme.LightNeutral, 940, "car and the dog")]
+    public void Decomposition_opens_an_optional_prompt_with_a_visible_example(string language, EditorTheme theme, int width, string example)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var old = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = 840 };
+        try
+        {
+            window.ApplyWorkspace(MainWindow.BuiltinLayout(MainWindow.DefaultPreset));
+            window.Settings.Theme = theme;
+            app.ApplyTheme(theme);
+            window.Settings.ShowToolTipsOnFirstUse = false;
+            window.Show();
+            window.AddSession(EditorSession.NewCanvas(500, 350, SKColors.White));
+            window.AiTasks.ApiKey = () => "test-only";
+            window.AiTasks.SetConnectedForTests(new ComfyServerCapabilities
+                { NodeTypes = ["LoadImage", "SaveImage", NanoBanana.Node3, PartnerNodes.NanoBananaSvg, "SaveSVGNode"] });
+            Pump();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiMoreTools");
+            var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+            var split = Assert.Single(menu.Items.OfType<MenuItem>(), i => Equals(i.Header, Locale.T("Decompose into layers")));
+            var point = split.TranslatePoint(new Point(split.Bounds.Width / 2, split.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Pump();
+            Assert.Empty(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+            var field = Assert.Single(window.GetVisualDescendants().OfType<AiPromptField>(), f => f.IsEffectivelyVisible);
+            field.Focus();
+            Pump();
+            var hint = Assert.Single(field.GetVisualDescendants().OfType<TextBlock>(), t => t.Name == "AiPromptPlaceholder");
+            Assert.True(field.IsFocused);
+            Assert.True(hint.IsEffectivelyVisible);
+            Assert.Contains(example, hint.Text);
+            Assert.True(string.IsNullOrEmpty(field.Text));
+            Assert.True(Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiRun" && b.IsEffectivelyVisible).IsEffectivelyEnabled);
+            Assert.True(Screenshots.Save(window, "decompose-example-" + language));
+            field.Text = "One layer for each balloon";
+            Pump();
+            Assert.False(hint.IsVisible);
+            field.Text = "";
+            Pump();
+            Assert.True(hint.IsVisible);
+            Assert.Null(window.AiTasks.Operation);
+        }
+        finally { window.Close(); Locale.Language = old.Language; app.ApplyTheme(old.CurrentTheme); }
+    }
+
     [AvaloniaFact]
     public void The_last_AI_panel_interaction_routes_paste_and_hides_the_empty_prompt_hint()
     {
@@ -1118,6 +1170,15 @@ public class GenerationDockTests
             Assert.Equal(2, session.Document.PromptRegions.Count);
             ClickButton("ToggleAllPromptRegions");
             Assert.Equal(outer.Ink.Color, RegionPixel("ai-regions-visible"));
+            var savedRegions = session.Document.PromptRegions.ToArray();
+            window.SelectTool(Tool.Brush);
+            Pump();
+            Assert.Equal(SKColors.White, RegionPixel("ai-regions-brush"));
+            Assert.False(dock.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ToggleAllPromptRegions").IsVisible);
+            window.SelectTool(Tool.PromptRegion);
+            Pump();
+            Assert.Equal(outer.Ink.Color, RegionPixel("ai-regions-return"));
+            Assert.Equal(savedRegions, session.Document.PromptRegions);
             session.ChangePromptRegion(session.Document.PromptRegions[0] with { Enabled = false });
             Assert.Equal(SKColors.White, RegionPixel("ai-region-disabled"));
             ClickButton("DeleteAllPromptRegions");
@@ -1516,7 +1577,10 @@ public class GenerationDockTests
             InspectMenu("operations");
             Screenshots.Save(window, $"ai-prompt-{width}");
             Assert.Equal(origin, window.Canvas.ToScreen(default));
-            Click("AiPromptBoxes");
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiPromptBoxes");
+            if (labels || !window.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "AiRegions" && b.IsEffectivelyVisible))
+                Click("CollapseAiPrompt");
+            Click("AiRegions");
             Assert.Equal(Tool.PromptRegion, session.Tool);
             var region = session.AddPromptRegion(new(106, 6, 350, 172))!;
             Pump();
@@ -1525,19 +1589,54 @@ public class GenerationDockTests
             var other = session.AddPromptRegion(new(330, 138, 413, 233))!;
             session.ChangePromptRegion(other with { Prompt = "Ручка чашки" });
             Pump();
-            Assert.True(Find("AiRegionsDone").TranslatePoint(default, window)!.Value.X > window.Bounds.Width / 2);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiRegionsDone");
             Assert.True(Find("AiRun").IsEnabled);
             Click("RegionPrompt1");
+            var field = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), b => b.Name == "RegionPromptInput" && b.IsEffectivelyVisible);
+            var history = session.History.CurrentId;
+            field.Text = "";
+            Pump();
+            Assert.False(Find("AiRun").IsEnabled);
+            field.Text = "Фильтр из белой бумаги";
+            Pump();
+            Assert.True(Find("AiRun").IsEnabled);
+            Assert.Equal(history, session.History.CurrentId);
             var x = Find("ToggleAllPromptRegions").TranslatePoint(default, window)!.Value.X;
             Assert.Equal(x, Find("RegionEye1").TranslatePoint(default, window)!.Value.X, 1);
             Assert.Equal(x, Find("RegionEye2").TranslatePoint(default, window)!.Value.X, 1);
             Screenshots.Save(window, $"ai-regions-{width}");
-            Click("AiRegionsDone");
-            Assert.Equal(Tool.Move, session.Tool);
             Click("AiToolsToggle");
+            Assert.Equal(Tool.Move, session.Tool);
+            Assert.Equal("Фильтр из белой бумаги", session.Document.PromptRegions[0].Prompt);
             Assert.False(prompt.IsEffectivelyVisible);
+            if (width == 1280) Assert.True(Screenshots.Save(window, "ai-regions-inactive-1280"));
             Click("AiToolsToggle");
             Assert.True(prompt.IsEffectivelyVisible);
+            bool VisibleRegions() => window.GetVisualDescendants().OfType<Button>()
+                .Any(b => b.Name is "RegionPrompt1" or "RegionPrompt2" && b.IsEffectivelyVisible);
+            Assert.False(VisibleRegions());
+            if (width == 1280)
+            {
+                Click("AiRegions");
+                Click("AiRegions");
+                Assert.Equal(Tool.PromptRegion, session.Tool);
+                Click("RegionPrompt2");
+                var second = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(),
+                    b => b.Name == "RegionPromptInput" && b.IsEffectivelyVisible);
+                second.Text = "Красная ручка";
+                window.SelectTool(Tool.Brush);
+                Pump();
+                Assert.False(VisibleRegions());
+                Assert.True(prompt.IsEffectivelyVisible);
+                Assert.True(Screenshots.Save(window, "ai-regions-brush-1280"));
+                Click("AiRegions");
+                Assert.True(Find("RegionPrompt1").IsEffectivelyVisible);
+                Assert.True(Find("RegionPrompt2").IsEffectivelyVisible);
+                Assert.Equal(["Фильтр из белой бумаги", "Красная ручка"], session.Document.PromptRegions.Select(r => r.Prompt));
+                window.SelectTool(Tool.Move);
+                Pump();
+                Assert.False(VisibleRegions());
+            }
             window.ApplyEditorArrangement(null, AiPanelPlacement.Sidebar);
             Pump();
             Assert.Equal("Mori", prompt.Text);
@@ -1738,6 +1837,73 @@ public class GenerationDockTests
             Assert.Equal(manual, (window.Canvas.Zoom, window.Canvas.ToScreen(default)));
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Toolbar_launch_includes_the_focused_region_without_confirmation(bool keyboard)
+    {
+        var server = new PartnerImageTests.Connection
+        {
+            Server = PartnerImageTests.Capabilities("gpt-image-2.5-sunburst")
+        };
+        var window = new MainWindow(null, _ => server) { Width = 1440, Height = 940 };
+        window.Settings.ShowToolTipsOnFirstUse = false;
+        window.Settings.AiToolbarLabels = false;
+        window.Settings.ComfyServerUrl = server.Address.ToString();
+        window.Settings.ComfyAdditionalPromptEnabled = false;
+        window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = "chatgpt-image-2.5";
+        window.AiTasks.ApiKey = () => "test-only";
+        var session = EditorSession.NewCanvas(600, 400, SKColors.White);
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            window.AiTasks.SetConnectedForTests(server.Server);
+            Pump();
+            window.Canvas.Fit();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiRegions");
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
+            window.MouseDown(At(90, 40), MouseButton.Left);
+            window.MouseMove(At(280, 120), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(At(280, 120), MouseButton.Left);
+            Pump();
+            var field = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(),
+                b => b.Name == "RegionPromptInput" && b.IsEffectivelyVisible);
+            var run = Assert.Single(window.GetVisualDescendants().OfType<Button>(),
+                b => b.Name == "AiRun" && b.IsEffectivelyVisible);
+            Assert.False(run.IsEffectivelyEnabled);
+            var key = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.B };
+            field.RaiseEvent(key);
+            Assert.False(key.Handled);
+            field.Text = "Blue mug";
+            Pump();
+            Assert.True(field.IsFocused);
+            Assert.True(run.IsEffectivelyEnabled);
+            if (keyboard) window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.Control);
+            else
+            {
+                var point = run.TranslatePoint(new Point(8, 8), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+            }
+            Pump();
+            var cutoff = DateTime.UtcNow.AddSeconds(15);
+            while (window.AiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running && DateTime.UtcNow < cutoff)
+            { await Task.Delay(10, TestContext.Current.CancellationToken); Pump(); }
+            Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
+            Assert.Contains("Blue mug", Assert.Single(server.Graphs)["gpt"]!["inputs"]!["prompt"]!.GetValue<string>());
+            Assert.Equal("Blue mug", Assert.Single(session.Document.PromptRegions).Prompt);
+            Assert.Equal(Tool.Move, session.Tool);
+        }
+        finally
+        {
+            session.MarkSaved("regions.lk", session.History.CurrentId);
+            window.Close();
+        }
     }
 
     [AvaloniaFact]
@@ -2158,7 +2324,7 @@ public class GenerationDockTests
             ConnectFixture(window);
             window.Settings.ShowToolTipsOnFirstUse = false;
             OpenEditPrompt(window);
-            ClickToolbar(window, "AiPromptBoxes");
+            ClickToolbar(window, "AiRegions");
             var box = editor.AddPromptRegion(new(30 * photo.Width / 100, 35 * photo.Height / 100, 72 * photo.Width / 100, 89 * photo.Height / 100))!;
             editor.ChangePromptRegion(box with { Prompt = "lamb" });
             window.Canvas.ZoomTo(1030d / photo.Height);

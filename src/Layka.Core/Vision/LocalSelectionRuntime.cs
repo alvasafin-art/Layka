@@ -7,92 +7,41 @@ namespace Layka.Vision;
 public static class LocalSelectionRuntime
 {
     private static readonly SemaphoreSlim mattingGate = new(1, 1);
-    // Each native handle owns one active image. Never share a handle across
-    // concurrent calls or let a moving crop evict the document image.
-    private static readonly Worker document = new(), detail = new();
-    // Two simultaneous encoders need several hundred additional MiB.
-    internal static bool CanOverlap { get; } = Environment.ProcessorCount >= 4 &&
-        GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 8L * 1024 * 1024 * 1024;
-
-    private sealed class Worker
-    {
-        private readonly SemaphoreSlim gate = new(1, 1);
-        private MediaPipeSelection? segmenter;
-        private (string Path, long Length, DateTime Updated) loadedModel;
-
-        internal SKBitmap Predict(SKBitmap input, int width, int height, SKPointI? point, SKRectI? box, CancellationToken token)
-        {
-            gate.Wait(token);
-            try
-            {
-                var file = RequireMagicTouch();
-                var stamp = (file.FullName, file.Length, file.LastWriteTimeUtc);
-                if (segmenter == null || loadedModel != stamp)
-                {
-                    if (!LocalSelectionModels.MagicTouch.Verify())
-                        throw new InvalidDataException("MagicTouch V2 INT8 failed its checksum. Reinstall it in AI Settings → Models.");
-                    token.ThrowIfCancellationRequested();
-                    var replacement = new MediaPipeSelection(file.FullName);
-                    segmenter?.Dispose();
-                    segmenter = replacement;
-                    loadedModel = stamp;
-                }
-                return segmenter.Segment(input, width, height, point, box, token);
-            }
-            finally { gate.Release(); }
-        }
-
-        internal void Release()
-        {
-            gate.Wait();
-            try { segmenter?.Dispose(); segmenter = null; }
-            finally { gate.Release(); }
-        }
-    }
+    private static readonly SemaphoreSlim selectionGate = new(1, 1);
+    private static ImageEmbedding? lastImage;
 
     // The optional Linux GPU worker still uses Python. These models use native ONNX Runtime instead.
     internal static bool PreferNativeGpu => OperatingSystem.IsWindows() && ModelRunner.PreferGpu;
 
     public static string? MattingDevice => CanMatte ? ModelRunner.DeviceFor(LocalSelectionModels.Matting, PreferNativeGpu) : null;
-    public static bool SelectionRuntimeAvailable => MediaPipeSelection.IsAvailable;
-    public static bool CanSelect => SelectionRuntimeAvailable && LocalSelectionModels.MagicTouch.IsInstalled;
+    public static bool SelectionRuntimeAvailable => ModelRunner.IsAvailable;
+    public static bool CanSelect => LocalSelectionModels.Selection.All(ModelRunner.CanRun);
     public static bool CanMatte => ModelRunner.CanRun(LocalSelectionModels.Matting);
+    public static string? SelectionDevice => CanSelect ? ModelRunner.DeviceFor(PromptModels.MobileSam.Encoder, PreferNativeGpu) : null;
+    public static string? DetailDevice => ModelRunner.CanRun(LocalSelectionModels.Detail)
+        ? ModelRunner.DeviceFor(LocalSelectionModels.Detail, PreferNativeGpu) : null;
 
-    internal static FileInfo RequireMagicTouch()
+    internal static void RequireSelection()
     {
-        if (!MediaPipeSelection.IsAvailable)
-            throw new InvalidOperationException("The MediaPipe library is missing or could not load.");
-        var file = new FileInfo(LocalSelectionModels.MagicTouch.Path);
-        if (!file.Exists || file.Length != LocalSelectionModels.MagicTouch.Bytes)
-            throw new InvalidOperationException("Install MagicTouch V2 INT8 in AI Settings → Models.");
-        return file;
+        if (!CanSelect)
+            throw new InvalidOperationException("Install MobileSAM INT8 and ViTMatte Small D646 in AI Settings → Models.");
     }
 
-    internal static SKBitmap Segment(SKBitmap source, SKPointI? point, SKRectI? box, CancellationToken cancellation, bool crop = false)
+    internal static SKBitmap Segment(SKBitmap source, SKPointI? point, SKRectI? box, CancellationToken cancellation)
     {
-        var scale = Math.Min(1.0, 1200.0 / Math.Max(source.Width, source.Height));
-        var width = Math.Max(1, (int)Math.Round(source.Width * scale));
-        var height = Math.Max(1, (int)Math.Round(source.Height * scale));
-        using var display = Pixels.IsSrgb8(source) ? null : Pixels.DisplayCopy(source);
-        using var input = width == source.Width && height == source.Height ? null : Pixels.NewColor(width, height);
-        if (input != null)
+        RequireSelection();
+        selectionGate.Wait(cancellation);
+        try
         {
-            using var canvas = new SKCanvas(input);
-            canvas.DrawImage(Pixels.ImageOf(display ?? source), SKRect.Create(width, height), new SKSamplingOptions(SKFilterMode.Linear));
+            var model = PromptModels.MobileSam;
+            using var display = Pixels.IsSrgb8(source) ? null : Pixels.DisplayCopy(source);
+            var image = display ?? source;
+            var embedding = PromptSegmentation.Encode(image, model, lastImage, cancellation);
+            lastImage = embedding;
+            return PromptSegmentation.Decode(embedding, model, image.Width, image.Height,
+                point is { } hit ? new SKPoint(hit.X, hit.Y) : null, box, cancellation);
         }
-
-        // Normalize against the original bounds so resizing cannot move the prompt.
-        var modelInput = input ?? display ?? source;
-        var worker = crop && CanOverlap ? detail : document;
-        var reduced = worker.Predict(modelInput, source.Width, source.Height, point, box, cancellation);
-        if (input == null) return reduced;
-        using (reduced)
-        {
-            var result = Pixels.NewMask(source.Width, source.Height);
-            using var canvas = new SKCanvas(result);
-            canvas.DrawImage(Pixels.ImageOf(reduced), SKRect.Create(result.Width, result.Height), new SKSamplingOptions(SKFilterMode.Nearest));
-            return result;
-        }
+        finally { selectionGate.Release(); }
     }
 
     internal static SKBitmap Matte(SKBitmap image, CancellationToken cancellation)
@@ -110,8 +59,7 @@ public static class LocalSelectionRuntime
 
     public static void Shutdown()
     {
-        document.Release();
-        detail.Release();
+        Interlocked.Exchange(ref lastImage, null);
         ObjectEdgeRefinement.ClearCache();
     }
 }

@@ -10,30 +10,6 @@ namespace Layka.Core.Tests;
 
 public class PreciseObjectSelectionTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Bright_fine_gaps_must_connect_to_the_exterior(bool open)
-    {
-        using var image = Pixels.NewColor(160, 110);
-        using var matte = SelectionMask.FromRect(160, 110, new(24, 30, 110, 83));
-        var pixels = new PixelBuffer(image);
-        for (int y = 0; y < image.Height; y++)
-            for (int x = 0; x < image.Width; x++)
-            {
-                var background = new PixelValue(.91f + .05f * x / image.Width, .74f, .54f, 1);
-                bool inMatte = x is >= 24 and < 110 && y is >= 30 and < 83;
-                bool stripe = x < 31 || y is < 34 or >= 78 || (y - 34) % 6 < 2 || !open && x >= 104;
-                pixels.Write(x, y, inMatte && stripe ? new(.24f, .29f, .14f, 1) : background);
-            }
-
-        FineStrandGaps.Refine(image, matte, default);
-
-        Assert.Equal(open ? 0 : 255, matte.GetPixel(97, 50).Alpha);
-        Assert.Equal(255, matte.GetPixel(97, 47).Alpha);
-        Assert.Equal(255, matte.GetPixel(28, 50).Alpha);
-    }
-
     [Fact]
     public void Opaque_gaps_between_strands_can_use_local_backdrop_samples_on_a_mixed_background()
     {
@@ -57,25 +33,6 @@ public class PreciseObjectSelectionTests
     }
 
     [Fact]
-    public void A_box_inside_a_small_coloured_photo_limits_matting_to_the_panel()
-    {
-        using var photo = Pixels.NewColor(640, 360);
-        photo.Erase(SKColors.DimGray);
-        var panel = new SKRectI(110, 85, 310, 245);
-        using (var canvas = new SKCanvas(photo))
-        using (var paint = new SKPaint { Color = SKColors.ForestGreen })
-        {
-            canvas.DrawRect(panel, paint);
-            paint.Color = SKColors.Wheat;
-            canvas.DrawCircle(210, 165, 40, paint);
-        }
-        using var panelMask = SelectionMask.FromRect(640, 360, panel);
-        var found = PromptSegmentation.PromptedPanel(photo, panelMask, new(147, 109, 279, 221));
-        Assert.Equal(new SKRectI(111, 86, 309, 244), found);
-        Assert.Null(PromptSegmentation.PromptedPanel(photo, panelMask, panel));
-    }
-
-    [Fact]
     public async Task Small_box_on_large_canvas_selects_only_the_prompted_object_at_its_document_position()
     {
         var session = EditorSession.NewCanvas(1600, 420);
@@ -89,9 +46,6 @@ public class PreciseObjectSelectionTests
         }
         session.AddImageLayer("Two objects", image, new(800, 210), fit: false);
         var box = new SKRectI(1145, 228, 1236, 322);
-        var crop = PromptSegmentation.SearchArea(session.Document.Bounds, box);
-        Assert.NotEqual(session.Document.Bounds, crop);
-        Assert.True(crop.Left < box.Left && crop.Right > box.Right);
         await session.SelectLocalObjectAsync(null, box, ObjectSelectionProfile.Normal, SelectionMode.Replace);
         var selection = Assert.IsType<SKBitmap>(session.Selection);
         Assert.Equal(255, selection.GetPixel(1190, 275).Alpha);
@@ -99,8 +53,6 @@ public class PreciseObjectSelectionTests
         var bounds = SelectionMask.Bounds(selection, 128);
         Assert.InRange(bounds.Width, 80, 87);
         Assert.InRange(bounds.Height, 80, 87);
-        Assert.True(PromptSegmentation.TouchesCrop(new(0, 30, 80, 55), crop, session.Document.Bounds));
-        Assert.False(PromptSegmentation.TouchesCrop(new(10, 30, 80, 55), crop, session.Document.Bounds));
     }
 
     private static EditorSession Scene()

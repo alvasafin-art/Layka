@@ -18,6 +18,18 @@ public class NanoBananaOperationsTests
 {
     private const string Svg = """<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32"><rect x="2" y="2" width="20" height="20" fill="red"/></svg>""";
 
+    [Fact]
+    public void Decomposition_respects_the_requested_subjects_without_a_fixed_layer_count()
+    {
+        var automatic = GeminiImageProfile.DecompositionPrompt("  ");
+        var selected = GeminiImageProfile.DecompositionPrompt("Only the dog.");
+        Assert.Contains("Choose the main foreground objects", automatic);
+        Assert.DoesNotContain("3 to 6", automatic);
+        Assert.DoesNotContain("3 to 6", selected);
+        Assert.Contains("only the background and that object", selected);
+        Assert.EndsWith("Only the dog.", selected);
+    }
+
     [Theory]
     [InlineData(AiTaskKind.GenerateSvg, PartnerNodes.NanoBananaSvg)]
     [InlineData(AiTaskKind.DecomposeImage, NanoBanana.Node3)]
@@ -59,6 +71,7 @@ public class NanoBananaOperationsTests
         else if (task == AiTaskKind.DecomposeImage)
         {
             Assert.Contains("background first", connection.Graph["gpt"]!["inputs"]!["prompt"]!.ToString());
+            Assert.Contains(request.Prompt, connection.Graph["gpt"]!["inputs"]!["prompt"]!.ToString());
             var group = session.Document.Layers.First(layer => layer.Children.Count > 0);
             Assert.Equal(new[] { "Layer 2", "Layer 1", "Background" }, group.Children.Select(layer => layer.Name));
         }

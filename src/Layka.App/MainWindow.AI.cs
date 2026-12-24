@@ -60,7 +60,7 @@ public sealed partial class MainWindow
     {
         if (modelDrafts.TryGetValue(task, out var chosen)) return chosen;
         var route = settings.ImageRouteFor(task);
-        if (route == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection(settings);
+        if (route == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection();
         if (DirectImageGenerator.IsDirect(route))
         {
             var direct = DirectImageGenerator.For(settings, task);
@@ -285,10 +285,10 @@ public sealed partial class MainWindow
         RefreshToolbarAi();
         aiTaskMenuButton.IsVisible = session != null && !ToolbarAiMode;
         shownConnection = aiTasks.ConnectionState;
-        var variants = session?.AiVariantGroup;
+        var variantGroup = session?.AiVariantGroup;
         if (aiVariantStrip.Children.Count != 0) aiVariantStrip.Children.Clear();
-        aiVariantStrip.IsVisible = variants != null && !editorInToolbar;
-        aiFloatingVariants.IsVisible = variants != null && (DockEditorVisible || ShowSelectionPanel && !settings.AiFloatingCollapsed);
+        aiVariantStrip.IsVisible = variantGroup != null && !editorInToolbar;
+        aiFloatingVariants.IsVisible = variantGroup != null && (DockEditorVisible || ShowSelectionPanel && !settings.AiFloatingCollapsed);
         if (aiFloatingVariants.IsVisible && aiFloatingVariants.Content == null)
         {
             aiActionHost.Children.Remove(aiVariantStrip);
@@ -299,14 +299,18 @@ public sealed partial class MainWindow
             aiFloatingVariants.Content = null;
             aiActionHost.Children.Add(aiVariantStrip);
         }
-        if (variants != null && session != null && !editorInToolbar)
+        if (variantGroup != null && session is { } owner && !editorInToolbar)
         {
             if (!Equals(variantDisplay, DisplayProfile)) { variantPreviews.Clear(); variantDisplay = DisplayProfile; }
-            for (var i = 0; i < variants.Children.Count; i++)
+            var variants = variantGroup.AiVariants();
+            for (var i = 0; i < variants.Count; i++)
             {
-                var index = i;
-                var button = Ui.TextButton((i + 1).ToString(), () => session?.SelectAiVariant(variants, index), accent: variants.Children[i].Visible);
-                if (variants.Children[i].Pixels is { } pixels)
+                var variant = variants[i];
+                var button = Ui.TextButton((i + 1).ToString(), () =>
+                {
+                    if (session == owner && owner.AiVariantGroup == variantGroup) owner.SelectAiVariant(variantGroup, variant.Id);
+                }, accent: variant.Visible);
+                if (variant.Pixels is { } pixels)
                     button.Content = new Image { Source = variantPreviews.GetValue(pixels, p => Ui.ToAvaloniaBitmap(p, 54, DisplayProfile)),
                         Width = 30, Height = 22, Stretch = Stretch.Uniform };
                 Locale.Tip(button, $"Variant {i + 1}");
@@ -315,7 +319,7 @@ public sealed partial class MainWindow
                 button.MinWidth = 28; button.IsEnabled = aiTasks.OperationFor(session)?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
                 aiVariantStrip.Children.Add(button);
             }
-            aiVariantStrip.Children.Add(CompareVariants(session, variants.Id));
+            aiVariantStrip.Children.Add(CompareVariants(owner, variantGroup.Id));
         }
 
         RefreshAiProgress();
@@ -594,7 +598,7 @@ public sealed partial class MainWindow
     private ImageModelChoice[] PanelModels(AiTaskKind task, bool includeHidden = false)
     {
         if (!settings.ExternalModelsEnabled)
-            return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection(settings)] : [];
+            return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection()] : [];
         if (!includeHidden && panelModelChoices.TryGetValue(task, out var cached)) return cached;
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
         var selected = ConfiguredPanelChoice(task);
@@ -696,7 +700,7 @@ public sealed partial class MainWindow
         aiReferenceHost.IsVisible = expanded && acceptsReferences && aiReferences.Count > 0;
         aiFloatingPrompt.SetImages(acceptsReferences ? AiImageMentions(task, aiReferences.Count) : []);
         aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale)
-            && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject or AiTaskKind.DecomposeImage);
+            && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject);
         aiPixelAlignment.IsChecked = practice?.Aligned ?? settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
         if (aiEnhance != null) aiEnhance.IsVisible = practice == null && settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
@@ -734,14 +738,18 @@ public sealed partial class MainWindow
         {
             aiEngineCombo.IsEnabled = !busy && aiEngineCombo.ItemCount > 0;
         }
+        // Validate the visible text without adding an undo step for each keystroke.
+        var draft = canvasRegionEditor?.Value ?? dockRegionEditor?.Value;
+        var currentRegions = draft == null ? listedRegions :
+            listedRegions.Select(r => r.Number == draft.Number ? draft : r).ToArray();
         var incomplete = editorInToolbar && RegionPrompt.Supports(task) &&
-            listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt) &&
+            currentRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt) &&
                 !(r.Flux?.Role == FluxRegionRole.Source && RegionRoleEngine() == Flux3Workflow.EngineId));
         var availability = AiAvailability(task);
         var canStart = hasModels && !busy && !incomplete && availability.Available &&
             (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
-            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
-        if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
+            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || currentRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
+        if (editorInToolbar) aiOperationChoice.IsEnabled = !busy;
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var operation = aiTasks.OperationFor(session);
@@ -1285,7 +1293,7 @@ public sealed partial class MainWindow
             ? localFrame || task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject ? aspect : AiDimensions.OriginalGenerationSize(aspect.Width, aspect.Height)
             : AiDimensions.FromMegapixels(profile.Megapixels, aspect.Width, aspect.Height);
         AiPromptResult? options = null;
-        if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale or AiTaskKind.DecomposeImage)
+        if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale)
             options = new(initialPrompt, fallback.Width, fallback.Height, profile.Seed, Variants: runCount);
         else
         {
@@ -1403,6 +1411,7 @@ public sealed partial class MainWindow
                     Variants = Math.Clamp(options.Variants, 1, 3), VariantMode = settings.AiVariantMode,
                     Loras = profile.ActiveLoras(engine),
                     IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
+                    KandinskyCreativity = profile.KandinskyCreativity,
                     UpscaleLayerOnly = profile.UpscaleLayerOnly,
                     UpscaleFactor = profile.UpscaleFactor == 4 ? 4 : 2,
                     Values = values

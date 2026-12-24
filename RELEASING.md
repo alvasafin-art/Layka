@@ -42,7 +42,7 @@ Published 1.0.2 Windows binaries are unsigned. To enable signing, provision a pu
 scripts/publish.sh
 ```
 
-That produces a self-contained build under `dist/`. The package scripts stage the matching native MediaPipe library and license. For a development build with native object selection, run `bash scripts/models/fetch-mediapipe.sh <rid>` before building, using `win-x64`, `win-arm64`, `linux-x64`, or `linux-arm64`. To confirm what version a build thinks it is, open About in the Help menu.
+That produces a self-contained build under `dist/`. Packages include ONNX Runtime and the model license notices. For development and CI, run `bash scripts/models/fetch.sh --selection` and set `LAYKA_MODELS_DIR` to the absolute path of `src/Layka.Core/Models`. To confirm the build version, open About in the Help menu.
 
 ## If the release workflow fails
 

@@ -12,8 +12,8 @@ internal sealed class ObjectEdgeCache
     private readonly record struct ModelState(string Path, DateTime Updated, bool PreferGpu, string? Device);
     private static ModelState CurrentModel()
     {
-        var path = LocalSelectionModels.Matting.Path;
-        return new(path, File.GetLastWriteTimeUtc(path), LocalSelectionRuntime.PreferNativeGpu, LocalSelectionRuntime.MattingDevice);
+        var path = LocalSelectionModels.Detail.Path;
+        return new(path, File.GetLastWriteTimeUtc(path), LocalSelectionRuntime.PreferNativeGpu, LocalSelectionRuntime.DetailDevice);
     }
 
     private sealed record Entry(int Width, int Height, ObjectSelectionProfile Profile, ModelState Model,

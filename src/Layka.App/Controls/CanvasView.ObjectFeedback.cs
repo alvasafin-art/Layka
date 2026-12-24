@@ -128,10 +128,14 @@ public sealed partial class CanvasView
             return;
         }
         var gaps = PreviewingTransform ? gapGuides : drag == Drag.None ? HoverDistances() : [];
-        if (gaps.Length == 0) return;
+        if (gaps.Length != 0) steps.Add(CaptureGapGuides(gaps, view, hair));
+    }
+
+    private Action<SKCanvas> CaptureGapGuides(GapGuide[] gaps, SKMatrix view, float hair)
+    {
         var width = (float)Bounds.Width;
         var height = (float)Bounds.Height;
-        steps.Add(canvas =>
+        return canvas =>
         {
             using var font = new SKFont(SKTypeface.Default, 12);
             using var text = new SKPaint { Color = SKColors.White, IsAntialias = true };
@@ -157,6 +161,6 @@ public sealed partial class CanvasView
                 canvas.DrawLine(b - tick, b + tick, paint);
                 Badge($"{SKPoint.Distance(gap.From, gap.To):0.##}", (a.X + b.X) / 2, (a.Y + b.Y) / 2 - (horizontal ? 28 : 11));
             }
-        });
+        };
     }
 }

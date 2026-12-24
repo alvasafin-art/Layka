@@ -11,7 +11,7 @@ public static class SceneBackgroundSubject
     public static void EnsureAvailable(CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        LocalSelectionRuntime.RequireMagicTouch();
+        LocalSelectionRuntime.RequireSelection();
     }
 
     public static SKBitmap Locate(SceneEditInput input, SKBitmap layout, CancellationToken token = default)
@@ -26,10 +26,10 @@ public static class SceneBackgroundSubject
             Math.Min(layout.Width, (int)Math.Ceiling(bounds.Right + bounds.Width * .4)),
             Math.Min(layout.Height, (int)Math.Ceiling(bounds.Bottom + bounds.Height * .4)));
         using var decoded = LocalSelectionRuntime.Segment(layout, null, box, token);
-        using var matte = LocalSelectionRuntime.CanMatte ? TrimapMatting.Refine(layout, decoded, 8, cancellation: token) : null;
+        using var matte = ObjectEdgeRefinement.Refine(layout, decoded, Editing.ObjectSelectionProfile.Normal, token);
         var original = input.ObjectAlpha;
         var supportThreshold = Math.Max((byte)1, Math.Min((byte)128, input.SupportAlpha));
-        using var anchored = Anchored(matte != null && LocalSelectionGeometry.Agrees(decoded, matte, token) ? matte : decoded,
+        using var anchored = Anchored(LocalSelectionGeometry.Agrees(decoded, matte, token) ? matte : decoded,
             original, supportThreshold, token);
         long area = 0, originalArea = 0, overlap = 0;
         for (var y = 0; y < original.Height; y++)

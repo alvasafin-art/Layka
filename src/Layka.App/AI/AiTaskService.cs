@@ -464,7 +464,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                             CreditsUsed = state.CreditsUsed is { } cost ? (reportedCredits ?? 0) + cost : reportedCredits };
                         StateChanged?.Invoke();
                     });
-                    if (saved == null && engine.Id.StartsWith("seedvr2", StringComparison.Ordinal))
+                    if (saved == null && (engine.Id == KandinskySr.Id || engine.Id.StartsWith("seedvr2", StringComparison.Ordinal)))
                     {
                         if (initialRasterPixels + (long)inputs.SourceImage.Width * inputs.SourceImage.Height * request.Settings.UpscaleFactor * request.Settings.UpscaleFactor > DocumentLimits.DocumentPixelBudget)
                             throw new InvalidOperationException($"Upscale exceeds the document's {DocumentLimits.DocumentBudgetMegapixels} MP budget.");
@@ -646,7 +646,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
     {
         // Document.Clone shares immutable committed pixels. The queued operation owns reference handles.
         var snapshot = new EditorSession(session.Document.Clone());
-        if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { } group && group.Tags.Contains("ai-variants"))
+        if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { HasAiVariants: true } group)
         {
             group.Visible = false;
             snapshot.Document.SetActive(request.VariantSourceLayer);
@@ -767,6 +767,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         }
         else if (request.Task == AiTaskKind.Upscale)
             WorkflowExecution.Upscale(boundGraph, request.Settings.UpscaleFactor, inputs.SourceImage.Width, inputs.SourceImage.Height);
+        if (engine.Id == KandinskySr.Id)
+            KandinskySr.Configure(boundGraph, request.Settings.UpscaleFactor, request.Settings.KandinskyCreativity);
         if (engine.Id.StartsWith("seedvr2", StringComparison.Ordinal))
         {
             boundGraph["upscale"]!["inputs"]!["resize_type.multiplier"] = request.Settings.UpscaleFactor;
@@ -848,7 +850,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 SelectionMask = masked ? mask : null, PreprocessedMask = mask, PreprocessedImage = source, BackgroundMask = mask, AlphaMask = mask,
                 TargetBounds = masked ? new(30, 25, 70, 65) : source.Info.Rect, ExpansionBounds = source.Info.Rect };
             var request = new AiTaskRequest { EngineId = engine.Id, Task = task, AlignMaskedEdits = profile.AlignPixels ?? true, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
-                 UpscaleLayerOnly = profile.UpscaleLayerOnly, UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
+                 KandinskyCreativity = profile.KandinskyCreativity, UpscaleLayerOnly = profile.UpscaleLayerOnly, UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
                  IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,
                   Values = new() { ["apiQuality"] = profile.ApiQuality,
@@ -1018,12 +1020,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
             {
                 editor.Transaction("AI Background Variants", target =>
                 {
-                    var folder = Layer.Group("AI Background Variants"); folder.Tags.Add("ai-variants");
+                    var folder = Layer.Group("AI Background Variants");
                     target.Document.InsertAboveActive(folder);
                     for (var i = 0; i < images.Count; i++)
                     {
                         var variant = Layer.Group($"Background {i + 1}"); variant.Visible = i == 0;
-                        folder.Children.Add(variant); target.Document.SetActive(variant.Id);
+                        folder.AddAiVariant(variant); target.Document.SetActive(variant.Id);
                         Insert(editor, task, mode, [images[i]], targetBounds, inputs, outputIsComposited);
                     }
                     target.Document.SetActive(folder.Id);

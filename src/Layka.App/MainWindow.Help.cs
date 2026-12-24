@@ -92,33 +92,40 @@ public sealed partial class MainWindow
             {
                 var name = source.GetSelfAndVisualAncestors().OfType<Control>().Select(c => c.Name)
                     .FirstOrDefault(n => n is "SceneLightIntensity" or "DepthPick" or "DepthDensity" or "MockupPhotoSize" or
-                        "MockupSurfaceTexture" or "CreateAutoLayout" or "AiRegions" or "AiPromptBoxes" or
+                        "MockupSurfaceTexture" or "CreateAutoLayout" or "AiRegions" or
                         "CompareAiVariants" or "AiAddReference" or "ToggleAllPromptRegions" or "AiMoreTools");
                 var learned = name switch
                 {
                     "SceneLightIntensity" => "light", "DepthPick" => "focus", "DepthDensity" => "fog",
                     "MockupPhotoSize" => "mockup", "MockupSurfaceTexture" => "texture",
-                    "CreateAutoLayout" => "layout", "AiRegions" or "AiPromptBoxes" => "regions",
+                    "CreateAutoLayout" => "layout", "AiRegions" => "regions",
                     "CompareAiVariants" => "compare", "AiAddReference" => "sample",
                     "ToggleAllPromptRegions" => "boxes", "AiMoreTools" => "ai", _ => null
                 };
                 if (learned != null) advice.Learn(learned);
             }
             pointing = true;
-            DismissHelp();
+            if (!helpOptional) DismissHelp();
         }, RoutingStrategies.Tunnel, true);
         AddHandler(PointerReleasedEvent, (_, e) =>
         {
             pointing = false;
             advice.Input(Environment.TickCount64);
-            if (!Inside(e.Source)) ScheduleHelp();
+            // A pause between clicks on the artwork is not a request for a
+            // tour. Leave any open card alone, but keep the next click clear.
+            if (!aiToolsOpen && e.Source is Visual source && (source == canvas || canvas.IsVisualAncestorOf(source)))
+            {
+                pendingHelp?.Dispose();
+                pendingHelp = null;
+            }
+            else if (!Inside(e.Source)) ScheduleHelp();
         }, RoutingStrategies.Tunnel, true);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             advice.Input(Environment.TickCount64);
             if (Inside(e.Source) && e.Key != Key.Escape) return;
             if (help.IsVisible && e.Key == Key.Escape) e.Handled = true;
-            DismissHelp();
+            if (!helpOptional || e.Key == Key.Escape) DismissHelp();
         }, RoutingStrategies.Tunnel, true);
         AddHandler(KeyUpEvent, (_, e) =>
         {
@@ -129,13 +136,13 @@ public sealed partial class MainWindow
         helpPulse.Tick += (_, _) =>
         {
             var anchor = help.Target;
-            if (!IsActive || !IsEnabled || ActiveTutorial != null || IsDragging || helpOptional && !settings.ShowToolTipsOnFirstUse || !OnScreen(anchor) || helpValid?.Invoke() == false)
+            if (!IsActive || !IsEnabled || ActiveTutorial != null || IsDragging && !helpOptional || helpOptional && !settings.ShowToolTipsOnFirstUse || !OnScreen(anchor) || helpValid?.Invoke() == false)
             {
                 DismissHelp();
                 return;
             }
             if (help.IsPointerOver || help.IsKeyboardFocusWithin) helpUntil = Environment.TickCount64 + 4500;
-            if (Environment.TickCount64 >= helpUntil) { DismissHelp(); return; }
+            if (!helpOptional && Environment.TickCount64 >= helpUntil) { DismissHelp(); return; }
             if (settings.AnimateToolTips) help.Pulse();
             help.ShowAt(anchor, null, help.Instruction, null);
         };
@@ -150,18 +157,25 @@ public sealed partial class MainWindow
         pendingHelp = null;
         helpPulse.Stop();
         helpValid = null;
+        helpOptional = false;
         help.Release();
     }
 
     private void ScheduleHelp()
     {
         if (session == null || ActiveTutorial != null || help.IsVisible ||
-            !advice.CanSuggest && !aiToolsOpen && VisibleDepthEdit == null && VisibleMockup == null && VisibleCamera == null && VisibleSceneModel == null) return;
+            !settings.ShowToolTipsOnFirstUse && !aiToolsOpen && VisibleDepthEdit == null && VisibleMockup == null && VisibleCamera == null && VisibleSceneModel == null) return;
+        // The user can start editing during the delay, including with a pen
+        // or a keyboard shortcut. Do not open a stale guide over the stroke.
+        var owner = session;
+        var tool = owner.Tool;
+        var revision = owner.Revision;
         pendingHelp?.Dispose();
         pendingHelp = DispatcherTimer.RunOnce(() =>
         {
             pendingHelp = null;
-            if (CanAdvise && !ToolbarBusy) SuggestHelp();
+            if (session == owner && owner.Tool == tool && owner.Revision == revision &&
+                CanAdvise && !ToolbarBusy) SuggestHelp();
         }, TimeSpan.FromMilliseconds(750));
     }
 
@@ -229,21 +243,29 @@ public sealed partial class MainWindow
         if (canvas.ExpansionMode) { yield return ("expand", GuideControl("ApplyCrop")); yield break; }
         if (editor.AiVariantGroup is { } group)
         {
-            if (group.Children.Count > 1) yield return ("variants", GuideControl("AiVariant1"));
+            if (group.AiVariants().Count > 1) yield return ("variants", GuideControl("AiVariant1"));
             yield return ("compare", GuideControl("CompareAiVariants"));
         }
         if (editor.Tool == Tool.PromptRegion || editor.Document.PromptRegions.Count > 0)
         {
             yield return ("boxes", GuideControl("ToggleAllPromptRegions"));
-            yield return ("regions", aiBoxButton);
+            yield return ("regions", GuideControl("AiRegions"));
         }
         if (aiToolsOpen && aiComposer.IsVisible)
         {
             if (EditorTask == AiTaskKind.ImageEdit)
             {
                 yield return ("pixel", aiPixelAlignment);
-                if (editor.Selection == null) yield return ("edit", aiOperationChoice);
-                yield return ("regions", aiBoxButton);
+            }
+            if (EditorTask is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit)
+            {
+                yield return (EditorTask == AiTaskKind.GenerateImage ? "create-panel" : "edit-panel", aiOperationChoice);
+                yield return ("advanced-panel", aiAdvanced);
+                if (EditorTask == AiTaskKind.ImageEdit)
+                {
+                    if (editor.Selection == null) yield return ("edit", aiOperationChoice);
+                    yield return ("regions", GuideControl("AiRegions"));
+                }
             }
             if (EditorTask == AiTaskKind.GenerativeFill)
             {
@@ -264,12 +286,21 @@ public sealed partial class MainWindow
             if (editor.Document.SelectedLayerIds.Count > 1) yield return ("layout", GuideControl("CreateAutoLayout"));
             if (layer.AutoLayout != null) yield return ("gap", GuideControl("AutoLayoutDirection"));
         }
-        if (aiToolsOpen)
+        if (!aiToolsOpen)
         {
+            yield return ("tools", settings.ToolsPosition == "Bottom" ? toolSurface : RailButton(Tool.Move));
+            yield return ("options", optionsHost);
+            yield return ("layers", layers);
+            yield return ("properties", propertiesView);
+            yield return ("history", history);
+            yield return ("ai-toggle", aiToggle);
+        }
+        else
+        {
+            yield return ("ai", GuideControl("AiMoreTools"));
             if (editor.Document.Layers.Count > 1 && editor.ActiveLayer != editor.Document.Layers.FirstOrDefault())
                 yield return ("harmonize", GuideControl("AiMoreTools"));
-            if (editor.Selection == null) yield return ("remove", GuideControl("AiRemove"));
-            yield return ("ai", GuideControl("AiMoreTools"));
+            if (editor.Tool == Tool.RemoveObject) yield return ("remove", GuideControl("AiRemove"));
             yield return ("regions", GuideControl("AiRegions"));
         }
         if (GuideControl("SearchLibrary") is { } search)
@@ -282,7 +313,7 @@ public sealed partial class MainWindow
 
     internal void SuggestHelp()
     {
-        if (session == null || ActiveTutorial != null || LessonSession.Find(session, out _) || help.IsVisible) return;
+        if (session == null || session.IsStroking || ActiveTutorial != null || LessonSession.Find(session, out _) || help.IsVisible) return;
         if (VisibleDepthEdit != null || VisibleMockup != null || VisibleCamera != null || VisibleSceneModel != null)
         {
             var install = GuideControl(VisibleDepthEdit != null ? "DepthModelSettings" : VisibleMockup != null ? "MockupDepthModelSettings" :
@@ -304,7 +335,7 @@ public sealed partial class MainWindow
         }
         if (aiToolsOpen && aiComposer.IsVisible && TryGuideOperation()) return;
         lastProblem = null;
-        if (!advice.CanSuggest) return;
+        if (!settings.ShowToolTipsOnFirstUse) return;
         foreach (var (id, anchor) in Opportunities(session))
         {
             if (anchor == null || !anchor.IsEffectivelyEnabled || !OnScreen(anchor)) continue;
@@ -315,6 +346,15 @@ public sealed partial class MainWindow
                 ? T("Pixel Perfect уже включён. Опишите, что заменить. Layka сохранит исходные детали вокруг правки даже без выделения.",
                     "Pixel Perfect is on. Describe what to replace. Layka preserves surrounding details even without a selection.")
                 : tip.Text;
+            if (id is "tools" or "options" or "layers" or "properties" or "history" or "create-panel" or "edit-panel")
+            {
+                PresentHelp(anchor, tip.Title, text, T("Далее","Next"), SuggestHelp, true);
+                advice.Shown(tip);
+                return;
+            }
+            if (id == "pixel" && !advice.Learned(Advice.Get("edit-panel")))
+                text += T(" Внизу выберите модель и запустите правку. Параметры модели открываются вверху панели.",
+                    " Pick a model and run the edit below. Open model settings at the top of this panel.");
             PresentHelp(anchor, tip.Title, text, T("Пройти урок","Start lesson"),
                 lesson == null || tutorial != null || session.IsInTransaction ? null : () => BeginTutorial(new(lesson, false, true)), true);
             advice.Shown(tip);

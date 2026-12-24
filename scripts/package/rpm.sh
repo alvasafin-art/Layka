@@ -42,7 +42,6 @@ Requires:       fontconfig
 Requires:       libstdc++
 # Needed only to open HEIC, AVIF, TIFF and camera RAW, so it is a suggestion rather than a need.
 Recommends:     ImageMagick
-Requires:       libEGL.so.1()(64bit), libGLESv2.so.2()(64bit)
 Recommends:     libGL.so.1()(64bit)
 
 %description

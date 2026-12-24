@@ -42,22 +42,8 @@ public static class ModelRunner
     }
 
     /// <summary>
-    /// Runs the model on a normalized [1,3,edge,edge] tensor and returns its first output, edge by edge floats.
-    /// The file is hashed the first time it is loaded; a file that is not the one the catalog names is refused.
-    /// A cancellation stops the run itself, not only the stages around it.
-    /// </summary>
-    /// <exception cref="InvalidDataException">The model file is missing or is not the file the catalog names.</exception>
-    public static float[] Run(SubjectModel model, float[] input, int edge, CancellationToken cancellation = default)
-    {
-        var (output, _, _) = RunImage(model, input, edge, edge, cancellation);
-        if (output.Length != edge * edge) throw new InvalidDataException($"The {model.Name} model answered with {output.Length} values for {edge}×{edge} pixels.");
-        return output;
-    }
-
-    /// <summary>
     /// Runs a model that takes a [1,C,height,width] tensor and answers with planes of its own size, as the upscalers
-    /// do: the first output's values with its width and height. The same loading, hashing and cancellation rules as
-    /// <see cref="Run"/>.
+    /// do. Verifies the model hash before loading and supports cancellation during inference.
     /// </summary>
     public static (float[] Planes, int Width, int Height) RunImage(OnnxModel model, float[] input, int width, int height, CancellationToken cancellation = default, bool? preferGpu = null)
     {
@@ -254,7 +240,9 @@ public static class ModelRunner
         {
             IntraOpNumThreads = Threads,
             InterOpNumThreads = 1,
-            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            // Preserve per-channel dequantization in the weight-only MobileSAM export.
+            GraphOptimizationLevel = model == PromptModels.MobileSam.Encoder || model == PromptModels.MobileSam.Decoder
+                ? GraphOptimizationLevel.ORT_ENABLE_BASIC : GraphOptimizationLevel.ORT_ENABLE_ALL,
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR
         };
         provider?.Configure(options);

@@ -100,7 +100,8 @@ public sealed unsafe partial class BrushStroke
             }
 
             var old = Avx.ConvertToVector256Single(previous);
-            var next = Avx.ConvertToVector256Int32(Avx.RoundToNearestInteger(old + (full - old) * amount * flowVector));
+            var coverage = ContinuousSoftTip ? Avx.Max(old, full * amount) : old + (full - old) * amount * flowVector;
+            var next = Avx.ConvertToVector256Int32(Avx.RoundToNearestInteger(coverage));
             if (Avx.MoveMask(Avx2.CompareEqual(previous, next).AsSingle()) == 255) continue;
 
             Sse41.PackUnsignedSaturate(next.GetLower(), next.GetUpper()).StoreUnsafe(ref start, (nuint)offset);
