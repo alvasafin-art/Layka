@@ -32,6 +32,16 @@ public sealed partial class MainWindow
     internal Border AiFloatingPanel => aiFloatingHost;
     internal Task RunAiForTests(AiTaskKind task, string? prompt = null, int runCount = 1) =>
         RunAi(task, prompt ?? "", useInlinePrompt: prompt != null, runCount: runCount);
+    internal ImageModelChoice[] PanelModelsForTests(AiTaskKind task, bool includeHidden = false) => PanelModels(task, includeHidden);
+    internal ImageModelChoice? PanelChoiceForTests(AiTaskKind task) => PanelChoice(task);
+    internal void SelectAiTaskForTests(AiTaskKind task)
+    {
+        // Let the automatic task settle first; choosing an operation by hand keeps it selected
+        // across later refreshes, which is what the dock menu does for the user.
+        RefreshAiUi();
+        manualDockTask = ImageOperationModels.ModelTask(task);
+        RefreshEditorModels();
+    }
     private SKBitmap? floatingBoundsMask;
     private SKRectI floatingBounds;
     private Point? aiFloatingPinnedPosition;
@@ -45,19 +55,40 @@ public sealed partial class MainWindow
     private DirectImageGenerator? DirectImageFor(AiTaskKind task) => PanelChoice(task)?.Direct;
     private EngineProfile? PanelEngine(AiTaskKind task) => PanelChoice(task)?.Engine ?? aiTasks.EngineFor(task);
 
+    private readonly record struct PanelModelState(bool ComfyConfigured, bool Connected, bool HasCredits, bool ExplicitChoice);
+
+    private bool HasExplicitPanelChoice(AiTaskKind task) =>
+        modelDrafts.ContainsKey(task) || settings.HasExplicitImageModel(task);
+
+    private PanelModelState PanelState(AiTaskKind task)
+    {
+        bool comfyConfigured;
+        try { _ = ComfyServerAddress.Parse(settings.ComfyServerUrl); comfyConfigured = true; }
+        catch (FormatException) { comfyConfigured = false; }
+        bool credits;
+        try { credits = !string.IsNullOrWhiteSpace(aiTasks.Credential); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        { credits = false; }
+        var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
+            (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
+        return new(comfyConfigured && settings.ExternalModelsEnabled, connected, credits, HasExplicitPanelChoice(task));
+    }
+
     private ImageModelChoice? PanelChoice(AiTaskKind task)
     {
         task = ImageOperationModels.ModelTask(task);
         var current = ConfiguredPanelChoice(task);
         // Object Selection has its own route selector. An unavailable route must stay visible
         // so the user can reconnect or explicitly choose the local option.
-        if (task == AiTaskKind.ObjectSelection || current?.Direct is { Route: ImageGenerationRoute.DirectApi }) return current;
-        var explicitChoice = modelDrafts.ContainsKey(task) || settings.HasExplicitImageModel(task);
-        return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, explicitChoice) ?? current;
+        if (task == AiTaskKind.ObjectSelection) return current;
+        // An explicit saved or drafted choice wins only while it is still offered. Keeping `current`
+        // as the fallback when the picker is empty preserves reconnect and provider diagnostics.
+        return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, HasExplicitPanelChoice(task)) ?? current;
     }
 
     private ImageModelChoice? ConfiguredPanelChoice(AiTaskKind task)
     {
+        task = ImageOperationModels.ModelTask(task);
         if (modelDrafts.TryGetValue(task, out var chosen)) return chosen;
         var route = settings.ImageRouteFor(task);
         if (route == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection();
@@ -68,10 +99,15 @@ public sealed partial class MainWindow
                 ImageOperationModels.ApiCatalog(settings, direct).GetValueOrDefault(direct.Model) ?? "",
                 direct.Connection?.Name ?? settings.ImageApiDisplayName);
         }
-        return ImageOperationModels.ComfyDefault(aiTasks.Engines, task, aiTasks.EngineFor(task),
+        var state = PanelState(task);
+        var fallback = ImageOperationModels.ComfyDefault(aiTasks.Engines, task, aiTasks.EngineFor(task),
             settings.ComfyModelsFor(settings.ComfyServerUrl), settings.Workflows,
-            aiTasks.ConnectionState == ComfyConnectionState.Connected &&
-                aiTasks.ConnectedServerUrl == settings.ComfyServerUrl ? aiTasks.ServerCapabilities : null);
+            state.Connected ? aiTasks.ServerCapabilities : null);
+        // An automatic ComfyUI default is not the configured current model when its launch-time live
+        // check is inadmissible (hidden, offline or missing credits). The panel then selects the
+        // remaining available route instead of holding an unusable ComfyUI default.
+        if (NeedsNanoBananaLaunchCheck(task, fallback) && !ChecksNanoBananaAtLaunch(task, fallback, state)) return null;
+        return fallback;
     }
     private bool? PanelUsesAssignedWorkflow(AiTaskKind task) =>
         PanelChoice(task)?.AssignedWorkflow;
@@ -597,30 +633,25 @@ public sealed partial class MainWindow
 
     private ImageModelChoice[] PanelModels(AiTaskKind task, bool includeHidden = false)
     {
+        task = ImageOperationModels.ModelTask(task);
         if (!settings.ExternalModelsEnabled)
             return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection()] : [];
         if (!includeHidden && panelModelChoices.TryGetValue(task, out var cached)) return cached;
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
+        var state = PanelState(task);
         var selected = ConfiguredPanelChoice(task);
         var direct = DirectImageGenerator.For(settings, task) with { Route = ImageGenerationRoute.DirectApi };
-        bool comfyConfigured, credits;
-        try { _ = ComfyServerAddress.Parse(settings.ComfyServerUrl); comfyConfigured = true; }
-        catch (FormatException) { comfyConfigured = false; }
-        try { credits = !string.IsNullOrWhiteSpace(aiTasks.Credential); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        { credits = false; }
-        var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
-            (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
         var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
         var choices = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
-            settings.Workflows, settings, connected, credits,
+            settings.Workflows, settings, state.Connected, state.HasCredits,
             ImageOperationModels.ConfiguredDirectChoices(settings, direct,
                 localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
-                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected,
+                remoteReady: state.Connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected,
                 hidden: includeHidden ? new HashSet<string>() : null);
         if (includeHidden) return choices;
-        // Keep the selected NB3 route actionable so launch can report the live provider check.
-        if (selected != null && ChecksNanoBananaAtLaunch(task, selected) &&
+        // Keep a selected Nano Banana 3 route actionable for the launch-time live provider check,
+        // but only while it is not hidden and its route can actually serve the request.
+        if (selected != null && ChecksNanoBananaAtLaunch(task, selected, state) &&
             !choices.Any(choice => choice.SelectionKey == selected.SelectionKey))
             choices = [selected, ..choices];
         return panelModelChoices[task] = choices;
@@ -649,10 +680,29 @@ public sealed partial class MainWindow
         return flyout;
     }
 
-    private static bool ChecksNanoBananaAtLaunch(AiTaskKind task, ImageModelChoice? choice) =>
+    private static bool NeedsNanoBananaLaunchCheck(AiTaskKind task, ImageModelChoice? choice) =>
         choice != null && GeminiImageProfile.IsSpecialOperation(task) &&
         (choice.Direct?.IsNanoBanana3 == true || choice.Direct == null && !choice.AssignedWorkflow &&
             PartnerNodes.IsNanoBananaUtility(choice.Engine, task));
+
+    private bool ChecksNanoBananaAtLaunch(AiTaskKind task, ImageModelChoice? choice, PanelModelState state)
+    {
+        if (!NeedsNanoBananaLaunchCheck(task, choice)) return false;
+        if (ImageOperationModels.IsHidden(aiTasks, settings, choice!)) return false;
+        if (choice!.Direct is { } direct)
+        {
+            // A Direct API route can arm the launch-time provider check only with an enabled
+            // connection that actually holds a key.
+            if (direct.Route != ImageGenerationRoute.DirectApi || direct.ConnectionDisabled) return false;
+            try { return !string.IsNullOrWhiteSpace(direct.ConnectionKey(direct.Api.CredentialEndpoint)); }
+            catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            { return false; }
+        }
+        // A connected ComfyUI with credits genuinely offers the paid Nano Banana utility. A saved
+        // or drafted ComfyUI choice may also stay visible while it reconnects (an automatic default
+        // may not), as long as external models and the ComfyUI address are configured.
+        return state.ComfyConfigured && (state.Connected && state.HasCredits || state.ExplicitChoice);
+    }
 
     private bool CanChooseAiOperation(AiTaskKind task)
     {

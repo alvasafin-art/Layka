@@ -89,14 +89,38 @@ internal static class AiGenerationControls
 
     internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false, bool inline = true)
     {
-        // Items carry the route and server identifier even when two files share a display name.
+        // Items carry the route and server identifier even when two providers or connections expose
+        // the same display name (for example Comfy credits and a Direct API both offering Nano Banana 3).
+        var sharedNames = models.GroupBy(model => Locale.T(model.Name), StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var duplicated = models.Where(model => model.Direct?.Connection != null)
             .GroupBy(model => model.Identifier).Where(group => group.Select(model => model.Direct!.Connection!.Id).Distinct().Count() > 1)
             .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        string DisplayLabel(ImageModelChoice model, bool details)
+        {
+            var name = Locale.T(model.Name);
+            var provider = Locale.T(model.ConnectionLabel);
+            if (!details && !compactSelection) return $"{name} · {provider}";
+            if (!sharedNames.Contains(name) && !duplicated.Contains(model.Identifier)) return name;
+            var siblings = models.Where(other =>
+                string.Equals(Locale.T(other.Name), name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (siblings.Length <= 1) return $"{name} · {provider}";
+            var sameProvider = siblings.Count(other =>
+                string.Equals(Locale.T(other.ConnectionLabel), provider, StringComparison.OrdinalIgnoreCase));
+            if (sameProvider > 1)
+            {
+                var identifier = model.Identifier.Replace('\\', '/');
+                var sameIdentity = siblings.Count(other =>
+                    string.Equals(Locale.T(other.ConnectionLabel), provider, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(other.Identifier.Replace('\\', '/'), identifier, StringComparison.OrdinalIgnoreCase));
+                if (sameIdentity == 1) return $"{name} · {provider} · {identifier}";
+            }
+            return $"{name} · {provider}";
+        }
         Control Row(ImageModelChoice? model, bool details)
         {
             if (model == null) return new TextBlock();
-            var description = (details || compactSelection) && !duplicated.Contains(model.Identifier) ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
+            var description = DisplayLabel(model, details);
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
