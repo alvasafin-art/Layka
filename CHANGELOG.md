@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-24
+
+- Choose the configured Direct API for Nano Banana 3 instead of a hidden or disconnected ComfyUI route. Keep explicit model choices when providers share a name.
+- Request, receive and parse editable SVG from Nano Banana 3 through Gemini content, Interactions and ComfyUI, including function-call and text responses and SaveSVGNode outputs.
+- Make soft brush edges smoother and free of light gaps, normalize flow by spacing, keep the end of a full-flow hard stroke opaque, and refresh finished strokes without viewport flicker or a full cache reset at reduced zoom.
+- Place the Smart Object content actions on the right of the options bar, with Back to parent beside the accent Save button, and keep Cancel and Apply in front during modal edits.
+- Open complex Figma, Illustrator and SVGRepo artwork as editable vectors, with broader CSS, gradient, clip, text and unit support and isolated raster fallback only for unsupported branches.
+
 ## [1.2.2] - 2026-12-24
 
 - Open, place and generate editable SVG layers with CSS styling, embedded fonts, reusable symbols and clipping paths. Export edited paths, text and images together, or save the original generated SVG separately.
