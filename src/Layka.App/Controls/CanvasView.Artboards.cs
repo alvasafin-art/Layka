@@ -39,7 +39,7 @@ public sealed partial class CanvasView
     {
         if (session?.ActiveArtboard != null) session.FocusArtboard(board.Id);
         movingArtboard = board;
-        artboardOffset = default;
+        BeginArtboardTranslation(board, duplicate: false);
         // Focus may change both the local document space and the canvas origin.
         pressDocument = currentDocument = ToDocument(pressScreen);
         movingArtboardPointer = pointer;
@@ -53,6 +53,7 @@ public sealed partial class CanvasView
         var pointer = movingArtboardPointer;
         movingArtboardPointer = null;
         movingArtboard = null;
+        artboardSnaps = null;
         if (drag == Drag.ArtboardMove) drag = Drag.None;
         if (pointer?.Captured == this) pointer.Capture(null);
     }
@@ -63,17 +64,16 @@ public sealed partial class CanvasView
         {
             if (drag != Drag.ArtboardMove || movingArtboard is not { } board ||
                 Distance(pressScreen, cursorScreen) <= 2) return default;
-            var position = ArtboardPosition(board);
-            return new((position.X - board.X) * UnitsPerPixel, (position.Y - board.Y) * UnitsPerPixel);
+            return new((artboardPosition.X - board.X) * UnitsPerPixel, (artboardPosition.Y - board.Y) * UnitsPerPixel);
         }
     }
 
     private void FinishArtboardMove(bool moved)
     {
         var board = movingArtboard;
+        var position = artboardPosition;
         ClearArtboardMove();
         if (!moved || board == null || session == null) return;
-        var position = ArtboardPosition(board);
         try
         {
             if (session.ActiveArtboard == null)
@@ -216,6 +216,7 @@ public sealed partial class CanvasView
         var accent = Palette.Accent.Color.ToSkia();
         var selectedBoard = session?.ActiveLayer == null && active is { IsPasteboard: false } && artboardCopy is not { Visible: true } ? active.Id : (Guid?)null;
         var copy = CaptureArtboardCopy(view, active);
+        var feedback = CaptureArtboardGuides(active, size);
         ViewportImage? detached = null;
         SKRect outside = default, page = default;
         if (session != null && session.DetachedPreview(out var frame) is { } snapshot)
@@ -274,6 +275,7 @@ public sealed partial class CanvasView
                 }
                 if (resizeFrame is { } border) DrawArtboardFrame(target, border, accent, edgeHandles: true);
                 if (copy != null) DrawArtboardCopy(target, copy, font, accent);
+                feedback?.Invoke(target);
             },
             () =>
             {

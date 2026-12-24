@@ -3739,7 +3739,7 @@ Fill styles	Стили заливки
 Stroke styles	Стили обводки
 Remove artboard background	Убрать фон монтажной области
 Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
-Drag outside an artboard to draw · Drag inside to move · Shift locks direction or proportions · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · Shift фиксирует направление или пропорции · С Alt для копирования
+Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping	Тяните снаружи для создания · Внутри для перемещения · Alt копирует · Shift фиксирует направление или пропорции · Ctrl отключает привязку
 Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
 Combine Shapes	Объединение контуров
 Vector Mask	Векторная маска

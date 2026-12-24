@@ -18,7 +18,7 @@ public sealed partial class CanvasView
         internal CancellationTokenSource? Cancellation;
     }
 
-    private sealed record ArtboardCopyOverlay(SKRect Bounds, SKPoint Source, string Name, string Hint, ViewportImage? Image);
+    private sealed record ArtboardCopyOverlay(SKRect Bounds, string Name, string Hint, ViewportImage? Image);
     private ArtboardCopyGesture? artboardCopy;
     internal bool ArtboardCopyPreviewReady => artboardCopy?.Preview != null;
     internal SKRect? ArtboardCopyPreviewBounds => ArtboardCopyBounds(session?.ActiveArtboard);
@@ -34,7 +34,7 @@ public sealed partial class CanvasView
             name = name[..length].TrimEnd();
         }
         artboardCopy = new(board, pointer, name + suffix);
-        artboardOffset = default;
+        BeginArtboardTranslation(board, duplicate: true);
         drag = Drag.ArtboardCopy;
         UpdateCursor();
     }
@@ -84,25 +84,13 @@ public sealed partial class CanvasView
         catch { bitmap.Dispose(); throw; }
     }
 
-    private SKPoint artboardOffset;
-
-    private void UpdateArtboardOffset(SKPoint end) =>
-        artboardOffset = ConstrainTranslation(end - pressDocument, dragModifiers.HasFlag(KeyModifiers.Shift));
-
-    private SKPointI ArtboardPosition(Artboard source)
-    {
-        return new(Limit(source.X + artboardOffset.X), Limit(source.Y + artboardOffset.Y));
-
-        static int Limit(float value) => (int)Math.Clamp(Math.Round(value), -Artboard.MaxPosition, Artboard.MaxPosition);
-    }
-
     private void FinishArtboardCopy(bool moved)
     {
         var copy = artboardCopy;
+        var position = artboardPosition;
         ClearArtboardCopy();
         if (copy != null && moved && session != null)
         {
-            var position = ArtboardPosition(copy.Source);
             try { session.DuplicateArtboard(copy.Source.Id, copy.Name, position.X, position.Y, keepLayerSelection: false); }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException)
             { Problem?.Invoke(Locale.Message(error.Message)); }
@@ -114,6 +102,7 @@ public sealed partial class CanvasView
     {
         if (artboardCopy is not { } copy) return;
         artboardCopy = null;
+        artboardSnaps = null;
         copy.Cancellation?.Cancel();
         copy.Preview?.Release();
         if (drag == Drag.ArtboardCopy) drag = Drag.None;
@@ -124,42 +113,36 @@ public sealed partial class CanvasView
     private SKRect? ArtboardCopyBounds(Artboard? active)
     {
         if (active == null || artboardCopy is not { Visible: true } copy) return null;
-        var position = ArtboardPosition(copy.Source);
-        return SKRect.Create(position.X - active.X, position.Y - active.Y, copy.Source.Contents.Width, copy.Source.Contents.Height);
+        return SKRect.Create(artboardPosition.X - active.X, artboardPosition.Y - active.Y, copy.Source.Contents.Width, copy.Source.Contents.Height);
     }
 
     private ArtboardCopyOverlay? CaptureArtboardCopy(SKMatrix view, Artboard? active)
     {
         if (ArtboardCopyBounds(active) is not { } bounds || artboardCopy is not { } copy || active == null) return null;
-        var a = copy.Source;
         var screen = view.MapRect(bounds);
-        var source = view.MapPoint(new SKPoint(a.X - active.X, a.Y - active.Y));
         copy.Preview?.Retain();
-        return new(screen, source, copy.Name, Locale.T("Duplicate Artboard"), copy.Preview);
+        return new(screen, copy.Name, Locale.T("Duplicate Artboard"), copy.Preview);
     }
 
     private static void DrawArtboardCopy(SKCanvas target, ArtboardCopyOverlay copy, SKFont font, SKColor accent)
     {
-        var (bounds, source, title, hint, image) = copy;
-        var end = new SKPoint(bounds.Left, bounds.Top - 36);
-        var middle = (source.X + end.X) / 2;
-        source.Y -= 13;
-        using var path = new SKPath();
-        path.MoveTo(source);
-        path.LineTo(middle, source.Y);
-        path.LineTo(middle, end.Y);
-        path.LineTo(end);
-        using var dash = SKPathEffect.CreateDash([3, 3], 0);
-        using var paint = new SKPaint { Color = accent, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1, PathEffect = dash };
-        target.DrawPath(path, paint);
-        paint.PathEffect = null;
-        paint.Style = SKPaintStyle.Fill;
-
+        var (bounds, title, hint, image) = copy;
         if (image != null)
         {
             DrawCheckerboard(target, bounds);
             target.DrawImage(image.Image, bounds, new SKSamplingOptions(SKFilterMode.Linear));
         }
+        // Keep the footprint visible even before the thumbnail arrives or over identical artwork.
+        using var paint = new SKPaint { Color = accent.WithAlpha(image == null ? (byte)112 : (byte)68), IsAntialias = true };
+        target.DrawRect(bounds, paint);
+        paint.Style = SKPaintStyle.Stroke;
+        paint.Color = Palette.Pasteboard.Color.ToSkia();
+        paint.StrokeWidth = 3;
+        target.DrawRect(bounds, paint);
+        paint.Color = accent;
+        paint.StrokeWidth = 1.5f;
+        target.DrawRect(bounds, paint);
+        paint.Style = SKPaintStyle.Fill;
         target.DrawText(title, bounds.Left, bounds.Top - 5, SKTextAlign.Left, font, paint);
 
         var text = "Alt   " + hint;

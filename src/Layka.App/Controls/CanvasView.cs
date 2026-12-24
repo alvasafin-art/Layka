@@ -194,6 +194,7 @@ public sealed partial class CanvasView : Decorator
             }
             ClearArtboardPreview();
             artboardDrawing = false;
+            ClearArtboardCopy();
             ClearArtboardMove();
             transformSelection = null;
             moveGroupScope = moveHover = pendingAlignmentAnchor = null;
@@ -785,13 +786,6 @@ public sealed partial class CanvasView : Decorator
             pinnedImage?.Release();
             artboardOverlay?.Release();
         }));
-        if (ArtboardCopyPreviewBounds is { } copyBounds)
-        {
-            var frame = view.MapRect(copyBounds);
-            var rect = new Rect(frame.Left, frame.Top, frame.Width, frame.Height);
-            context.DrawRectangle(null, new Pen(Palette.Pasteboard, 3), rect);
-            context.DrawRectangle(null, new Pen(Palette.Accent, 1.5, DashStyle.Dash), rect);
-        }
         DrawFilterHandles?.Invoke(context);
     }
 
