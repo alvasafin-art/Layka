@@ -548,12 +548,19 @@ public sealed partial class MainWindow
         var unit = Ui.Label(rotation ? "°" : percent ? "%" : "", Palette.Secondary, 12);
         unit.VerticalAlignment = VerticalAlignment.Center;
         unit.IsVisible = rotation || percent;
+        if (offset != null)
+        {
+            // Keep the scrub label and its numeric input in the same row. The
+            // offset column collapses completely between gestures.
+            caption.Margin = new Thickness(0, 0, 4, 0);
+            value.Margin = new Thickness(0, 0, 4, 0);
+        }
         return Ui.EditableSurface(new Border
         {
             Height = 30, CornerRadius = Palette.FieldRadius, ClipToBounds = true,
             Padding = new Thickness(5, 0, 7, 0),
-            Child = PaintLayout.Columns("Auto,*,Auto", 4, caption,
-                offset == null ? value : PaintLayout.Columns("Auto,*", 0, offset, value), unit)
+            Child = offset == null ? PaintLayout.Columns("Auto,*,Auto", 4, caption, value, unit)
+                : PaintLayout.Columns("Auto,Auto,*", 0, caption, offset, value)
         }, value);
     }
 
