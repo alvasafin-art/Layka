@@ -15,213 +15,314 @@ public static partial class SvgImporter
     private static readonly XNamespace SvgNamespace = "http://www.w3.org/2000/svg";
 
     /// <summary>Builds editable layers at the declared size or fitted to a placement viewport.</summary>
-    public static Document? ReadVectors(Stream source, long budget = long.MaxValue, SKSizeI? fitting = null, double scale = 1)
-    {
-        return ReadVectors(SvgSource.Read(source), budget, fitting, scale);
-    }
+    public static Document? ReadVectors(Stream source, long budget = long.MaxValue, SKSizeI? fitting = null, double scale = 1,
+        SvgRasterizer? rasterizer = null, string? basePath = null) =>
+        ReadVectors(SvgSource.Read(source), budget, fitting, scale, rasterizer, basePath);
 
-    public static Document? ReadVectors(SvgSource artwork, long budget, SKSizeI? fitting = null, double scale = 1)
+    public static Document? ReadVectors(SvgSource artwork, long budget = long.MaxValue, SKSizeI? fitting = null, double scale = 1,
+        SvgRasterizer? rasterizer = null, string? basePath = null)
     {
         using var source = artwork.OpenRead();
-        using var reader = XmlReader.Create(source, new XmlReaderSettings
+        XDocument parsed;
+        try
         {
-            DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = MaxSvgCharacters
-        });
-        var root = XDocument.Load(reader).Root;
+            using var reader = XmlReader.Create(source, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = MaxSvgCharacters
+            });
+            parsed = XDocument.Load(reader);
+        }
+        catch (Exception error) when (error is XmlException or InvalidOperationException) { return null; }
+        var root = parsed.Root;
         if (root?.Name == "svg")
             foreach (var node in root.DescendantsAndSelf().Where(n => n.Name.Namespace == XNamespace.None))
                 node.Name = SvgNamespace + node.Name.LocalName;
-        if (root?.Name != SvgNamespace + "svg" || !ResolveStyles(root, artwork) || !ExpandInstances(root)) return null;
+        if (root?.Name != SvgNamespace + "svg") return null;
+        try
+        {
+            if (!ResolveStyles(root, artwork) || !ExpandInstances(root, basePath)) return null;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException and not InvalidDataException) { return null; }
         var box = Values((string?)root.Attribute("viewBox"));
         if (box.Length is not (0 or 4) || box.Any(n => !float.IsFinite(n)) || box.Length == 4 && !(box[2] > 0 && box[3] > 0)) return null;
-        float Dimension(string name, float fallback) => (string?)root.Attribute(name) is { } size && size.EndsWith('%')
+        float Dimension(string name, float fallback) => (string?)root.Attribute(name) is { } size && size.Trim().EndsWith('%')
             ? fallback * Fraction(size) : Length(root, name, fallback);
         var widthValue = Dimension("width", box.Length == 4 ? box[2] : 300);
         var heightValue = Dimension("height", box.Length == 4 ? box[3] : 150);
         if (!(widthValue > 0 && heightValue > 0) || !DocumentLimits.FitsSurface((long)Math.Ceiling(widthValue), (long)Math.Ceiling(heightValue)))
             return null;
         if (fitting is { } fit) scale *= Math.Min(fit.Width / (double)widthValue, fit.Height / (double)heightValue);
+        if (!double.IsFinite(scale) || scale <= 0) throw new InvalidDataException("The fitted SVG exceeds the document size limit.");
         long Extent(double value) => fitting == null ? (long)Math.Ceiling(value * scale) : Math.Max(1, (long)Math.Round(value * scale));
-        if (!double.IsFinite(scale) || scale <= 0 || !DocumentLimits.FitsSurface(Extent(widthValue), Extent(heightValue)))
+        if (!DocumentLimits.FitsSurface(Extent(widthValue), Extent(heightValue)))
             throw new InvalidDataException("The fitted SVG exceeds the document size limit.");
         int width = (int)Extent(widthValue), height = (int)Extent(heightValue);
         budget = Math.Min(budget, DocumentLimits.DocumentPixelBudget) - (long)width * height;
         if (budget < 0) throw new InvalidDataException("The SVG exceeds the document memory limit.");
-        var matrix = SKMatrix.Identity;
-        if (box.Length == 4)
-        {
-            var ratio = (string?)root.Attribute("preserveAspectRatio");
-            float sx = widthValue / box[2], sy = heightValue / box[3];
-            if (ratio == "none") matrix = new(sx, 0, -box[0] * sx, 0, sy, -box[1] * sy, 0, 0, 1);
-            else
-            {
-                var match = Regex.Match(ratio?.Trim() ?? "xMidYMid", @"^x(Min|Mid|Max)Y(Min|Mid|Max)(?:\s+(meet|slice))?$");
-                if (!match.Success) return null;
-                static float Align(string alignment) => alignment switch { "Min" => 0, "Max" => 1, _ => .5f };
-                var factor = match.Groups[3].Value == "slice" ? Math.Max(sx, sy) : Math.Min(sx, sy);
-                matrix = new(factor, 0, (widthValue - box[2] * factor) * Align(match.Groups[1].Value) - box[0] * factor,
-                    0, factor, (heightValue - box[3] * factor) * Align(match.Groups[2].Value) - box[1] * factor, 0, 0, 1);
-            }
-        }
-
-        // Resolve geometry in the initial user coordinate system, before fitting or group transforms.
-        var viewportWidth = widthValue / matrix.ScaleX;
-        var viewportHeight = heightValue / matrix.ScaleY;
+        if (!ViewBoxMatrix(widthValue, heightValue, box, (string?)root.Attribute("preserveAspectRatio"), out var rootViewMatrix, out var rootViewport))
+            return null;
+        var rootMatrix = rootViewMatrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale));
+        var definitions = new Dictionary<string, XElement>(StringComparer.Ordinal);
         foreach (var element in root.Descendants())
+            if ((string?)element.Attribute("id") is { Length: > 0 } id)
+                definitions.TryAdd(id, element);
+        var state = new ImportState
         {
-            if (element.Name.LocalName is not ("rect" or "circle" or "ellipse" or "line" or "text" or "image")) continue;
-            foreach (var attribute in element.Attributes())
-            {
-                if (!attribute.Value.TrimEnd().EndsWith('%')) continue;
-                var basis = attribute.Name.LocalName switch
-                {
-                    "x" or "cx" or "x1" or "x2" or "width" or "rx" => viewportWidth,
-                    "y" or "cy" or "y1" or "y2" or "height" or "ry" => viewportHeight,
-                    "r" => MathF.Sqrt((viewportWidth * viewportWidth + viewportHeight * viewportHeight) / 2),
-                    _ => 0
-                };
-                if (basis == 0) continue;
-                float resolved = basis * Fraction(attribute.Value.Trim());
-                if (!float.IsFinite(resolved)) return null;
-                attribute.Value = resolved.ToString("R", CultureInfo.InvariantCulture);
-            }
-        }
-        matrix = matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale));
-        var owned = new List<SKBitmap>();
+            Root = root, Artwork = artwork, Definitions = definitions, Rasterizer = rasterizer, BasePath = basePath,
+            Budget = budget, Width = width, Height = height,
+            RootPixelWidth = (float)(widthValue * scale), RootPixelHeight = (float)(heightValue * scale),
+            RootViewBox = box.Length == 4
+                ? FormattableString.Invariant($"{box[0]} {box[1]} {box[2]} {box[3]}")
+                : FormattableString.Invariant($"0 0 {widthValue} {heightValue}"),
+            RootAspect = box.Length == 4 ? (string?)root.Attribute("preserveAspectRatio") ?? "xMidYMid meet" : "none"
+        };
         try
         {
             var doc = new Document(width, height);
-            var count = 0;
-            var gradients = root.Descendants().Where(e => e.Name.LocalName is "linearGradient" or "radialGradient" or "clipPath")
-                .Where(element => element.Attribute("id") != null)
-                .DistinctBy(element => (string)element.Attribute("id")!)
-                .ToDictionary(element => (string)element.Attribute("id")!, StringComparer.Ordinal);
-            if (!ReadElement(root, doc.Layers, new(), matrix, ref budget, ref count, owned, gradients, 0) || doc.Layers.Count == 0)
+            if (!ReadElement(root, doc.Layers, new Style(), rootMatrix, 0, rootViewport, state) || doc.Layers.Count == 0)
                 return null;
             doc.SetActive(doc.Layers[^1].Id);
-            owned.Clear();
+            var used = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
+            foreach (var layer in doc.AllLayers()) if (layer.Pixels is { } pixels) used.Add(pixels);
+            foreach (var pixels in state.Owned) if (!used.Contains(pixels)) pixels.Dispose();
+            state.Owned.Clear();
             return doc;
         }
-        finally { foreach (var pixels in owned) pixels.Dispose(); }
+        finally
+        {
+            foreach (var pixels in state.Owned) pixels.Dispose();
+            state.Owned.Clear();
+        }
     }
 
-    private sealed record Style(string Fill = "black", string Stroke = "none", string FillOpacity = "1",
-        string StrokeOpacity = "1", string StrokeWidth = "1", string FillRule = "nonzero", string StrokeCap = "butt",
-        string FontFamily = TextStyle.DefaultFontFamily, string FontSize = "16", string FontWeight = "normal",
-        string FontStyle = "normal", string TextAnchor = "start", string StrokeJoin = "miter", string Color = "black", string LetterSpacing = "normal",
-        string Dash = "none", string DashOffset = "0", string Miter = "4");
-
-    private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent,
-        ref long budget, ref int count, List<SKBitmap> owned, IReadOnlyDictionary<string, XElement> gradients, int level)
+    private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent, int level,
+        Viewport viewport, ImportState state)
     {
-        if (element.Name.Namespace != SvgNamespace || level > 64 || ++count >= EditorSession.MaxLayers) return false;
-        if (element.Attribute("clip-path") is { } clip && clip.Value != "none")
+        if (element.Name.Namespace != SvgNamespace) return true;
+        if (level > 64 || ++state.Count > EditorSession.MaxLayers) return false;
+        var clipRaw = Attr(element, "clip-path", "").Trim();
+        if (clipRaw.Length > 0 && !clipRaw.Equals("none", StringComparison.OrdinalIgnoreCase) &&
+            TryLocalReference(clipRaw, out var clipId) && state.Definitions.TryGetValue(clipId, out var clipDefinition) &&
+            clipDefinition.Name == SvgNamespace + "clipPath")
         {
-            if (!clip.Value.StartsWith("url(#", StringComparison.Ordinal) || !clip.Value.EndsWith(')') ||
-                !gradients.TryGetValue(clip.Value[5..^1], out var definition) || definition.Name != SvgNamespace + "clipPath" ||
-                !TryTransform((string?)element.Attribute("transform"), out var localClip)) return false;
-            var first = layers.Count;
-            clip.Remove();
-            if (!ReadElement(element, layers, inherited, parent, ref budget, ref count, owned, gradients, level + 1)) return false;
-            return ApplyClip(definition, SKMatrix.Concat(parent, localClip), layers.Skip(first));
+            var temp = new List<Layer>();
+            if (!ReadElementCore(element, temp, inherited, parent, level, viewport, state)) return false;
+            if (temp.Count == 0) return true;
+            var style = ReadStyle(element, inherited);
+            var isRoot = element == state.Root;
+            if (!TryTransform((string?)element.Attribute("transform"), out var local) && !isRoot)
+            {
+                RasterOrSkip(element, layers, inherited, parent, viewport, state);
+                return true;
+            }
+            if (isRoot) local = SKMatrix.Identity;
+            var matrix = SKMatrix.Concat(parent, local);
+            SKRect? bbox = null;
+            if (Attr(clipDefinition, "clipPathUnits", "userSpaceOnUse").Trim().Equals("objectBoundingBox", StringComparison.OrdinalIgnoreCase))
+            {
+                bbox = LocalClipBounds(element, style, viewport, state);
+                if (bbox == null)
+                {
+                    RasterOrSkip(element, layers, inherited, parent, viewport, state);
+                    return true;
+                }
+            }
+            if (!ApplyClip(clipDefinition, matrix, bbox, style, viewport, state, temp))
+            {
+                RasterOrSkip(element, layers, inherited, parent, viewport, state);
+                return true;
+            }
+            layers.AddRange(temp);
+            return true;
         }
+        return ReadElementCore(element, layers, inherited, parent, level, viewport, state);
+    }
+
+    private static bool ReadElementCore(XElement element, List<Layer> layers, Style inherited, SKMatrix parent, int level,
+        Viewport viewport, ImportState state)
+    {
         var kind = element.Name.LocalName;
-        if (kind is "title" or "desc" or "metadata" or "defs" or "symbol" or "linearGradient" or "radialGradient" or "clipPath") return true;
-        if (element.Attributes().Any(a => a.Name.LocalName is "mask" or "filter" or "vector-effect"
-                or "marker-start" or "marker-mid" or "marker-end"))
-            return false;
-        string Get(string name, string fallback) => (string?)element.Attribute(name) ?? fallback;
-        if (Get("display", "") == "none") return true;
-        if (Get("visibility", "") is "hidden" or "collapse") return false;
-        if (!TryTransform((string?)element.Attribute("transform"), out var local)) return false;
+        if (kind is "title" or "desc" or "metadata" or "defs" or "symbol" or "linearGradient" or "radialGradient" or
+            "clipPath" or "mask" or "filter" or "pattern" or "meshgradient" or "marker" or "style" or "script" or "font" or
+            "font-face" or "view" or "animate" or "animateTransform" or "animateMotion" or "set" or "mpath" or "cursor" or
+            "color-profile") return true;
+        if (Attr(element, "display", "").Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) return true;
+        var isRoot = kind == "svg" && level == 0;
+        if (!TryTransform((string?)element.Attribute("transform"), out var local) && !isRoot)
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        if (isRoot) local = SKMatrix.Identity;
         var matrix = SKMatrix.Concat(parent, local);
-        var opacity = Fraction(Get("opacity", "1"));
-        if (!float.IsFinite(opacity) || opacity is < 0 or > 1) return false;
-        var style = new Style(Get("fill", inherited.Fill), Get("stroke", inherited.Stroke),
-            Get("fill-opacity", inherited.FillOpacity), Get("stroke-opacity", inherited.StrokeOpacity),
-            Get("stroke-width", inherited.StrokeWidth), Get("fill-rule", inherited.FillRule), Get("stroke-linecap", inherited.StrokeCap),
-            Get("font-family", inherited.FontFamily), Get("font-size", inherited.FontSize), Get("font-weight", inherited.FontWeight),
-            Get("font-style", inherited.FontStyle), Get("text-anchor", inherited.TextAnchor),
-            Get("stroke-linejoin", inherited.StrokeJoin), Get("color", inherited.Color), Get("letter-spacing", inherited.LetterSpacing),
-            Get("stroke-dasharray", inherited.Dash), Get("stroke-dashoffset", inherited.DashOffset), Get("stroke-miterlimit", inherited.Miter));
+        var style = ReadStyle(element, inherited);
+        var opacity = Fraction(Attr(element, "opacity", "1"));
+        if (!float.IsFinite(opacity) || opacity is < 0 or > 1)
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        var visible = ReadVisibility(style);
         var name = (string?)element.Attribute("data-name") ?? (string?)element.Attribute("id") ?? kind;
-        if (kind == "g" || kind == "svg" && level == 0)
+        var isContainer = kind is "g" or "a" or "switch" || kind == "svg";
+        var blend = ReadBlend(element, isContainer);
+        var filterPlan = PlanFilter(element, style, matrix, state, out var effects);
+        if (filterPlan == FilterPlan.Raster)
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        var maskRaw = Attr(element, "mask", "").Trim();
+        if (maskRaw.Length > 0 && !maskRaw.Equals("none", StringComparison.OrdinalIgnoreCase) &&
+            TryLocalReference(maskRaw, out var maskId) && state.Definitions.TryGetValue(maskId, out var maskDefinition) &&
+            maskDefinition.Name == SvgNamespace + "mask")
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+
+        if (isRoot)
+        {
+            var needsGroup = opacity != 1 || effects != null || HasBlend(element) || Attr(element, "visibility", "").Trim().ToLowerInvariant() is "hidden" or "collapse";
+            var children = needsGroup ? new List<Layer>() : layers;
+            foreach (var child in element.Elements())
+                if (!ReadElement(child, children, style, matrix, level + 1, viewport, state)) return false;
+            if (needsGroup && children.Count > 0)
+            {
+                var rootGroup = Layer.Group(name == "svg" ? "SVG" : name);
+                rootGroup.Opacity = opacity;
+                rootGroup.Blend = ReadBlend(element, true);
+                rootGroup.Effects = effects;
+                rootGroup.Children.AddRange(children);
+                rootGroup.Visible = children.Any(IsVisibleLayer);
+                layers.Add(rootGroup);
+            }
+            return true;
+        }
+        if (kind == "svg")
+        {
+            var x = ResolveLength(element, "x", 0, true, viewport, style.EmSize);
+            var y = ResolveLength(element, "y", 0, false, viewport, style.EmSize);
+            var width = element.Attribute("width") == null ? viewport.Width : ResolveLength(element, "width", 0, true, viewport, style.EmSize);
+            var height = element.Attribute("height") == null ? viewport.Height : ResolveLength(element, "height", 0, false, viewport, style.EmSize);
+            if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width) || !float.IsFinite(height)) return true;
+            if (!(width > 0 && height > 0)) return true;
+            var box = Values((string?)element.Attribute("viewBox"));
+            if (box.Length is not (0 or 4) || box.Any(n => !float.IsFinite(n)) || box.Length == 4 && !(box[2] > 0 && box[3] > 0))
+                return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+            if (!ViewBoxMatrix(width, height, box, (string?)element.Attribute("preserveAspectRatio"), out var boxMatrix, out var childViewport))
+                return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+            var viewportDoc = SKMatrix.Concat(matrix, SKMatrix.CreateTranslation(x, y));
+            var childMatrix = SKMatrix.Concat(viewportDoc, boxMatrix);
+            var group = Layer.Group(name);
+            group.Opacity = opacity;
+            group.Blend = blend;
+            group.Effects = effects;
+            foreach (var child in element.Elements())
+                if (!ReadElement(child, group.Children, style, childMatrix, level + 1, childViewport, state)) return false;
+            if (!Attr(element, "overflow", "hidden").Trim().Equals("visible", StringComparison.OrdinalIgnoreCase))
+            {
+                using var clip = new SKPath();
+                clip.AddRect(new SKRect(0, 0, width, height));
+                clip.Transform(viewportDoc);
+                if (!ApplyOutlineMask(clip, group.Children, state))
+                {
+                    RasterOrSkip(element, layers, inherited, parent, viewport, state);
+                    return true;
+                }
+            }
+            if (group.Children.Count > 0)
+            {
+                group.Visible = group.Children.Any(IsVisibleLayer);
+                layers.Add(group);
+            }
+            return true;
+        }
+        if (isContainer)
         {
             var group = Layer.Group(name);
             group.Opacity = opacity;
+            group.Blend = blend;
+            group.Effects = effects;
             foreach (var child in element.Elements())
-                if (!ReadElement(child, group.Children, style, matrix, ref budget, ref count, owned, gradients, level + 1)) return false;
+                if (!ReadElement(child, group.Children, style, matrix, level + 1, viewport, state)) return false;
             if (group.Children.Count > 0)
             {
-                if (kind == "svg" && opacity == 1) layers.AddRange(group.Children);
-                else layers.Add(group);
+                group.Visible = group.Children.Any(IsVisibleLayer);
+                layers.Add(group);
             }
             return true;
         }
         if (style.Fill.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) style = style with { Fill = style.Color };
         if (style.Stroke.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) style = style with { Stroke = style.Color };
-        if (kind == "text" && element.HasElements)
+        if (kind is "path" or "rect" or "circle" or "ellipse" or "line" or "polygon" or "polyline")
         {
-            // Positioned tspans (e.g. lines exported by design tools) inherit the block's paint.
-            if (element.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))) return false;
-            var lines = Layer.Group(name);
-            lines.Opacity = opacity;
-            foreach (var span in element.Elements())
-            {
-                if (span.Name != SvgNamespace + "tspan" || span.HasElements ||
-                    (span != element.Elements().First() && (span.Attribute("x") == null || span.Attribute("y") == null))) return false;
-                foreach (var key in new[] { "x", "y" })
-                    if (span.Attribute(key) == null) span.SetAttributeValue(key, (string?)element.Attribute(key));
-                if (!ReadElement(span, lines.Children, style, matrix, ref budget, ref count, owned, gradients, level + 1)) return false;
-            }
-            if (lines.Children.Count != 0) layers.Add(lines);
-            return true;
+            using var path = Shape(element, viewport, style.EmSize);
+            if (path == null) return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+            if (path.IsEmpty) return true;
+            if (TryAddShape(path, style, matrix, opacity, name, visible, blend, effects, state, layers)) return true;
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
         }
         if (kind is "text" or "tspan")
-            return ReadText(element, layers, style, matrix, opacity, name, gradients, ref budget, owned);
+        {
+            if (ReadTextElement(element, layers, style, matrix, opacity, name, visible, blend, effects, state, viewport)) return true;
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        }
         if (kind == "image")
-            return ReadEmbeddedImage(element, layers, matrix, opacity, name, ref budget, owned);
+        {
+            if (ReadEmbeddedImage(element, style, matrix, opacity, name, visible, blend, effects, state, viewport, layers)) return true;
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        }
+        if (kind == "foreignObject" || element.HasElements)
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        return true;
+    }
 
-        using var path = Shape(element);
-        if (path == null) return false;
-        if (path.IsEmpty) return true;
+    private static bool TryAddShape(SKPath path, Style style, SKMatrix matrix, float opacity, string name, bool visible,
+        BlendMode blend, LayerEffects? effects, ImportState state, List<Layer> layers)
+    {
         var ink = path.TightBounds;
-        if (!Paint(style.Fill, style.FillOpacity, gradients, ink, out var fill, out var fillGradient)
-            || !Paint(style.Stroke, style.StrokeOpacity, gradients, ink, out var stroke, out var strokeGradient)
-            || style.FillRule is not ("nonzero" or "evenodd") || style.StrokeCap is not ("butt" or "round" or "square")
-            || style.StrokeJoin is not ("miter" or "round" or "bevel")) return false;
+        if (ink.IsEmpty) return true;
+        var fillStatus = Paint(style.Fill, style.FillOpacity, state.Definitions, ink, style.Color, out var fill, out var fillGradient);
+        var strokeStatus = Paint(style.Stroke, style.StrokeOpacity, state.Definitions, ink, style.Color, out var stroke, out var strokeGradient);
+        if (fillStatus != PaintStatus.Ok || strokeStatus != PaintStatus.Ok) return false;
+        if (style.FillRule is not ("nonzero" or "evenodd") || style.StrokeCap is not ("butt" or "round" or "square") ||
+            style.StrokeJoin is not ("miter" or "round" or "bevel")) return false;
         if (fill == null && stroke == null) return true;
-        var strokeWidth = stroke == null ? 0 : Length(style.StrokeWidth);
+        var strokeWidth = stroke == null ? 0 : Length(style.StrokeWidth, style.EmSize);
         if (!float.IsFinite(strokeWidth) || strokeWidth < 0 || strokeWidth > 5000) return false;
-        var bounds = ink;
-        bounds.Inflate(strokeWidth / 2 + 1, strokeWidth / 2 + 1);
-        if (!float.IsFinite(bounds.Left) || !float.IsFinite(bounds.Top) || !DocumentLimits.FitsSurface((long)Math.Ceiling(bounds.Width + 1), (long)Math.Ceiling(bounds.Height + 1))) return false;
-        var rect = new SKRectI((int)MathF.Floor(bounds.Left), (int)MathF.Floor(bounds.Top), (int)MathF.Ceiling(bounds.Right), (int)MathF.Ceiling(bounds.Bottom));
-        // Draw the live cache at placement resolution. A 24-unit icon on a large canvas must not
-        // magnify a 24-pixel preview. The path and gradient coordinates are normalized to the box.
         var zoom = Math.Max(MathF.Sqrt(matrix.ScaleX * matrix.ScaleX + matrix.SkewY * matrix.SkewY),
             MathF.Sqrt(matrix.ScaleY * matrix.ScaleY + matrix.SkewX * matrix.SkewX));
-        if (!float.IsFinite(zoom) || zoom <= 0 || zoom > DocumentLimits.MaxSide || strokeWidth * zoom > 5000) return false;
+        if (!float.IsFinite(zoom) || zoom <= 0 || zoom > DocumentLimits.MaxSide) return false;
+        var nonScaling = style.VectorEffect.Trim().Equals("non-scaling-stroke", StringComparison.OrdinalIgnoreCase);
+        var layerStrokeWidth = nonScaling ? strokeWidth : strokeWidth * zoom;
+        if (!float.IsFinite(layerStrokeWidth) || layerStrokeWidth > 5000) return false;
+        var bounds = ink;
+        // Keep the one user-unit paint margin the original live-shape cache always carried; it
+        // absorbs antialiasing and fractional coordinates without cropping the stroke.
+        var margin = stroke == null ? 1 : nonScaling ? strokeWidth / (2 * zoom) + 1 / zoom : strokeWidth / 2 + 1;
+        bounds.Inflate(margin, margin);
+        if (!float.IsFinite(bounds.Left) || !float.IsFinite(bounds.Top) || !float.IsFinite(bounds.Right) || !float.IsFinite(bounds.Bottom) ||
+            !DocumentLimits.FitsSurface((long)Math.Ceiling(bounds.Width + 1), (long)Math.Ceiling(bounds.Height + 1))) return false;
+        var rect = new SKRectI((int)MathF.Floor(bounds.Left), (int)MathF.Floor(bounds.Top),
+            (int)MathF.Ceiling(bounds.Right), (int)MathF.Ceiling(bounds.Bottom));
+        if (rect.Width <= 0 || rect.Height <= 0) return true;
+        // Draw the live cache at placement resolution. A 24-unit icon on a large canvas must not
+        // magnify a 24-pixel preview. The path and gradient coordinates are normalized to the box.
         var w = Math.Max(1, (long)Math.Round(rect.Width * (double)zoom));
         var h = Math.Max(1, (long)Math.Round(rect.Height * (double)zoom));
-        if (!DocumentLimits.FitsSurface(w, h) || w * h > budget) throw new InvalidDataException("The SVG exceeds the document memory limit.");
+        if (!DocumentLimits.FitsSurface(w, h) || w * h > state.Budget) throw new InvalidDataException("The SVG exceeds the document memory limit.");
         var geometry = VectorPath.FromOutline(path, rect, fill != null, style.FillRule == "evenodd");
-        if (geometry == null || geometry.Nodes.Length > 4096) return false;
+        if (geometry == null || geometry.Nodes.Length > DocumentLimits.MaxVectorNodesPerPath) return false;
+        if ((long)state.Nodes + geometry.Nodes.Length > DocumentLimits.MaxVectorNodesPerDocument)
+            throw new InvalidDataException("The SVG exceeds the document memory limit.");
+        state.Nodes += geometry.Nodes.Length;
         StrokeDash? dash = null;
-        if (style.Dash != "none")
+        if (style.Dash != "none" && style.Dash.Trim().Length > 0)
         {
+            var dashScale = nonScaling ? 1 : zoom;
             var intervals = style.Dash.Split([',', ' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
-                .Select(item => (double)Length(item) * zoom).ToArray();
+                .Select(item => (double)Length(item, style.EmSize) * dashScale).ToArray();
+            if (intervals.Any(value => !double.IsFinite(value) || value < 0)) return false;
+            if (intervals.Length == 0) return true;
             if (intervals.Length % 2 != 0) intervals = [.. intervals, .. intervals];
-            dash = new StrokeDash(intervals, Length(style.DashOffset) * zoom).Normalized();
+            dash = new StrokeDash(intervals, Length(style.DashOffset, style.EmSize) * dashScale).Normalized();
             if (dash == null) return false;
         }
-        var miter = Length(style.Miter);
+        var miter = Length(style.Miter, style.EmSize);
         if (!float.IsFinite(miter) || miter < 1) return false;
         var shape = new ShapeStyle(ShapeKind.Path, fill ?? 0, 0)
         {
             Path = geometry, Dash = dash, FillEnabled = fill != null, Stroke = stroke, StrokeEnabled = strokeWidth > 0,
-            StrokeWidth = strokeWidth * zoom, RoundCaps = style.StrokeCap == "round",
+            StrokeWidth = layerStrokeWidth, RoundCaps = style.StrokeCap == "round",
             StrokeOptions = strokeWidth > 0 && (style.StrokeJoin != "miter" || style.StrokeCap == "square" || miter != 4)
                 ? new VectorStroke
                 {
@@ -232,11 +333,14 @@ public static partial class SvgImporter
             FillGradient = fillGradient?.Invoke(rect), StrokeGradient = strokeGradient?.Invoke(rect)
         };
         var pixels = EditorSession.RenderShape(shape, (int)w, (int)h);
-        owned.Add(pixels);
-        budget -= w * h;
+        state.Owned.Add(pixels);
+        state.Budget -= w * h;
         var layer = Layer.Raster(name, pixels);
         layer.Shape = shape;
         layer.Opacity = opacity;
+        layer.Visible = visible;
+        layer.Blend = blend;
+        layer.Effects = effects;
         var placement = SKMatrix.CreateScale((float)rect.Width / w, (float)rect.Height / h)
             .PostConcat(SKMatrix.CreateTranslation(rect.Left, rect.Top)).PostConcat(matrix);
         layer.Transform = LayerTransform.FromMatrix(placement, (int)w, (int)h);
@@ -244,115 +348,287 @@ public static partial class SvgImporter
         return true;
     }
 
-    private static bool ReadText(XElement element, List<Layer> layers, Style style, SKMatrix matrix, float opacity,
-        string name, IReadOnlyDictionary<string, XElement> gradients, ref long budget, List<SKBitmap> owned)
+    private enum FilterPlan { None, Native, Raster }
+
+    private static FilterPlan PlanFilter(XElement element, Style style, SKMatrix matrix, ImportState state, out LayerEffects? effects)
     {
-        if (element.Elements().Any() || style.Stroke != "none" ||
-            element.Attributes().Any(a => a.Name.LocalName is "rotate" or "textLength" or "dominant-baseline" or "alignment-baseline"))
-            return false;
-        var preserve = element.AncestorsAndSelf().Attributes(XNamespace.Xml + "space").FirstOrDefault()?.Value == "preserve";
-        var value = preserve ? Regex.Replace(element.Value, @"[\r\n\t]", " ") : Regex.Replace(element.Value, @"\s+", " ").Trim();
-        if (value.Length == 0) return true;
-        var size = Length(style.FontSize);
-        var spacing = style.LetterSpacing.Trim();
-        var tracking = spacing == "normal" ? 0 : spacing.EndsWith("em", StringComparison.Ordinal)
-            ? Length(spacing[..^2]) * size : Length(spacing);
-        if (!float.IsFinite(tracking) || tracking is < -100 or > 1000) return false;
-        if (value.Length > TextStyle.MaxLength || !float.IsFinite(size) || size <= 0 || size > 4096 ||
-            !Paint(style.Fill, style.FillOpacity, gradients, SKRect.Empty, out var fill, out var gradient) || gradient != null)
-            return false;
-        if (fill == null) return true;
-        var bold = style.FontWeight is "bold" or "bolder";
-        var weight = int.TryParse(style.FontWeight, out var number) ? number : bold ? 700 : 400;
-        var italic = style.FontStyle is "italic" or "oblique";
-        var text = new TextStyle
+        effects = null;
+        var filter = Attr(element, "filter", "").Trim();
+        if (filter.Length == 0 || filter.Equals("none", StringComparison.OrdinalIgnoreCase)) return FilterPlan.None;
+        if (!TryLocalReference(filter, out var id) || !state.Definitions.TryGetValue(id, out var definition) ||
+            definition.Name != SvgNamespace + "filter") return FilterPlan.None; // an unresolved filter reference is ignored by SVG
+        var primitives = definition.Elements().ToArray();
+        if (primitives.Length != 1 || primitives[0].Name != SvgNamespace + "feDropShadow") return FilterPlan.Raster;
+        var shadow = primitives[0];
+        var zoom = Math.Max(MathF.Sqrt(matrix.ScaleX * matrix.ScaleX + matrix.SkewY * matrix.SkewY),
+            MathF.Sqrt(matrix.ScaleY * matrix.ScaleY + matrix.SkewX * matrix.SkewX));
+        if (!float.IsFinite(zoom) || zoom <= 0) zoom = 1;
+        float N(string name) => shadow.Attribute(name) is { } raw && Values(raw.Value) is { Length: > 0 } values && float.IsFinite(values[0]) ? values[0] : 0;
+        var dx = N("dx") * zoom;
+        var dy = N("dy") * zoom;
+        var deviation = Values((string?)shadow.Attribute("stdDeviation") ?? "0");
+        var sigma = deviation.Length switch { 0 => 0, 1 => deviation[0], _ => Math.Max(deviation[0], deviation[1]) };
+        if (!float.IsFinite(dx) || !float.IsFinite(dy) || !float.IsFinite(sigma) || sigma < 0) return FilterPlan.Raster;
+        if (!Color(Attr(shadow, "flood-color", "black"), "1", out var flood, style.Color) || flood is not { } rgba) return FilterPlan.Raster;
+        var floodOpacity = shadow.Attribute("flood-opacity") is { } fo && float.TryParse(fo.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? Math.Clamp(parsed, 0, 1) : 1;
+        var distance = MathF.Sqrt(dx * dx + dy * dy);
+        var angle = distance > 0.0001f ? Math.Atan2(dy, -dx) * 180 / Math.PI : 90;
+        effects = new LayerEffects
         {
-            FontSource = element.AncestorsAndSelf().Select(x => x.Annotation<SvgSource>()).FirstOrDefault(x => x != null),
-            FontStyle = new(Math.Clamp(weight, 1, 1000), 5, italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright),
-            Text = value, Size = size, Tracking = tracking, Color = fill.Value,
-            FontFamily = style.FontFamily.Split(',')[0].Trim(' ', '\'', '"'),
-            Bold = weight >= 600, Italic = italic
-        }.Clamped();
-        var layout = new TextLayout(text);
-        if (!DocumentLimits.FitsSurface(layout.Width, layout.Height) || (long)layout.Width * layout.Height > budget)
-            throw new InvalidDataException("The SVG exceeds the document memory limit.");
-        var line = layout.Lines[0];
-        var anchor = style.TextAnchor switch { "middle" => line.VisibleWidth / 2, "end" => line.VisibleWidth, _ => 0 };
-        var x = Length(element, "x", 0) + Length(element, "dx", 0) - line.X - anchor;
-        var y = Length(element, "y", 0) + Length(element, "dy", 0) - line.Baseline;
-        if (!float.IsFinite(x) || !float.IsFinite(y)) return false;
-        var pixels = layout.Render();
-        owned.Add(pixels);
-        budget -= (long)pixels.Width * pixels.Height;
-        var layer = Layer.Raster(name == "text" ? text.LayerName() : name, pixels);
-        layer.Text = text;
-        layer.Opacity = opacity;
-        layer.Transform = LayerTransform.FromMatrix(SKMatrix.Concat(matrix, SKMatrix.CreateTranslation(x, y)), pixels.Width, pixels.Height);
-        layers.Add(layer);
-        return true;
+            Shadow = new ShadowEffect
+            {
+                Enabled = true, Angle = angle, Distance = distance, Blur = Math.Min(ShadowEffect.MaxBlur, sigma * 2 * zoom),
+                Color = (rgba & 0xFFFFFF) | 0xFF000000, Opacity = Math.Clamp((rgba >> 24) / 255.0 * floodOpacity, 0, 1)
+            }
+        };
+        return FilterPlan.Native;
     }
 
-    private static bool ReadEmbeddedImage(XElement element, List<Layer> layers, SKMatrix matrix, float opacity,
-        string name, ref long budget, List<SKBitmap> owned)
+    private static bool ReadEmbeddedImage(XElement element, Style style, SKMatrix matrix, float opacity, string name, bool visible,
+        BlendMode blend, LayerEffects? effects, ImportState state, Viewport viewport, List<Layer> layers)
     {
         var reference = (string?)element.Attribute("href") ??
             (string?)element.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink"));
-        if (reference == null || reference.Length > MaxSvgCharacters) return false;
-        var split = reference.IndexOf(',');
-        if (split < 0 || reference[..split] is not ("data:image/png;base64" or "data:image/jpeg;base64" or "data:image/webp;base64"))
-            return false;
+        if (reference == null || reference.Length > MaxSvgCharacters) return true;
         byte[] bytes;
-        try { bytes = Convert.FromBase64String(reference[(split + 1)..]); }
-        catch (FormatException) { return false; }
+        if (reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            if (reference.StartsWith("#", StringComparison.Ordinal) || reference.StartsWith("data:image/svg", StringComparison.OrdinalIgnoreCase)) return false;
+            var split = reference.IndexOf(',');
+            if (split < 0 || !reference[..split].EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) return false;
+            try { bytes = Convert.FromBase64String(reference[(split + 1)..]); }
+            catch (FormatException) { return false; }
+        }
+        else if (reference.StartsWith('#')) return true;
+        else
+        {
+            var basePath = EffectiveBasePath(element, state.BasePath);
+            if (basePath == null || reference.Contains("://", StringComparison.Ordinal) || reference.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var relative = Uri.UnescapeDataString(reference.Split('#', '?')[0]).Replace('/', Path.DirectorySeparatorChar);
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(basePath, relative)); }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+            var root = Path.GetFullPath(basePath);
+            if (!full.StartsWith(root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return false;
+            if (!File.Exists(full)) return true;
+            try
+            {
+                var fileInfo = new FileInfo(full);
+                if (fileInfo.Length > 64L * 1024 * 1024) return false;
+                bytes = File.ReadAllBytes(full);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        }
         using var data = SKData.CreateCopy(bytes);
         using var codec = SKCodec.Create(data);
-        if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Webp))
+        if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Webp or SKEncodedImageFormat.Gif))
             return false;
         var info = codec.Info;
-        if (!DocumentLimits.FitsSurface(info.Width, info.Height) || (long)info.Width * info.Height > budget)
+        if (!DocumentLimits.FitsSurface(info.Width, info.Height) || (long)info.Width * info.Height > state.Budget)
             throw new InvalidDataException("The SVG exceeds the document memory limit.");
-        var width = Length(element, "width", info.Width);
-        var height = Length(element, "height", info.Height);
-        var x = Length(element, "x", 0);
-        var y = Length(element, "y", 0);
+        var width = element.Attribute("width") == null ? info.Width : ResolveLength(element, "width", info.Width, true, viewport, style.EmSize);
+        var height = element.Attribute("height") == null ? info.Height : ResolveLength(element, "height", info.Height, false, viewport, style.EmSize);
+        var x = ResolveLength(element, "x", 0, true, viewport, style.EmSize);
+        var y = ResolveLength(element, "y", 0, false, viewport, style.EmSize);
         if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width) || !float.IsFinite(height) || width <= 0 || height <= 0)
             return false;
-        var sx = width / info.Width;
-        var sy = height / info.Height;
-        var aspect = (string?)element.Attribute("preserveAspectRatio");
-        if (aspect is null or "xMidYMid" or "xMidYMid meet")
+        if (!TryPreserveAspectRatio((string?)element.Attribute("preserveAspectRatio"), out var none, out var alignX, out var alignY, out var slice) || slice)
+            return false;
+        float sx = width / info.Width, sy = height / info.Height;
+        if (none) { }
+        else
         {
             sx = sy = Math.Min(sx, sy);
-            x += (width - info.Width * sx) / 2;
-            y += (height - info.Height * sy) / 2;
+            x += (width - info.Width * sx) * alignX;
+            y += (height - info.Height * sy) * alignY;
         }
-        else if (aspect != "none") return false;
         using var stream = new MemoryStream(bytes, writable: false);
         var pixels = ImageFiles.Load(stream, name, ColorDepth.Eight);
-        owned.Add(pixels);
-        budget -= (long)pixels.Width * pixels.Height;
+        state.Owned.Add(pixels);
+        state.Budget -= (long)pixels.Width * pixels.Height;
         var layer = Layer.Raster(name, pixels);
         layer.Opacity = opacity;
+        layer.Visible = visible;
+        layer.Blend = blend;
+        layer.Effects = effects;
         layer.Transform = LayerTransform.FromMatrix(SKMatrix.Concat(matrix, new SKMatrix(sx, 0, x, 0, sy, y, 0, 0, 1)), info.Width, info.Height);
         layers.Add(layer);
         return true;
     }
 
-    private static bool ApplyClip(XElement definition, SKMatrix transform, IEnumerable<Layer> content)
+    // SVG lengths and percentages in clipPath content resolve against the closest viewport too.
+    private static SKPath? Shape(XElement element, Viewport viewport, float emSize = 16)
     {
-        if ((string?)definition.Attribute("clipPathUnits") is not (null or "userSpaceOnUse") ||
-            !TryTransform((string?)definition.Attribute("transform"), out var clip)) return false;
-        using var outline = new SKPath();
-        foreach (var child in definition.Elements())
+        var kind = element.Name.LocalName;
+        if (kind == "path")
         {
-            using var path = Shape(child);
-            if (path == null || !TryTransform((string?)child.Attribute("transform"), out var local)) return false;
-            path.Transform(SKMatrix.Concat(transform, SKMatrix.Concat(clip, local)));
-            if ((string?)child.Attribute("clip-rule") == "evenodd") path.FillType = SKPathFillType.EvenOdd;
-            if (outline.IsEmpty) { outline.AddPath(path); outline.FillType = path.FillType; }
-            else if (!outline.Op(path, SKPathOp.Union, outline)) return false;
+            try { return SKPath.ParseSvgPathData((string?)element.Attribute("d") ?? ""); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return null; }
         }
-        if (outline.IsEmpty) return false;
+        float N(string property, float fallback = 0) => ResolveLength(element, property, fallback, property is not ("y" or "cy" or "y1" or "y2" or "height" or "ry"), viewport, emSize);
+        var path = new SKPath();
+        switch (kind)
+        {
+            case "rect":
+                var width = N("width");
+                var height = N("height");
+                var bounds = SKRect.Create(N("x"), N("y"), width, height);
+                if (!float.IsFinite(bounds.Left) || !float.IsFinite(bounds.Top) || !float.IsFinite(bounds.Width) || !float.IsFinite(bounds.Height) || bounds.Width <= 0 || bounds.Height <= 0) break;
+                var rx = element.Attribute("rx") is { } rxRaw ? ResolveLength(element, "rx", 0, true, viewport, emSize) : float.NaN;
+                var ry = element.Attribute("ry") is { } ryRaw ? ResolveLength(element, "ry", 0, false, viewport, emSize) : float.NaN;
+                if (!float.IsFinite(rx) && !float.IsFinite(ry)) rx = ry = 0;
+                else if (!float.IsFinite(rx)) rx = ry;
+                else if (!float.IsFinite(ry)) ry = rx;
+                if (rx < 0 || ry < 0) break;
+                path.AddRoundRect(bounds, Math.Min(rx, width / 2), Math.Min(ry, height / 2));
+                break;
+            case "circle":
+                var radius = ResolveRadiusPercent(element, "r", 0, viewport, emSize);
+                if (!float.IsFinite(radius) || radius < 0) break;
+                path.AddCircle(N("cx"), N("cy"), radius);
+                break;
+            case "ellipse":
+                var rxValue = N("rx");
+                var ryValue = N("ry");
+                if (!float.IsFinite(rxValue) || !float.IsFinite(ryValue) || rxValue < 0 || ryValue < 0) break;
+                path.AddOval(SKRect.Create(N("cx") - rxValue, N("cy") - ryValue, 2 * rxValue, 2 * ryValue));
+                break;
+            case "line":
+                path.MoveTo(N("x1"), N("y1")); path.LineTo(N("x2"), N("y2"));
+                break;
+            case "polygon":
+            case "polyline":
+                var points = Values((string?)element.Attribute("points"));
+                if (points.Length is >= 4 and <= 65536 && points.Length % 2 == 0 && points.All(float.IsFinite))
+                    path.AddPoly(Enumerable.Range(0, points.Length / 2).Select(i => new SKPoint(points[2 * i], points[2 * i + 1])).ToArray(),
+                        close: kind == "polygon");
+                break;
+            default:
+                path.Dispose();
+                return null;
+        }
+        return path;
+    }
+
+    private static bool ViewBoxMatrix(float width, float height, float[] box, string? aspect, out SKMatrix matrix, out Viewport viewport)
+    {
+        matrix = SKMatrix.Identity;
+        viewport = new Viewport(width, height);
+        if (box.Length == 0) return true;
+        if (box.Length != 4 || box.Any(n => !float.IsFinite(n)) || box[2] <= 0 || box[3] <= 0) return false;
+        if (!TryPreserveAspectRatio(aspect, out var none, out var alignX, out var alignY, out var slice)) return false;
+        float sx = width / box[2], sy = height / box[3];
+        if (none)
+            matrix = new(sx, 0, -box[0] * sx, 0, sy, -box[1] * sy, 0, 0, 1);
+        else
+        {
+            var factor = slice ? Math.Max(sx, sy) : Math.Min(sx, sy);
+            matrix = new(factor, 0, (width - box[2] * factor) * alignX - box[0] * factor,
+                0, factor, (height - box[3] * factor) * alignY - box[1] * factor, 0, 0, 1);
+        }
+        var vw = matrix.ScaleX != 0 ? width / matrix.ScaleX : box[2];
+        var vh = matrix.ScaleY != 0 ? height / matrix.ScaleY : box[3];
+        viewport = new Viewport(vw, vh);
+        return true;
+    }
+
+    private static bool TryPreserveAspectRatio(string? raw, out bool none, out float alignX, out float alignY, out bool slice)
+    {
+        none = false; alignX = .5f; alignY = .5f; slice = false;
+        var tokens = (raw ?? "xMidYMid meet").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var index = 0;
+        if (tokens.Length > 0 && tokens[0].Equals("defer", StringComparison.OrdinalIgnoreCase)) index = 1;
+        if (index >= tokens.Length) return false;
+        var align = tokens[index++];
+        if (align.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            if (index != tokens.Length) return false;
+            none = true;
+            return true;
+        }
+        var match = Regex.Match(align, @"^x(Min|Mid|Max)Y(Min|Mid|Max)$", RegexOptions.IgnoreCase);
+        if (!match.Success) return false;
+        static float Align(string value) => value.ToLowerInvariant() switch { "min" => 0, "max" => 1, _ => .5f };
+        alignX = Align(match.Groups[1].Value); alignY = Align(match.Groups[2].Value);
+        if (index < tokens.Length)
+        {
+            var mode = tokens[index++];
+            if (mode.Equals("slice", StringComparison.OrdinalIgnoreCase)) slice = true;
+            else if (!mode.Equals("meet", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return index == tokens.Length;
+    }
+
+    private static SKRect? LocalClipBounds(XElement element, Style style, Viewport viewport, ImportState state)
+    {
+        var kind = element.Name.LocalName;
+        if (kind is "path" or "rect" or "circle" or "ellipse" or "line" or "polygon" or "polyline")
+        {
+            using var path = Shape(element, viewport, style.EmSize);
+            return path == null || path.IsEmpty ? null : path.TightBounds;
+        }
+        if (kind is "text" or "tspan")
+        {
+            var bounds = SKRect.Empty;
+            var x = ResolveLength(element, "x", 0, true, viewport, style.EmSize);
+            var y = ResolveLength(element, "y", 0, false, viewport, style.EmSize);
+            var value = Regex.Replace(element.Value, @"\s+", " ").Trim();
+            AddTextEstimate(SKMatrix.Identity, x, y, style.EmSize, value, ref bounds);
+            return bounds.IsEmpty ? null : bounds;
+        }
+        var result = SKRect.Empty;
+        foreach (var child in element.Elements())
+            CollectGeometryBounds(child, style, SKMatrix.Identity, viewport, state, ref result, 0);
+        return result.IsEmpty ? null : result;
+    }
+
+    private static bool ApplyClip(XElement definition, SKMatrix targetMatrix, SKRect? boundingBox, Style targetStyle,
+        Viewport viewport, ImportState state, IEnumerable<Layer> content)
+    {
+        var units = Attr(definition, "clipPathUnits", "userSpaceOnUse").Trim();
+        var unitsMatrix = SKMatrix.Identity;
+        if (units.Equals("objectBoundingBox", StringComparison.OrdinalIgnoreCase))
+        {
+            if (boundingBox is not { } box || box.Width <= 0 || box.Height <= 0) return false;
+            unitsMatrix = new SKMatrix(box.Width, 0, box.Left, 0, box.Height, box.Top, 0, 0, 1);
+        }
+        else if (!units.Equals("userSpaceOnUse", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!TryTransform((string?)definition.Attribute("transform"), out var clipTransform)) return false;
+        var baseMatrix = SKMatrix.Concat(targetMatrix, SKMatrix.Concat(unitsMatrix, clipTransform));
+        using var outline = new SKPath();
+        var hasPath = false;
+        bool Add(XElement child, SKMatrix parentTransform, int depth)
+        {
+            if (depth > 16 || child.Name.Namespace != SvgNamespace) return depth <= 16;
+            var kind = child.Name.LocalName;
+            if (kind is "title" or "desc") return true;
+            if (!TryTransform((string?)child.Attribute("transform"), out var childLocal)) return false;
+            var matrix = SKMatrix.Concat(parentTransform, childLocal);
+            if (kind is "g" or "a" or "switch")
+            {
+                foreach (var nested in child.Elements())
+                    if (!Add(nested, matrix, depth + 1)) return false;
+                return true;
+            }
+            using var path = Shape(child, viewport, targetStyle.EmSize);
+            if (path == null || path.IsEmpty) return path != null;
+            path.Transform(matrix);
+            if ((child.Attribute("clip-rule")?.Value ?? targetStyle.ClipRule).Trim().Equals("evenodd", StringComparison.OrdinalIgnoreCase))
+                path.FillType = SKPathFillType.EvenOdd;
+            if (!hasPath) { outline.AddPath(path); outline.FillType = path.FillType; hasPath = true; }
+            else if (!outline.Op(path, SKPathOp.Union, outline)) return false;
+            return true;
+        }
+        foreach (var child in definition.Elements())
+            if (!Add(child, baseMatrix, 0)) return false;
+        if (!hasPath || outline.IsEmpty) return false;
+        return ApplyOutlineMask(outline, content, state);
+    }
+
+    private static bool ApplyOutlineMask(SKPath outline, IEnumerable<Layer> content, ImportState state)
+    {
         foreach (var layer in Document.Flatten(content))
         {
             if (layer.Pixels is not { } pixels) continue;
@@ -364,212 +640,33 @@ public static partial class SvgImporter
                 using var other = existing.Build(pixels.Width, pixels.Height);
                 if (!local.Op(other, SKPathOp.Intersect, local)) return false;
             }
-            layer.VectorMask = VectorPath.FromOutline(local, pixels.Info.Rect, true, local.FillType == SKPathFillType.EvenOdd);
-            if (layer.VectorMask == null || layer.VectorMask.Nodes.Length > 4096) return false;
+            var mask = VectorPath.FromOutline(local, pixels.Info.Rect, true, local.FillType == SKPathFillType.EvenOdd);
+            if (mask == null || mask.Nodes.Length > DocumentLimits.MaxVectorNodesPerPath) return false;
+            if ((long)state.Nodes + mask.Nodes.Length > DocumentLimits.MaxVectorNodesPerDocument)
+                throw new InvalidDataException("The SVG exceeds the document memory limit.");
+            state.Nodes += mask.Nodes.Length;
+            layer.VectorMask = mask;
         }
         return true;
     }
 
-    private static SKPath? Shape(XElement element)
+    private static string? EffectiveBasePath(XElement element, string? documentBase)
     {
-        var kind = element.Name.LocalName;
-        if (kind == "path") return SKPath.ParseSvgPathData((string?)element.Attribute("d") ?? "");
-        var path = new SKPath();
-        float N(string property) => Length(element, property, 0);
-        switch (kind)
+        if (documentBase == null) return null;
+        var current = documentBase;
+        foreach (var node in element.AncestorsAndSelf().Reverse())
         {
-            case "rect":
-                var bounds = SKRect.Create(N("x"), N("y"), N("width"), N("height"));
-                var rx = Length(element, "rx", N("ry"));
-                var ry = Length(element, "ry", rx);
-                path.AddRoundRect(bounds, rx, ry);
-                break;
-            case "circle":
-                path.AddCircle(N("cx"), N("cy"), N("r"));
-                break;
-            case "ellipse":
-                path.AddOval(SKRect.Create(N("cx") - N("rx"), N("cy") - N("ry"), 2 * N("rx"), 2 * N("ry")));
-                break;
-            case "line":
-                path.MoveTo(N("x1"), N("y1")); path.LineTo(N("x2"), N("y2"));
-                break;
-            case "polygon":
-            case "polyline":
-                var points = Values((string?)element.Attribute("points"));
-                if (points.Length is >= 4 and <= 16384 && points.Length % 2 == 0)
-                    path.AddPoly(Enumerable.Range(0, points.Length / 2).Select(i => new SKPoint(points[2 * i], points[2 * i + 1])).ToArray(),
-                        close: kind == "polygon");
-                break;
-            default:
-                path.Dispose();
-                return null;
-        }
-        return path;
-    }
-
-    private static bool Paint(string value, string alpha, IReadOnlyDictionary<string, XElement> gradients, SKRect ink,
-        out uint? color, out Func<SKRectI, VectorGradient>? gradient)
-    {
-        gradient = null;
-        if (!value.StartsWith("url(#", StringComparison.Ordinal) || !value.EndsWith(')'))
-            return Color(value, alpha, out color);
-        color = null;
-        var opacity = Fraction(alpha);
-        // Only follow local gradient references. Bound both cycles and deep chains.
-        var chain = new List<XElement>();
-        var id = value[5..^1];
-        while (true)
-        {
-            if (chain.Count >= 16 || !gradients.TryGetValue(id, out var item) || chain.Contains(item) ||
-                item.Name.LocalName is not ("linearGradient" or "radialGradient")) return false;
-            chain.Add(item);
-            var href = item.Attributes().FirstOrDefault(a => a.Name.LocalName == "href")?.Value;
-            if (href == null) break;
-            if (!href.StartsWith('#')) return false;
-            id = href[1..];
-        }
-        string? Attribute(string key) => chain.Select(e => (string?)e.Attribute(key)).FirstOrDefault(v => v != null);
-        if (!TryTransform(Attribute("gradientTransform"), out var transform) || Attribute("spreadMethod") is not (null or "pad")
-            || !float.IsFinite(opacity) || opacity is < 0 or > 1) return false;
-        var units = Attribute("gradientUnits");
-        if (units is not (null or "objectBoundingBox" or "userSpaceOnUse")) return false;
-        var relative = units != "userSpaceOnUse";
-        float Position(string attr, string defaultValue)
-        {
-            var raw = Attribute(attr) ?? defaultValue;
-            return relative ? Fraction(raw) : Length(raw);
-        }
-        var radial = chain[0].Name.LocalName == "radialGradient";
-        var start = radial ? new SKPoint(Position("cx", "50%"), Position("cy", "50%")) :
-            new SKPoint(Position("x1", "0%"), Position("y1", "0%"));
-        var end = radial ? new SKPoint(start.X + Position("r", "50%"), start.Y) :
-            new SKPoint(Position("x2", "100%"), Position("y2", "0%"));
-        if (radial && (Attribute("fx") != null || Attribute("fy") != null || Attribute("fr") != null)) return false;
-        if (relative)
-            transform = SKMatrix.Concat(new(ink.Width, 0, ink.Left, 0, ink.Height, ink.Top, 0, 0, 1), transform);
-        var from = transform.MapPoint(start);
-        var to = transform.MapPoint(end);
-        // Project the gradient normal, not just its endpoints, through an affine transform.
-        var delta = end - start;
-        var across = transform.MapPoint(start + new SKPoint(-delta.Y, delta.X)) - from;
-        var along = to - from;
-        if (radial)
-        {
-            if (Math.Abs(across.Length - along.Length) > .001f ||
-                Math.Abs(across.X * along.X + across.Y * along.Y) > .001f * across.Length * along.Length) return false;
-        }
-        else if (across.Length > 0)
-        {
-            var normal = new SKPoint(across.Y, -across.X);
-            var factor = (along.X * normal.X + along.Y * normal.Y) / (normal.X * normal.X + normal.Y * normal.Y);
-            to = from + new SKPoint(normal.X * factor, normal.Y * factor);
-        }
-        var x1 = from.X; var y1 = from.Y; var x2 = to.X; var y2 = to.Y;
-        if (!(float.IsFinite(x1) && float.IsFinite(y1) && float.IsFinite(x2) && float.IsFinite(y2))) return false;
-        var stops = chain.FirstOrDefault(e => e.HasElements)?.Elements().Take(65).ToArray() ?? [];
-        if (stops.Length is < 2 or > 64) return false;
-        var colors = new List<GradientColorStop>(stops.Length);
-        var alphas = new List<GradientOpacityStop>(stops.Length);
-        float last = 0;
-        foreach (var stop in stops)
-        {
-            if (stop.Name != SvgNamespace + "stop") return false;
-            string Get(string key, string fallback) => (string?)stop.Attribute(key) ?? fallback;
-            var offset = Fraction((string?)stop.Attribute("offset") ?? "0");
-            if (!float.IsFinite(offset) || !Color(Get("stop-color", "black"), Get("stop-opacity", "1"), out var stopColor)
-                || stopColor is not { } rgba) return false;
-            last = Math.Clamp(offset, last, 1);
-            colors.Add(new(last, rgba | 0xFF000000));
-            alphas.Add(new(last, (rgba >> 24) / 255.0 * opacity));
-        }
-        var ramp = new GradientRamp { Colors = colors.ToArray(), Opacities = alphas.ToArray() };
-        color = 0xFFFFFFFF;
-        gradient = rect => new(ramp, radial)
-        {
-            Endpoints = new((x1 - rect.Left) / rect.Width, (y1 - rect.Top) / rect.Height,
-                (x2 - rect.Left) / rect.Width, (y2 - rect.Top) / rect.Height) { IsShapePaint = true }
-        };
-        return true;
-    }
-
-    private static float Fraction(string value) => value.EndsWith('%') ? Length(value[..^1]) / 100 : Length(value);
-
-    private static bool Color(string value, string alpha, out uint? color)
-    {
-        color = null;
-        value = value.Trim().ToLowerInvariant();
-        if (value == "none") return true;
-        if (value.Length > 0 && char.IsLetter(value[0]))
-        {
-            if (Enum.TryParse<System.Drawing.KnownColor>(value, true, out var known))
+            if (node.Attribute(XmlNamespace + "base") is not { } attribute) continue;
+            var reference = attribute.Value.Trim();
+            if (reference.Length == 0) continue;
+            if (reference.Contains("://", StringComparison.Ordinal)) current = null;
+            else if (Path.IsPathRooted(reference)) current = reference;
+            else if (current != null)
             {
-                var named = System.Drawing.Color.FromKnownColor(known);
-                if (!named.IsSystemColor) value = $"#{named.R:X2}{named.G:X2}{named.B:X2}{named.A:X2}";
+                try { current = Path.GetFullPath(Path.Combine(current, reference.Replace('/', Path.DirectorySeparatorChar))); }
+                catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { current = null; }
             }
         }
-        value = value switch { "black" => "#000000", "white" => "#ffffff", "red" => "#ff0000",
-            "green" => "#008000", "blue" => "#0000ff", "transparent" => "#00000000", _ => value };
-        // CSS places alpha last in #RGBA and #RRGGBBAA. SKColor expects it first.
-        if (value.StartsWith('#') && value.Length is 5 or 9)
-        {
-            if (value.Length == 5) value = $"#{value[1]}{value[1]}{value[2]}{value[2]}{value[3]}{value[3]}{value[4]}{value[4]}";
-            value = "#" + value[7..] + value[1..7];
-        }
-        var factor = Fraction(alpha);
-        if (!float.IsFinite(factor) || factor is < 0 or > 1) return false;
-        SKColor parsed;
-        if ((value.StartsWith("rgb(", StringComparison.Ordinal) || value.StartsWith("rgba(", StringComparison.Ordinal)) && value.EndsWith(')'))
-        {
-            var parts = value[(value.IndexOf('(') + 1)..^1].Split([',', ' ', '/', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length is not (3 or 4)) return false;
-            var channels = parts.Select((s, i) => i == 3 || s.EndsWith('%') ? Fraction(s) : Length(s) / 255).ToArray();
-            if (channels.Any(c => !float.IsFinite(c))) return false;
-            byte Channel(int index) => (byte)Math.Round(255 * Math.Clamp(channels[index], 0, 1));
-            parsed = new SKColor(Channel(0), Channel(1), Channel(2), channels.Length == 4 ? Channel(3) : (byte)255);
-        }
-        else if (!SKColor.TryParse(value, out parsed)) return false;
-        color = (uint)parsed.WithAlpha((byte)Math.Round(parsed.Alpha * factor));
-        return true;
-    }
-
-    private static float Length(XElement element, string name, float fallback) =>
-        element.Attribute(name) is { } value ? Length(value.Value) : fallback;
-    private static float Length(string value)
-    {
-        value = value.Trim();
-        var units = value.Length < 2 ? "" : value[^2..];
-        var factor = units switch { "px" => 1f, "pt" => 96f / 72, "pc" => 16f, "in" => 96f,
-            "mm" => 96f / 25.4f, "cm" => 96f / 2.54f, _ => 0f };
-        return float.TryParse(factor == 0 ? value : value[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var length)
-            ? length * (factor == 0 ? 1 : factor) : float.NaN;
-    }
-    private static float[] Values(string? input) => Regex.Matches(input ?? "", @"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
-        .Select(match => float.Parse(match.Value, CultureInfo.InvariantCulture)).ToArray();
-
-    private static bool TryTransform(string? value, out SKMatrix matrix)
-    {
-        matrix = SKMatrix.Identity;
-        if (string.IsNullOrWhiteSpace(value)) return true;
-        const string pattern = @"([a-zA-Z]+)\s*\(([^)]*)\)";
-        if (Regex.Replace(value, pattern, "").Trim(' ', ',', '\r', '\n', '\t').Length != 0) return false;
-        foreach (Match match in Regex.Matches(value, pattern))
-        {
-            var a = Values(match.Groups[2].Value);
-            if (a.Any(number => !float.IsFinite(number))) return false;
-            SKMatrix? next = match.Groups[1].Value switch
-            {
-                "matrix" when a.Length == 6 => new(a[0], a[2], a[4], a[1], a[3], a[5], 0, 0, 1),
-                "translate" when a.Length is 1 or 2 => SKMatrix.CreateTranslation(a[0], a.Length == 2 ? a[1] : 0),
-                "scale" when a.Length is 1 or 2 => SKMatrix.CreateScale(a[0], a.Length == 2 ? a[1] : a[0]),
-                "rotate" when a.Length == 1 => SKMatrix.CreateRotationDegrees(a[0]),
-                "rotate" when a.Length == 3 => SKMatrix.CreateRotationDegrees(a[0], a[1], a[2]),
-                "skewX" when a.Length == 1 => SKMatrix.CreateSkew(MathF.Tan(a[0] * MathF.PI / 180), 0),
-                "skewY" when a.Length == 1 => SKMatrix.CreateSkew(0, MathF.Tan(a[0] * MathF.PI / 180)),
-                _ => null
-            };
-            if (next is not { } transform || !transform.TryInvert(out _)) return false;
-            matrix = SKMatrix.Concat(matrix, transform);
-        }
-        return true;
+        return current;
     }
 }

@@ -30,10 +30,10 @@ public sealed partial record VectorPath
     /// <summary>Breaks a contour at the exact Bézier parameter, retaining the original curve on both sides.</summary>
     public VectorPath CutSegment(int segment, double t)
     {
-        if (!HasSegment(segment) || !double.IsFinite(t) || Nodes.Length >= 4096) return this;
+        if (!HasSegment(segment) || !double.IsFinite(t) || Nodes.Length >= DocumentLimits.MaxVectorNodesPerPath) return this;
         if (t <= .0001) return CutAtNode(segment);
         if (t >= .9999) return CutAtNode(SegmentEnd(segment));
-        if (Nodes.Length > 4094) return this;
+        if (Nodes.Length > DocumentLimits.MaxVectorNodesPerPath - 2) return this;
         var splitPath = SplitSegment(segment, t);
         return ReferenceEquals(this, splitPath) ? this : splitPath.CutAtNode(segment + 1);
     }

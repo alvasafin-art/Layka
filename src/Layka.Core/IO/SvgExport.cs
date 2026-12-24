@@ -163,11 +163,54 @@ internal sealed class SvgExport
         var id = $"paint{++sequence}";
         var paint = new XElement(Svg + (gradient.Radial ? "radialGradient" : "linearGradient"),
             new XAttribute("id", id), new XAttribute("gradientUnits", "userSpaceOnUse"));
+        if (gradient.Spread != GradientSpread.Pad)
+            paint.SetAttributeValue("spreadMethod", gradient.Spread == GradientSpread.Repeat ? "repeat" : "reflect");
         var (from, to) = ends.InPixels(pixels.Width, pixels.Height);
-        paint.SetAttributeValue(gradient.Radial ? "cx" : "x1", from.X);
-        paint.SetAttributeValue(gradient.Radial ? "cy" : "y1", from.Y);
-        if (gradient.Radial) paint.SetAttributeValue("r", (to - from).Length);
-        else { paint.SetAttributeValue("x2", to.X); paint.SetAttributeValue("y2", to.Y); }
+        if (gradient.Radial)
+        {
+            var u = to - from;
+            var radius = u.Length;
+            if (radius <= 0) return false;
+            var hasMinor = gradient.MinorX != null && gradient.MinorY != null;
+            var v = hasMinor
+                ? new SKPoint((float)(gradient.MinorX!.Value * pixels.Width), (float)(gradient.MinorY!.Value * pixels.Height))
+                : new SKPoint(-u.Y, u.X);
+            var hasFocal = gradient.FocalX != null || gradient.FocalY != null || gradient.FocalRadius > 0;
+            var focal = hasFocal
+                ? new SKPoint((float)((gradient.FocalX ?? ends.FromX) * pixels.Width), (float)((gradient.FocalY ?? ends.FromY) * pixels.Height))
+                : from;
+            paint.SetAttributeValue("cx", from.X); paint.SetAttributeValue("cy", from.Y); paint.SetAttributeValue("r", radius);
+            if (hasMinor)
+            {
+                // Local gradient space has its outer circle centred on `from` with `radius`. The
+                // transform maps that circle onto the imported ellipse (u, v).
+                var a = u.X / radius; var b = u.Y / radius; var c = v.X / radius; var d = v.Y / radius;
+                var tx = from.X - (a * from.X + c * from.Y);
+                var ty = from.Y - (b * from.X + d * from.Y);
+                paint.SetAttributeValue("gradientTransform", FormattableString.Invariant($"matrix({a} {b} {c} {d} {tx} {ty})"));
+                if (hasFocal)
+                {
+                    var dx = focal.X - from.X; var dy = focal.Y - from.Y;
+                    var det = a * d - b * c;
+                    if (Math.Abs(det) < 1e-7f) return false;
+                    var localX = (d * dx - b * dy) / det;
+                    var localY = (-c * dx + a * dy) / det;
+                    if (!float.IsFinite(localX) || !float.IsFinite(localY)) return false;
+                    paint.SetAttributeValue("fx", localX); paint.SetAttributeValue("fy", localY);
+                    if (gradient.FocalRadius > 0) paint.SetAttributeValue("fr", gradient.FocalRadius * radius);
+                }
+            }
+            else if (hasFocal)
+            {
+                paint.SetAttributeValue("fx", focal.X); paint.SetAttributeValue("fy", focal.Y);
+                if (gradient.FocalRadius > 0) paint.SetAttributeValue("fr", gradient.FocalRadius * radius);
+            }
+        }
+        else
+        {
+            paint.SetAttributeValue("x1", from.X); paint.SetAttributeValue("y1", from.Y);
+            paint.SetAttributeValue("x2", to.X); paint.SetAttributeValue("y2", to.Y);
+        }
         var ramp = gradient.Ramp;
         foreach (var position in ramp.Colors.Select(s => s.Position).Concat(ramp.Opacities.Select(s => s.Position)).Distinct().Order())
         {

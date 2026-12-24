@@ -152,9 +152,7 @@ public class EditableSvgTests
 
     [Theory]
     [InlineData("<g style='--a:var(--b);--b:var(--a)'><rect width='3' height='3' fill='var(--a)'/></g>")]
-    [InlineData("<use href='file:///not-a-file.svg'/>")]
     [InlineData("<defs><g id='a'><use href='#a'/></g></defs><use href='#a'/>")]
-    [InlineData("<rect width='10' height='10' style='filter:url(#unsupported)'/>")]
-    public void Unsupported_or_cyclic_sources_do_not_produce_partial_artwork(string extra) =>
+    public void Cyclic_sources_do_not_produce_partial_artwork(string extra) =>
         Assert.Null(Read("<rect width='5' height='5'/>" + extra));
 }

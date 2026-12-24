@@ -7,7 +7,7 @@ public sealed partial record VectorPath
     /// <summary>Convert Skia curves to editable cubic handles on the destination grid.</summary>
     internal static VectorPath? FromOutline(SKPath path, SKRectI rect, bool fill, bool evenOdd, bool mergeClosingAnchors = false)
     {
-        if (path.PointCount > 8192) return null;
+        if (path.PointCount > DocumentLimits.MaxVectorNodesPerPath + 64) return null;
         var nodes = new List<BezierNode>();
         using var iterator = path.CreateRawIterator();
         var points = new SKPoint[4];

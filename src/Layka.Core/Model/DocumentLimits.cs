@@ -36,6 +36,10 @@ public static class DocumentLimits
     internal const long MaxWarpPreviewCoverageBytes = 128L * 1024 * 1024;
     public const int MaxLayoutTracks = 4096;
     public const double MaxWarpCoordinate = 16;
+    /// <summary>Largest editable contour, in anchors. Detailed traced artwork and outlined lettering fit comfortably; one node array stays small enough to edit.</summary>
+    public const int MaxVectorNodesPerPath = 65_536;
+    /// <summary>Total anchors a vector document may convert. With <see cref="MaxVectorNodesPerPath"/> this bounds transient path arrays and the retained model without touching raster budgets.</summary>
+    public const int MaxVectorNodesPerDocument = 1_000_000;
 
     /// <summary>
     /// Total raster one document may hold, summed over every imported layer and mask. Only documents that genuinely
