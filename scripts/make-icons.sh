@@ -15,13 +15,27 @@ for size in 16 32 48 64 128 256 512 1024; do
 done
 
 python3 - "$OUT" <<'PY'
-import struct, sys
-out = sys.argv[1]
+import struct, subprocess, sys
+from pathlib import Path
+out = Path(sys.argv[1])
 
 # Windows .ico. Vista and later accept PNG payloads, which is what keeps this from being
 # mostly uncompressed bitmap: raw DIB entries make the same file roughly ten times larger.
-sizes = [16, 32, 48, 64, 128, 256]
-blobs = [(s, open(f"{out}/layka-{s}.png", "rb").read()) for s in sizes]
+base_sizes = {16, 32, 48, 64, 128, 256}
+
+# The Windows taskbar uses 24 px at 100% scale. Include frames at 25% steps through 500%.
+taskbar_sizes = range(24, 121, 6)
+
+def ico_frame(size):
+    if size in base_sizes:
+        return (out / f"layka-{size}.png").read_bytes()
+    return subprocess.run(
+        ["magick", str(out / "layka-1024.png"), "-filter", "Lanczos",
+         "-resize", f"{size}x{size}", "-depth", "8", "-strip", "PNG32:-"],
+        check=True, stdout=subprocess.PIPE,
+    ).stdout
+
+blobs = [(size, ico_frame(size)) for size in sorted(base_sizes.union(taskbar_sizes))]
 ico = bytearray(struct.pack("<HHH", 0, 1, len(blobs)))
 offset = 6 + 16 * len(blobs)
 for s, data in blobs:
