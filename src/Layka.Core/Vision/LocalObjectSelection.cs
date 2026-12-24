@@ -13,7 +13,7 @@ internal static class LocalObjectSelection
     {
         cancellation.ThrowIfCancellationRequested();
         if (point is { } hit && new PixelBuffer(source).Read(hit.X, hit.Y).A == 0) return null;
-        if (point == null && box == null) return null;
+        if (point == null && (box == null || !HasVisiblePixels(source, box.Value, cancellation))) return null;
 
         // Preserve the explicitly selected lettering tool. Normal photo selection
         // never crops, re-prompts, clips to the rectangle or re-ranks the model.
@@ -44,5 +44,18 @@ internal static class LocalObjectSelection
         using var matte = ObjectEdgeRefinement.Refine(source, prior, profile, cancellation);
         // Keep the chosen silhouette when edge refinement loses the clicked pixel.
         return Pixels.Clone(point is { } p && matte.GetPixel(p.X, p.Y).Alpha < 128 ? prior : matte);
+    }
+
+    private static bool HasVisiblePixels(SKBitmap source, SKRectI box, CancellationToken token)
+    {
+        box = SKRectI.Intersect(box, source.Info.Rect);
+        var pixels = new PixelBuffer(source);
+        for (int y = box.Top; y < box.Bottom; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int x = box.Left; x < box.Right; x++)
+                if (pixels.Read(x, y).A > 0) return true;
+        }
+        return false;
     }
 }

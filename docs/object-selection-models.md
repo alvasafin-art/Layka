@@ -9,7 +9,7 @@ Click a subject, draw a box around it, or use **Find object** after marking an a
 
 **Filter → Remove Background** starts with BiRefNet V1 Lite Matting. ViTMatte Small D646 estimates soft edges at image resolution. Layka blends the two predictions, adjusts coverage using nearby colours and recovers foreground colour on partially covered opaque source pixels. The original transparency and selection apply once. **Refine cutout edges** recomputes from the original layer with a wider unknown band.
 
-Choose a model pack on first launch or install individual weights in **Settings → Models → Layka**. Selection needs 15.7 MB of MobileSAM weights and 52.3 MB of ViTMatte weights. Background removal shares ViTMatte and adds 99 MB of BiRefNet V1. V2 is only used for **Refine openings**. Existing V1 and V2 downloads are reused. These tools work offline on ONNX Runtime. On Windows, DirectML can accelerate inference with CPU fallback. Linux uses the CPU.
+Choose a model pack on first launch or install individual weights in **Settings → Models → Layka**. Selection needs 15.7 MB of MobileSAM weights and 52.3 MB of ViTMatte weights. Background removal shares ViTMatte and adds 99 MB of BiRefNet V1. Depth Range Mask also uses V1 to find a foreground subject when no usable selection box is available. V2 is only used for **Refine openings**. Existing V1 and V2 downloads are reused. These tools work offline on ONNX Runtime. On Windows, DirectML can accelerate inference with CPU fallback. Linux uses the CPU.
 
 [Model notices](../packaging/THIRD-PARTY-NOTICES.txt) · [Weights and modifications](../packaging/model-licenses/Selection-NOTICE.txt) · [Downloads](https://github.com/alvasafin-art/Layka/releases/tag/models-selection-v1)
 

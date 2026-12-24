@@ -8,7 +8,8 @@ namespace Layka.App;
 
 public enum EditorTheme { Classic, DarkNeutral, LightNeutral }
 
-public enum ObjectSelectionSource { AnySubject, Person, PlainBackdrop, ComfyUI, MobileSam = 5, EfficientSamTi = 6, Local = 7 }
+// Keep the numeric IDs used by existing settings files. Other old values migrate to Local.
+public enum ObjectSelectionSource { ComfyUI = 3, Local = 7 }
 
 /// <summary>Preferences remembered between launches, stored in the platform's config directory (<see cref="AppPaths.Config"/>).</summary>
 public sealed class Settings
@@ -67,7 +68,6 @@ public sealed class Settings
     public ObjectSelectionProfile LocalSelectionProfile { get; set; }
     public string ToolsPosition { get; set; } = "Left";
     public ToolPaletteSettings? ToolPalette { get; set; }
-    public int PromptSelectionRevision { get; set; } = 1;
     public string? ObjectSelectionComfyModel { get; set; }
     public Layka.Editing.ViewOptions View { get; set; } = new();
     public double TabletPressure { get; set; } = 1;
@@ -494,12 +494,6 @@ public sealed class Settings
                 progress[topic.Id] = saved >= oldLength ? topic.Steps.Length : 0;
             }
             value.TutorialRevision = 2;
-        }
-        if (!document.RootElement.TryGetProperty(nameof(PromptSelectionRevision), out _))
-        {
-            if (value.ObjectSelectionModel is ObjectSelectionSource.MobileSam or ObjectSelectionSource.EfficientSamTi)
-                value.ObjectSelectionModel = ObjectSelectionSource.Local;
-            value.PromptSelectionRevision = 1;
         }
         if (!document.RootElement.TryGetProperty(nameof(AiDefaultsRevision), out _))
         {

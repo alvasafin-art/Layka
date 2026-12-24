@@ -1568,7 +1568,7 @@ public static partial class AiDialogs
         {
             return imageConnection.RouteFor(task) switch
             {
-                ImageGenerationRoute.BuiltIn => ImageOperationModels.LocalSelection(settings),
+                ImageGenerationRoute.BuiltIn => ImageOperationModels.LocalSelection(),
                 ImageGenerationRoute.ComfyWorkflow => ImageOperationModels.ComfyDefault(service.Engines, task,
                     EngineForOperation(task), CurrentFiles(), workflowDraft, ServerMatchesDraft() ? service.ServerCapabilities : null),
                 _ => imageConnection.DefaultModel(task)

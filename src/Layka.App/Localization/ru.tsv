@@ -1145,7 +1145,6 @@ Offset X	Смещение X
 Offset Y	Смещение Y
 Constrain Crop	Обрезать пустые края
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
-Install BiRefNet V1 Lite Matting for precise edges in AI Settings → Models.	Для точных краёв установите BiRefNet V1 Lite Matting в разделе «Настройки ИИ → Модели».
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.
 Preferences could not be saved: {0}	Не удалось сохранить настройки. {0}
 Preferences restored from the last backup.	Настройки восстановлены из резервной копии.
@@ -2954,8 +2953,6 @@ Download	Скачать
 Fog, scene light, blur, Smart Mockup and Viewpoint	Туман, свет, размытие, смарт-мокап и смена ракурса
 Refine selection and remove backgrounds	Уточнение выделения и удаление фона
 Object selection and depth edges	Выделение объектов и края карты глубины
-Subject selection and depth edges	Выделение объектов и края карты глубины
-Person selection	Выделение человека
 Drag to turn it · Shift snaps to 90° · Arrow keys or scroll wheel turn by 1°	Перетащите указатель · Shift привязывает к 90° · Стрелки или колесо меняют угол на 1°
 Change viewpoint with AI	Сменить ракурс с ИИ
 This model must accept both Panorama Stickers images.	Для Panorama Stickers нужна модель с поддержкой двух изображений.
@@ -3821,7 +3818,7 @@ Selecting with MobileSAM…	Выделение через MobileSAM…
 Install MobileSAM INT8 and ViTMatte Small D646 in AI Settings → Models.	Установите MobileSAM INT8 и ViTMatte Small D646 в разделе «Настройки ИИ → Модели».
 Install BiRefNet V1 Lite Matting and ViTMatte Small D646 in AI Settings → Models.	Установите BiRefNet V1 Lite Matting и ViTMatte Small D646 в разделе «Настройки ИИ → Модели».
 Object and cutout edges	Края выделения и вырезанного объекта
-Background removal and edge refinement	Удаление фона и уточнение краёв
+Background removal, edge refinement and depth masks	Удаление фона, уточнение краёв и маски по глубине
 Click an object or drag a box around it. Use Alt for corrections.	Нажмите на объект или обведите его рамкой. Для уточнения используйте Alt.
 Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K FP16 в настройках ИИ на странице «Модели».
 Selection and background removal	Выделение и удаление фона

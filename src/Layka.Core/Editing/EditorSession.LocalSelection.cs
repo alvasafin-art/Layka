@@ -68,6 +68,19 @@ public sealed partial class EditorSession
         return cutout;
     }
 
+    // Selection/history snapshots share immutable coverage planes. A weak key carries
+    // cutout intent through undo/redo without retaining old document-sized masks.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, object> foregroundSelections = new();
+    public bool HasForegroundSelection => Selection is { } mask && foregroundSelections.TryGetValue(mask, out _);
+
+    private void SelectForeground(SKBitmap mask, SelectionMode mode, string name)
+    {
+        var combined = SelectionMask.Combine(Selection, mask, mode);
+        if (combined != null) foregroundSelections.GetOrCreateValue(combined);
+        if (combined != mask && Selection != mask) mask.Dispose();
+        SetSelection(name, combined);
+    }
+
     public async Task<bool?> SelectLocalObjectAsync(SKPointI? point, SKRectI? box, ObjectSelectionProfile profile,
         SelectionMode mode, CancellationToken cancellation = default, IProgress<string>? progress = null, Func<bool>? canApply = null,
         bool allowTransaction = false)

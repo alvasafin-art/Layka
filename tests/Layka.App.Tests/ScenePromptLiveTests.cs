@@ -52,9 +52,8 @@ public class ScenePromptLiveTests
         var token=TestContext.Current.CancellationToken;var folder=Environment.GetEnvironmentVariable("LAYKA_SCENE_AB_OUTPUT")!;Directory.CreateDirectory(folder);
         using var file=File.OpenRead(Environment.GetEnvironmentVariable("LAYKA_SCENE_AB_INPUT")!);
         var document=ProjectFile.Read(file);using var input=SceneEditInput.Prepare(document.Clone(),new() {Task=AiTaskKind.MatchToScene},token);
-        var model=Layka.Vision.PromptModels.EfficientSamS;
         var samSession=new EditorSession(document.Clone()) {SampleAllLayers=true};
-        await samSession.SelectPromptObjectAsync(model,null,input.SubjectBounds,Layka.Selections.SelectionMode.Replace,token);
+        await samSession.SelectLocalObjectAsync(null,input.SubjectBounds,Layka.Editing.ObjectSelectionProfile.Normal,Layka.Selections.SelectionMode.Replace,token);
         using var selection=Pixels.Clone(samSession.Selection!);
         ImageFiles.Save(selection,Path.Combine(folder,"sam-selection.png"),ExportFormat.Png);
         var session=EditorSession.NewCanvas(input.Before.Width,input.Before.Height);session.AddImageLayer("Photographic scene",Pixels.Clone(input.Before),new(input.Before.Width/2f,input.Before.Height/2f),fit:false);

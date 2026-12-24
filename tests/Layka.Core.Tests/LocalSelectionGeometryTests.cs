@@ -19,6 +19,61 @@ public class LocalSelectionGeometryTests
         }
     }
 
+    [Fact]
+    public async Task Cancelled_and_outside_boxes_leave_the_old_selection_intact()
+    {
+        var session = EditorSession.NewCanvas(320, 240, SKColors.White);
+        session.SelectRect(new SKRect(0, 0, 20, 20));
+        var previous = session.Selection;
+        var history = session.History.Count;
+        using var cancel = new CancellationTokenSource(); cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.SelectLocalObjectAsync(null, new(60, 20, 260, 200), ObjectSelectionProfile.Normal, SelectionMode.Replace, cancel.Token));
+        await session.SelectLocalObjectAsync(null, new(-20, -20, -1, -1), ObjectSelectionProfile.Normal, SelectionMode.Replace);
+        Assert.Same(previous, session.Selection); Assert.Equal(history, session.History.Count);
+    }
+
+    [NativeSelectionCiFact]
+    public void Selection_downloads_have_verified_file_pins()
+    {
+        var files = LocalSelectionModels.Selection.Concat(LocalSelectionModels.Background)
+            .Append(LocalSelectionModels.Openings).Distinct().ToArray();
+        Assert.Equal(5, files.Length);
+        foreach (var model in files)
+        {
+            Assert.True(model.Verify(), model.File);
+            Assert.StartsWith("https://", model.Url);
+            Assert.False((model with { Sha256 = new string('0', 64) }).Verify());
+            Assert.False((model with { Bytes = 1 }).Verify());
+        }
+        var wrong = LocalSelectionModels.Matting with { Sha256 = new string('f', 64) };
+        Assert.Throws<InvalidDataException>(() => ModelRunner.RunImage(wrong, new float[3], 1, 1, preferGpu: false));
+        var absent = LocalSelectionModels.Matting with { File = "absent.onnx" };
+        Assert.Throws<InvalidDataException>(() => ModelRunner.RunImage(absent, new float[3], 1, 1, preferGpu: false));
+    }
+
+    [NativeSelectionCiFact]
+    public void Depth_prefers_a_prompted_instance_and_uses_the_V1_prior_without_a_valid_box()
+    {
+        using var photo = Pixels.NewColor(192, 128);
+        photo.Erase(SKColors.White);
+        using (var canvas = new SKCanvas(photo))
+        using (var paint = new SKPaint { Color = SKColors.DarkRed })
+        {
+            canvas.DrawCircle(48, 64, 32, paint);
+            canvas.DrawCircle(144, 64, 32, paint);
+        }
+        using var expected = LocalSelectionRuntime.Matte(photo, default);
+        using var automatic = WideBandDepthCoverage.Propose(photo, null, 1, default);
+        using var invalid = WideBandDepthCoverage.Propose(photo, new(-12, -12, -2, -2), 1, default);
+        Assert.Equal(expected.Bytes, automatic!.Bytes);
+        Assert.Equal(expected.Bytes, invalid!.Bytes);
+        using var selected = WideBandDepthCoverage.Propose(photo, new(16, 48, 176, 208), .5, default);
+        Assert.Equal(255, selected!.GetPixel(48, 64).Alpha);
+        Assert.Equal(0, selected.GetPixel(144, 64).Alpha);
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            WideBandDepthCoverage.Propose(photo, null, 1, new CancellationToken(canceled: true)));
+    }
+
     [NativeSelectionCiFact]
     public void Native_selection_models_are_available_in_the_ci_build()
     {

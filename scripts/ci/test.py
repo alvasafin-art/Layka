@@ -19,7 +19,7 @@ def partitions():
     excluded = []
     # Keep model arenas away from high-depth and general rendering tests.
     for suite in ("LocalSelectionGeometryTests", "PreciseObjectSelectionTests",
-                  "BackgroundMattingTests", "TrimapMattingTests", "SubjectModelTests",
+                  "BackgroundMattingTests", "TrimapMattingTests",
                   "PromptSegmentationTests", "SceneDepthTests", "ViewportOcclusionTests",
                   "PyramidPatchTests", "LayerEffectsPerformanceTests", "SessionFuzzTests"):
         shard = "core-models" if suite != "SessionFuzzTests" else "core-render"

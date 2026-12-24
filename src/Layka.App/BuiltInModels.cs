@@ -22,11 +22,9 @@ internal static class BuiltInModels
         new("Marigold v1.1 INT8", "Scene Light · 8-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldInt8)),
         new(PromptModels.MobileSam.Name, "Object selection", [PromptModels.MobileSam.Encoder, PromptModels.MobileSam.Decoder]),
         new(LocalSelectionModels.Detail.Name, "Object and cutout edges", [LocalSelectionModels.Detail]),
-        new(LocalSelectionModels.Matting.Name, "Background removal and edge refinement", [LocalSelectionModels.Matting]),
+        new(LocalSelectionModels.Matting.Name, "Background removal, edge refinement and depth masks", [LocalSelectionModels.Matting]),
         new(LocalSelectionModels.Openings.Name, "Refine openings", [LocalSelectionModels.Openings]),
-        new("U²-Net lite", "Subject selection and depth edges", [SubjectModels.U2NetP]),
-        new("4x NMKD Siax 200k", "Upscale", [SiaxUpscaler.Model]),
-        new("MODNet", "Person selection", [SubjectModels.ModNet])
+        new("4x NMKD Siax 200k", "Upscale", [SiaxUpscaler.Model])
     ];
 
     internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Distinct()

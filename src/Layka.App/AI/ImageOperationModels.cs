@@ -77,15 +77,9 @@ internal static class ImageOperationModels
         return new(name, utility && !direct.UsesConfiguredUpscaler && !direct.UsesConfiguredCutout ? direct.Label : direct.Model, direct.PromptProfile(), direct, connection);
     }
 
-    internal static ImageModelChoice LocalSelection(Settings settings)
+    internal static ImageModelChoice LocalSelection()
     {
-        var name = settings.ObjectSelectionModel switch
-        {
-            ObjectSelectionSource.MobileSam => "MobileSAM",
-            ObjectSelectionSource.Person => "Person",
-            ObjectSelectionSource.PlainBackdrop => "Plain backdrop",
-            _ => "MobileSAM INT8 + ViTMatte Small D646"
-        };
+        const string name = "MobileSAM INT8 + ViTMatte Small D646";
         return new(name, name, new EngineProfile { Id = "built-in-selection", DisplayName = name }, Connection: "Built-in", BuiltIn: true);
     }
 
@@ -214,7 +208,7 @@ internal static class ImageOperationModels
     {
         if (onlyCurrent && current == null) return [];
         var result = new List<ImageModelChoice>();
-        if (task == AiTaskKind.ObjectSelection) result.Add(LocalSelection(settings));
+        if (task == AiTaskKind.ObjectSelection) result.Add(LocalSelection());
         result.AddRange(direct.Where(choice => choice.Available));
         if (connected && service.ServerCapabilities is { } capabilities)
         {

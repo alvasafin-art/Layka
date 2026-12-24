@@ -21,13 +21,26 @@ public class LocalSubjectUiTests
             c.Route == ImageGenerationRoute.BuiltIn && c.Profile == profile);
     }
 
-    [Fact]
-    public void Removed_native_model_preferences_migrate_without_losing_server_choices()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void Removed_native_model_preferences_migrate_without_losing_server_choices(int previous)
     {
-        var settings = Settings.FromJson("""{"AiDefaultsRevision":1,"ObjectSelectionModel":4,"NativeBiRefNetPath":"old/model.onnx","ObjectSelectionComfyModel":"BiRefNet-HR","ComfyServerUrl":"http://192.168.1.10:8188"}""");
+        var settings = Settings.FromJson($$"""{"AiDefaultsRevision":1,"ObjectSelectionModel":{{previous}},"NativeBiRefNetPath":"old/model.onnx","ObjectSelectionComfyModel":"BiRefNet-HR","ComfyServerUrl":"http://192.168.1.10:8188"}""");
         Assert.Equal(ObjectSelectionSource.Local, settings.ObjectSelectionModel);
         Assert.Equal("BiRefNet-HR", settings.ObjectSelectionComfyModel);
         Assert.Equal("http://192.168.1.10:8188", settings.ComfyServerUrl);
+    }
+
+    [Fact]
+    public void Persisted_server_route_keeps_its_original_numeric_id()
+    {
+        var settings = Settings.FromJson("""{"AiDefaultsRevision":1,"ObjectSelectionModel":3,"ObjectSelectionComfyModel":"BiRefNet-HR"}""");
+        Assert.Equal(ObjectSelectionSource.ComfyUI, settings.ObjectSelectionModel);
     }
 
     private static async Task Pump(Task task)

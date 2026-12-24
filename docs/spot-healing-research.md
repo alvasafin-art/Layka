@@ -29,7 +29,9 @@ Sample All Layers раньше не обеспечивал источник дл
 
 Большой объект, пересечение сложных контуров или отсутствие чистого донора не восстанавливаются гарантированно. Цельный донор может повторить существующий рисунок; кисть не должна придумывать неизвестную геометрию.
 
-## Дополнительная проверка SAM
+## Архивная проверка SAM
+
+[Актуальные модели выделения](object-selection-models.md) отличаются от использованных в этом эксперименте.
 
 Сверены [официальная SAM postprocess_masks](https://github.com/facebookresearch/segment-anything/blob/main/segment_anything/modeling/sam.py), [экспортёр MobileSAM](https://github.com/vietanhdev/samexporter/blob/main/samexporter/sam_onnx.py), [EfficientSAM](https://github.com/yformer/EfficientSAM) и [контракт ONNX-конверсии](https://github.com/wkentaro/efficient-sam/blob/labelme/onnx_models.py). MobileSAM использовал выход с замороженной при экспорте пропорцией crop. Теперь читаются low_res_masks и выполняется resize → crop по настоящей пропорции → resize к исходнику. Сначала масштабируются logits, затем применяется порог; sigmoid confidence не становится полупрозрачностью всей области.
 

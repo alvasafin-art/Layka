@@ -60,7 +60,7 @@ public sealed partial class MainWindow
     {
         if (modelDrafts.TryGetValue(task, out var chosen)) return chosen;
         var route = settings.ImageRouteFor(task);
-        if (route == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection(settings);
+        if (route == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection();
         if (DirectImageGenerator.IsDirect(route))
         {
             var direct = DirectImageGenerator.For(settings, task);
@@ -594,7 +594,7 @@ public sealed partial class MainWindow
     private ImageModelChoice[] PanelModels(AiTaskKind task, bool includeHidden = false)
     {
         if (!settings.ExternalModelsEnabled)
-            return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection(settings)] : [];
+            return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection()] : [];
         if (!includeHidden && panelModelChoices.TryGetValue(task, out var cached)) return cached;
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
         var selected = ConfiguredPanelChoice(task);

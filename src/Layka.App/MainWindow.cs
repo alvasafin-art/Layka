@@ -767,7 +767,6 @@ public sealed partial class MainWindow : StudioWindow
     /// <summary>Tool choice, colors and brush settings follow the user from tab to tab.</summary>
     private void CarryToolState(EditorSession target, Tool tool)
     {
-        target.Detect = LocalDetect;
         if (Onboarding.LessonSession.Find(target, out _))
         {
             ShowTool(target.Tool);
