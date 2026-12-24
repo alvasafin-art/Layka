@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-24
+
+- Combine transformations in one Ctrl+T session, move the pivot and repeat a transform. Check dimensions and move offsets in Properties.
+- Preview artboard copies while dragging, snap to edges, centers and equal gaps, and hide other artboards to focus on one.
+- Select objects locally with MobileSAM INT8 and refine edges with ViTMatte. Remove Background uses BiRefNet and ViTMatte to preserve fine detail. Install the new models on demand.
+- Compare AI variants without changing the visibility of ordinary layers or results from other operations. Layka saves variant membership in the project.
+- Keep the Windows taskbar icon sharp at different display scales.
 - Explore the workspace and AI controls with tips that stay open until dismissed. Flatten an image from the Layers panel.
 - Keep soft brush edges smooth at full flow and present brush strokes as a single viewport in Windows remote sessions.
 - Open Illustrator SVG paths with rectangular clipping and linked gradients. Paste supported Illustrator artwork as editable layers.
