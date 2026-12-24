@@ -566,28 +566,41 @@ public sealed partial class ComfyClient : IComfyConnection
         return true;
     }
 
+    // SaveSVGNode reports saved .svg files under images in ComfyUI history; older or
+    // third-party save nodes use svg, svgs or files, sometimes below a nested ui object.
+    private static readonly string[] ImageOutputFields = ["images", "svgs", "svg", "files"];
+
     internal static IReadOnlyList<ComfyImageReference> FindImages(JsonElement root, string promptId)
     {
         if (root.TryGetProperty(promptId, out var prompt)) root = prompt;
         if (!root.TryGetProperty("outputs", out var outputs) || outputs.ValueKind != JsonValueKind.Object) return [];
         var result = new List<ComfyImageReference>();
+        var seen = new HashSet<(string Node, string Filename, string Subfolder, string Type)>();
         foreach (var node in outputs.EnumerateObject())
-        foreach (var field in new[] { "images", "svg", "files" })
-        {
-            if (node.Value.ValueKind != JsonValueKind.Object || !node.Value.TryGetProperty(field, out var images)
-                || images.ValueKind != JsonValueKind.Array) continue;
-            foreach (var image in images.EnumerateArray())
-            {
-                if (image.ValueKind != JsonValueKind.Object || !image.TryGetProperty("filename", out var f) ||
-                    f.ValueKind != JsonValueKind.String || f.GetString() is not { Length: > 0 } filename) continue;
-                if (field != "images" && !filename.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) continue;
-                result.Add(new(filename,
-                    image.TryGetProperty("subfolder", out var s) ? s.GetString() ?? "" : "",
-                    image.TryGetProperty("type", out var t) ? t.GetString() ?? "output" : "output",
-                    node.Name));
-            }
-        }
+            if (node.Value.ValueKind == JsonValueKind.Object) Collect(node.Name, node.Value, nestedUi: false);
         return result;
+
+        void Collect(string nodeId, JsonElement output, bool nestedUi)
+        {
+            foreach (var field in ImageOutputFields)
+            {
+                if (!output.TryGetProperty(field, out var images) || images.ValueKind != JsonValueKind.Array) continue;
+                foreach (var image in images.EnumerateArray())
+                {
+                    if (image.ValueKind != JsonValueKind.Object || !image.TryGetProperty("filename", out var f) ||
+                        f.ValueKind != JsonValueKind.String || f.GetString() is not { Length: > 0 } filename) continue;
+                    // Top-level images keep including ordinary raster previews as before. Files
+                    // below a nested ui belong to the SVG save-node shape handled here, so every
+                    // entry there must be .svg; a PNG preview inside ui is never an SVG output.
+                    if ((field != "images" || nestedUi) && !filename.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) continue;
+                    var subfolder = image.TryGetProperty("subfolder", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() ?? "" : "";
+                    var type = image.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? "output" : "output";
+                    if (seen.Add((nodeId, filename, subfolder, type))) result.Add(new(filename, subfolder, type, nodeId));
+                }
+            }
+            if (output.TryGetProperty("ui", out var nested) && nested.ValueKind == JsonValueKind.Object)
+                Collect(nodeId, nested, nestedUi: true);
+        }
     }
 
     public void Dispose() { if (ownsHttp) http.Dispose(); }

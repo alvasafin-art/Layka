@@ -101,9 +101,30 @@ public sealed unsafe partial class BrushStroke
         var inner = radius * hardness;
         var length = MathF.Min(MathF.Abs(distance), radius);
         if (length <= inner) return MathF.CopySign(length, distance);
-        var fade = radius - inner;
-        var t = (length - inner) / fade;
-        var area = inner + .5f * fade * (t + MathF.Sin(MathF.PI * t) / MathF.PI);
+        var fade = MathF.Max(1e-6f, radius - inner);
+        var t = Math.Clamp((length - inner) / fade, 0, 1);
+        // Integral of SoftProfile over the fade: the same normalised truncated
+        // Gaussian sampled by the radial table, so oval antialiasing matches it.
+        var area = inner + fade * SoftProfileIntegral(t);
         return MathF.CopySign(area, distance);
+    }
+
+    private static float SoftProfileIntegral(float t)
+    {
+        if (t <= 0) return 0;
+        if (t >= 1) t = 1;
+        var scale = .5f * MathF.Sqrt(MathF.PI / SoftProfileK) / SoftNorm;
+        var tail = SoftEdge / SoftNorm;
+        return scale * ErrorFunction(MathF.Sqrt(SoftProfileK) * t) - tail * t;
+    }
+
+    // Abramowitz and Stegun 7.1.26, |error| < 1.5e-7.
+    private static float ErrorFunction(float x)
+    {
+        var sign = MathF.Sign(x);
+        x = MathF.Abs(x);
+        var t = 1f / (1f + .3275911f * x);
+        var poly = ((((1.061405429f * t - 1.453152027f) * t + 1.421413741f) * t - .284496736f) * t + .254829592f) * t;
+        return sign * (1 - poly * MathF.Exp(-x * x));
     }
 }

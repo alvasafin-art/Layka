@@ -38,6 +38,8 @@ public sealed partial class CanvasView
         internal readonly CanvasFrameBuffers.Buffer? Target = target;
         internal readonly SKRectI[] Copy = copy;
         internal double TileTimeMs;
+        internal bool AllowFinishedStroke;
+        internal bool VerifyFinishedStroke;
     }
     private sealed class FrameOutput(CanvasFrameBuffers.Buffer? buffer, bool fullBands,
         Dictionary<SKPointI, StrokePreviewTile>? tiles = null, bool committedOverlayMatches = false) : IDisposable
@@ -276,18 +278,28 @@ public sealed partial class CanvasView
 
     private void FrameDocumentChanged()
     {
+        var previousVersion = frameVersion;
         frameVersion++;
-        if (frameWork == null && session?.IsCompletingCanvasStroke == true && viewKey.Scale == 1 &&
+        var strokeEnded = session?.IsCompletingCanvasStroke == true && session.IsStroking != true;
+        if (frameWork is { } work && work.Capture.IsStroke != (session?.IsStroking == true) && strokeEnded &&
+            work.Capture.IsStroke && work.Version == previousVersion)
+        {
+            // The worker is presenting the final preview prefix. Let it publish
+            // instead of cancelling the up-to-date frame the stroke leaves behind.
+            work.AllowFinishedStroke = true;
+            work.VerifyFinishedStroke = !session!.IsCommittingNativeRasterStroke;
+        }
+        else if (frameWork is { } stale && stale.Capture.IsStroke != (session?.IsStroking == true))
+            stale.Cancellation.Cancel();
+        if (frameWork == null && strokeEnded && viewKey.Scale == 1 &&
             strokePreviewDisplayed && strokePreviewVersion == frameVersion - 1)
         {
             reusableStrokeVersion = frameVersion;
-            verifyCommittedStroke = !session.IsCommittingNativeRasterStroke;
+            verifyCommittedStroke = !session!.IsCommittingNativeRasterStroke;
         }
         frameInputAt = Stopwatch.GetTimestamp();
         failedFrame = null;
         FrameError = null;
-        if (frameWork is { } work && work.Capture.IsStroke != (session?.IsStroking == true))
-            work.Cancellation.Cancel();
         if (frameDocument == null || !frameDocument.TryGetTarget(out var previous) || !ReferenceEquals(previous, session?.Document))
         {
             // Undo/Redo replaces Document. A completed prefix from its previous
@@ -571,9 +583,11 @@ public sealed partial class CanvasView
         var compatible = !frameDetached && !work.Cancellation.IsCancellationRequested && work.Epoch == frameEpoch &&
             work.Source.TryGetTarget(out var source) && ReferenceEquals(session, source) &&
             work.Document.TryGetTarget(out var document) && ReferenceEquals(session?.Document, document) &&
-            session?.CanCaptureCanvasRenderFrame == true && work.Capture.IsCurrent(session) && work.Plan.ViewStamp == CurrentFrameView &&
+            session?.CanCaptureCanvasRenderFrame == true && work.Plan.ViewStamp == CurrentFrameView &&
             work.Version >= publishedFrameVersion && (work.Plan.StrokeTiles == null ||
-                strokePreview.Ready && strokePreviewFrame == work.Plan.StrokeTiles && strokePreviewGeneration == work.Plan.StrokeGeneration);
+                strokePreview.Ready && strokePreviewFrame == work.Plan.StrokeTiles && strokePreviewGeneration == work.Plan.StrokeGeneration) &&
+            (work.Capture.IsCurrent(session) || work.AllowFinishedStroke && work.Version + 1 == frameVersion &&
+                work.Capture.IsFinishedStrokeCurrent(session));
         var tilesPublished = false;
         try
         {
@@ -603,6 +617,14 @@ public sealed partial class CanvasView
             }
         }
         finally { output?.Dispose(); work.Cancellation.Dispose(); }
+        if (compatible && tilesPublished && work.AllowFinishedStroke && work.Version + 1 == frameVersion &&
+            viewKey.Scale == 1 && strokePreviewDisplayed && strokePreviewVersion == work.Version)
+        {
+            // The final preview tiles shown for the ended stroke are now also the
+            // source of the committed frame: reuse them instead of rerendering.
+            reusableStrokeVersion = frameVersion;
+            verifyCommittedStroke = work.VerifyFinishedStroke;
+        }
         if (compatible && work.Capture.IsStroke && error == null) FlushStrokeCursor();
         if (tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
         if (!frameDetached && session != null)

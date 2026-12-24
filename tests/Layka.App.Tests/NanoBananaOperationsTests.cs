@@ -67,6 +67,13 @@ public class NanoBananaOperationsTests
         {
             Assert.Null(connection.Graph["save"]);
             Assert.Equal("SaveSVGNode", connection.Graph["saveSvg"]!["class_type"]!.ToString());
+            Assert.Equal(PartnerNodes.NanoBananaSvg, connection.Graph["gpt"]!["class_type"]!.ToString());
+            var node = connection.Graph["gpt"]!["inputs"]!;
+            Assert.StartsWith("A red square", node["prompt"]!.GetValue<string>());
+            Assert.Equal("2K", node["resolution"]!.GetValue<string>());
+            Assert.Equal("MINIMAL", node["thinking_level"]!.GetValue<string>());
+            Assert.InRange(node["seed"]!.GetValue<long>(), 0, int.MaxValue - 1);
+            Assert.Equal("gpt", connection.Graph["saveSvg"]!["inputs"]!["svg"]![0]!.GetValue<string>());
             Assert.True(session.ActiveLayer!.IsGroup);
             Assert.NotNull(Assert.Single(session.ActiveLayer.Children).Shape?.Path);
             Assert.Equal(Svg, Encoding.UTF8.GetString(session.ActiveLayer.OriginalSvg.Span));
@@ -402,6 +409,127 @@ public class NanoBananaOperationsTests
         var images = ComfyClient.FindImages(response.RootElement, "prompt");
         Assert.Equal(["vector.svg", "layer.SVG"], images.Select(i => i.Filename));
         Assert.Equal("art", images[0].Subfolder);
+    }
+
+    [Fact]
+    public void Output_discovery_reads_svgs_files_images_and_nested_ui_for_svg_save_nodes()
+    {
+        using var response = JsonDocument.Parse("""
+            {"outputs":{
+              "topSvg":{"svg":[{"filename":"top.svg","subfolder":"a","type":"output"},{"filename":"preview.png"}]},
+              "topSvgs":{"svgs":[{"filename":"plural.SVG","subfolder":"b"},{"filename":"ignored.png"}]},
+              "files":{"files":[{"filename":"graph.json"},{"filename":"listed.svg","type":"temp"}]},
+              "images":{"images":[{"filename":"plain.svg"},{"filename":"raster.png"}]},
+              "nestedUi":{"ui":{"images":[{"filename":"ui-raster.png"},{"filename":"ui-image.svg"}],
+                                "svgs":[{"filename":"ui-svgs.svg"}],
+                                "svg":[{"filename":"ui-svg.svg"}],
+                                "files":[{"filename":"ui-files.svg"},{"filename":"notes.txt"}]}},
+              "duplicates":{"images":[{"filename":"same.svg"}],"ui":{"images":[{"filename":"same.svg"},{"filename":"same.svg"}]}}
+            }}
+            """);
+        var images = ComfyClient.FindImages(response.RootElement, "prompt");
+        Assert.Equal(["top.svg", "plural.SVG", "listed.svg", "plain.svg", "raster.png",
+            "ui-image.svg", "ui-svgs.svg", "ui-svg.svg", "ui-files.svg", "same.svg"],
+            images.Select(image => image.Filename));
+        Assert.Equal(("topSvg", "a", "output"), (images[0].NodeId, images[0].Subfolder, images[0].Type));
+        Assert.Equal(("topSvgs", "b", "output"), (images[1].NodeId, images[1].Subfolder, images[1].Type));
+        Assert.Equal(("files", "", "temp"), (images[2].NodeId, images[2].Subfolder, images[2].Type));
+        Assert.Equal("nestedUi", Assert.Single(images, image => image.Filename == "ui-image.svg").NodeId);
+        Assert.Equal("duplicates", Assert.Single(images, image => image.Filename == "same.svg").NodeId);
+        Assert.DoesNotContain(images, image => image.Filename is "preview.png" or "ignored.png" or "ui-raster.png" or
+            "graph.json" or "notes.txt");
+
+        using var wrapped = JsonDocument.Parse("""
+            {"job":{"outputs":{"save":{"ui":{"images":[{"filename":"wrapped.svg","subfolder":"x","type":"output"},{"filename":"ignored.png"}]}}}}}
+            """);
+        var insidePrompt = Assert.Single(ComfyClient.FindImages(wrapped.RootElement, "job"));
+        Assert.Equal(("wrapped.svg", "x", "output", "save"),
+            (insidePrompt.Filename, insidePrompt.Subfolder, insidePrompt.Type, insidePrompt.NodeId));
+    }
+
+    [Theory]
+    [InlineData("Draw a red square", 1024, 1024, "2K", "HIGH", 123456789L, 123456789L, "2K")]
+    [InlineData("Draw a red square", 1024, 1024, "Auto", "MEDIUM", 42L, 42L, "1K")]
+    [InlineData("Draw a red square", 2048, 1536, "Auto", "MINIMAL", 9223372036854775807L, 1L, "2K")]
+    public void Nano_banana_svg_workflow_receives_prompt_resolution_thinking_and_seed(string prompt, int width, int height,
+        string quality, string thinking, long seed, long expectedSeed, string expectedResolution)
+    {
+        var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        var engine = catalog.Find("nano-banana-3")!;
+        var workflow = engine.Workflow("svg");
+        Assert.Equal("workflows/svg.json", workflow.File);
+        var session = EditorSession.NewCanvas(width, height, SKColors.White);
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.GenerateSvg, Prompt = prompt,
+            Settings = new AiGenerationSettings
+            {
+                Values = new Dictionary<string, object?>
+                {
+                    ["apiQuality"] = quality, [NanoBanana.ThinkingSetting] = thinking
+                }
+            }
+        };
+        using var inputs = AiTaskInputPreparer.Prepare(session, request);
+        using var api = new PartnerImageInputs(inputs, request, engine.ApiModel);
+        Assert.Equal(new[] { "apiSource" }, api.Images.Keys);
+        var graph = api.Bind(catalog.ReadWorkflow(engine, workflow), engine,
+            api.Images.ToDictionary(image => image.Key, image => image.Key + ".png"), seed, GeminiImageProfile.MaskSizes);
+        Assert.Equal(PartnerNodes.NanoBananaSvg, graph["gpt"]!["class_type"]!.GetValue<string>());
+        var node = graph["gpt"]!["inputs"]!.AsObject();
+        Assert.Equal(prompt, node["prompt"]!.GetValue<string>());
+        Assert.Equal(expectedResolution, node["resolution"]!.GetValue<string>());
+        Assert.Equal(thinking, node["thinking_level"]!.GetValue<string>());
+        Assert.Equal(expectedSeed, node["seed"]!.GetValue<long>());
+        Assert.False(node.ContainsKey("resolution.aspect_ratio"));
+        Assert.False(node.ContainsKey("background"));
+        Assert.Equal("SaveSVGNode", graph["saveSvg"]!["class_type"]!.GetValue<string>());
+        Assert.Equal("gpt", graph["saveSvg"]!["inputs"]!["svg"]![0]!.GetValue<string>());
+        var loader = node["images.image_1"]![0]!.GetValue<string>();
+        Assert.Equal("LoadImage", graph[loader]!["class_type"]!.GetValue<string>());
+        Assert.Equal("apiSource.png", graph[loader]!["inputs"]!["image"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Nano_banana_svg_workflow_wires_canvas_source_and_references_in_order()
+    {
+        var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        var engine = catalog.Find("nano-banana-3")!;
+        var session = EditorSession.NewCanvas(1024, 1024, SKColors.White);
+        using var reference = Pixels.NewColor(64, 64);
+        reference.Erase(SKColors.CornflowerBlue);
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.GenerateSvg, Prompt = "Draw the reference as vector art", ReferenceImages = [reference],
+            Settings = new AiGenerationSettings
+            {
+                Values = new Dictionary<string, object?>
+                {
+                    ["apiQuality"] = "2K", [NanoBanana.ThinkingSetting] = "HIGH"
+                }
+            }
+        };
+        using var inputs = AiTaskInputPreparer.Prepare(session, request);
+        using var api = new PartnerImageInputs(inputs, request, engine.ApiModel);
+        Assert.Equal(new[] { "apiSource", "referenceImage1" }, api.Images.Keys);
+        // Upload order is independent of how the bound graph names the uploaded files.
+        var files = api.Images.Reverse().ToDictionary(image => image.Key, image => image.Key + ".png");
+        var graph = api.Bind(catalog.ReadWorkflow(engine, engine.Workflow("svg")), engine, files, 7, GeminiImageProfile.MaskSizes);
+        var node = graph["gpt"]!["inputs"]!.AsObject();
+        Assert.Equal("Draw the reference as vector art", node["prompt"]!.GetValue<string>());
+        Assert.Equal("2K", node["resolution"]!.GetValue<string>());
+        Assert.Equal("HIGH", node["thinking_level"]!.GetValue<string>());
+        Assert.Equal(7, node["seed"]!.GetValue<long>());
+        string FileAt(int slot)
+        {
+            var id = node[$"images.image_{slot}"]![0]!.GetValue<string>();
+            Assert.Equal("LoadImage", graph[id]!["class_type"]!.GetValue<string>());
+            return graph[id]!["inputs"]!["image"]!.GetValue<string>();
+        }
+        Assert.Equal("apiSource.png", FileAt(1));
+        Assert.Equal("referenceImage1.png", FileAt(2));
+        Assert.Equal(2, node.Count(pair => pair.Key.StartsWith("images.image_", StringComparison.Ordinal)));
+        Assert.DoesNotContain("apiMask", api.Images.Keys);
     }
 
     [Fact]

@@ -4019,3 +4019,5 @@ Expected separate layers with the same canvas size.	Нужны отдельны�
 The generated layers exceed the document limits.	Полученные слои превышают ограничения документа.
 The provider returned an empty background layer.	Провайдер вернул пустой фоновый слой.
 The foreground layers must contain both artwork and transparency.	Слои переднего плана должны содержать изображение и прозрачные области.
+The provider returned an invalid SVG source.	Поставщик вернул некорректный исходный SVG.
+The selected provider returned a raster image instead of SVG. Choose a model that supports editable SVG output.	Выбранный поставщик вернул растровое изображение вместо SVG. Выберите модель, которая поддерживает редактируемый SVG.

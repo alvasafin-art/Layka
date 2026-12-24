@@ -12,8 +12,10 @@ public static partial class SvgImporter
 
     public static Document LoadSmartObject(string path, out bool rasterFallback, long budget, SKSizeI? fitting = null)
     {
+        var fullPath = Path.GetFullPath(path);
+        var basePath = Path.GetDirectoryName(fullPath);
         using (var stream = File.OpenRead(path))
-            if (ReadVectors(stream, budget, fitting) is { } vector)
+            if (ReadVectors(stream, budget, fitting, 1, RasterizeBranchWithImageMagick, basePath) is { } vector)
             {
                 rasterFallback = false;
                 return vector;

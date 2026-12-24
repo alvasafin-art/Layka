@@ -320,8 +320,16 @@ public sealed partial class CanvasView : Decorator
             // Reduced live paint uses an interactive patch (and bypasses mip
             // levels). Commit must replace it with the canonical sampler.
             paintedReducedSource = false;
-            viewStale = true;
-            FrameDocumentChanged(); NoteFrameDamage(null);
+            if (session?.IsCompletingCanvasStroke != true)
+            {
+                // No stroke publication follows this notification: forget the
+                // interactive cache so the whole frame is rebuilt canonically.
+                viewStale = true;
+                FrameDocumentChanged(); NoteFrameDamage(null);
+            }
+            // A completing stroke already published its damaged region through
+            // StrokeDamageArea. Keep the last rendered frame visible and let the
+            // background worker refresh only that region with the canonical sampler.
         }
         brushPreparationRequested = false;
         if (moveGroupScope is { } group && !SelectionInsideMoveGroup(group)) moveGroupScope = null;

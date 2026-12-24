@@ -16,6 +16,9 @@ public sealed record GradientEndpoints(double FromX, double FromY, double ToX, d
         (new((float)(FromX * width), (float)(FromY * height)), new((float)(ToX * width), (float)(ToY * height)));
 }
 
+/// <summary>How a gradient continues beyond its last stop.</summary>
+public enum GradientSpread { Pad, Repeat, Reflect }
+
 public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, double Angle = 0, double Scale = 1)
 {
     public bool Angular { get; init; }
@@ -23,6 +26,16 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
     public double CenterOffsetX { get; init; }
     public double CenterOffsetY { get; init; }
     public GradientEndpoints? Endpoints { get; init; }
+    /// <summary>SVG spreadMethod for imported paint. Pad is the default of an editor gradient.</summary>
+    public GradientSpread Spread { get; init; }
+    /// <summary>Focal centre of an imported radial gradient, in fractions of the layer's width and height.</summary>
+    public double? FocalX { get; init; }
+    public double? FocalY { get; init; }
+    /// <summary>Focal circle radius as a fraction of the outer radius, for two-point conical gradients.</summary>
+    public double FocalRadius { get; init; }
+    /// <summary>Image of a radial gradient's second radius axis in layer width/height fractions. Null keeps a circle perpendicular to the primary axis.</summary>
+    public double? MinorX { get; init; }
+    public double? MinorY { get; init; }
 
     public VectorGradient Normalized() => this with
     {
@@ -31,7 +44,13 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
         Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, .01, 4) : 1,
         CenterOffsetX = double.IsFinite(CenterOffsetX) ? Math.Clamp(CenterOffsetX, -1, 1) : 0,
         CenterOffsetY = double.IsFinite(CenterOffsetY) ? Math.Clamp(CenterOffsetY, -1, 1) : 0,
-        Endpoints = Endpoints is { IsFinite: true } ? Endpoints : null
+        Endpoints = Endpoints is { IsFinite: true } ? Endpoints : null,
+        Spread = Enum.IsDefined(Spread) ? Spread : GradientSpread.Pad,
+        FocalX = FocalX is { } fx && double.IsFinite(fx) ? fx : null,
+        FocalY = FocalY is { } fy && double.IsFinite(fy) ? fy : null,
+        FocalRadius = double.IsFinite(FocalRadius) ? Math.Clamp(FocalRadius, 0, 1) : 0,
+        MinorX = MinorX is { } mx && MinorY is { } my && double.IsFinite(mx) && double.IsFinite(my) ? mx : null,
+        MinorY = MinorX is { } nx && MinorY is { } ny && double.IsFinite(nx) && double.IsFinite(ny) ? ny : null
     };
 
     internal SKShader Shader(SKBitmap target, SKRect? geometry = null) =>
@@ -74,14 +93,17 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
             colors.Add(sample); offsets.Add((float)position);
         }
         var space = Perceptual ? RgbProfile.Srgb.Space : workingSpace;
+        var tile = Spread switch { GradientSpread.Repeat => SKShaderTileMode.Repeat, GradientSpread.Reflect => SKShaderTileMode.Mirror, _ => SKShaderTileMode.Clamp };
         if (Endpoints is { } endpoints)
         {
             SKPoint At(double x, double y) => new(frame.Left + (float)(frame.Width * x), frame.Top + (float)(frame.Height * y));
             var from = At(endpoints.FromX, endpoints.FromY);
             var to = At(endpoints.ToX, endpoints.ToY);
+            if (Radial && (FocalX != null || FocalY != null || MinorX != null || MinorY != null))
+                return RadialShader(frame, from, to, colors, offsets, space, tile);
             if (Radial)
-                return SKShader.CreateRadialGradient(from, Math.Max(.01f, (to - from).Length), colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
-            return SKShader.CreateLinearGradient(from, to, colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
+                return SKShader.CreateRadialGradient(from, Math.Max(.01f, (to - from).Length), colors.ToArray(), space, offsets.ToArray(), tile);
+            return SKShader.CreateLinearGradient(from, to, colors.ToArray(), space, offsets.ToArray(), tile);
         }
         if (Angular)
         {
@@ -91,8 +113,35 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
             return SKShader.CreateSweepGradient(center, colors.ToArray(), space, offsets.ToArray(), rotate);
         }
         return Radial
-            ? SKShader.CreateRadialGradient(center, radius, colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp)
-            : SKShader.CreateLinearGradient(center - offset, center + offset, colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
+            ? SKShader.CreateRadialGradient(center, radius, colors.ToArray(), space, offsets.ToArray(), tile)
+            : SKShader.CreateLinearGradient(center - offset, center + offset, colors.ToArray(), space, offsets.ToArray(), tile);
+    }
+
+    // Elliptical radial gradients map their circle through the import transform. Skia's conical shader
+    // describes both the focal and outer circles in gradient space; a local matrix then places that
+    // space on the layer, so Illustrator's fx/fy/fr and Figma's non-uniform gradientTransform stay exact.
+    private SKShader RadialShader(SKRect frame, SKPoint center, SKPoint primary, List<SKColorF> colors, List<float> offsets, SKColorSpace? space, SKShaderTileMode tile)
+    {
+        var u = primary - center;
+        var v = MinorX is { } mx && MinorY is { } my
+            ? new SKPoint((float)(mx * frame.Width), (float)(my * frame.Height))
+            : new SKPoint(-u.Y, u.X);
+        var radius = Math.Max(1e-3f, Math.Max(u.Length, v.Length));
+        var focal = At(FocalX ?? Endpoints!.FromX, FocalY ?? Endpoints!.FromY);
+        var offset = focal - center;
+        var det = u.X * v.Y - u.Y * v.X;
+        if (Math.Abs(det) < 1e-7f * Math.Max(1e-6f, u.Length * v.Length))
+            return SKShader.CreateRadialGradient(center, Math.Max(.01f, u.Length), colors.ToArray(), space, offsets.ToArray(), tile);
+        // A point p in local gradient space maps to center + (u/R)*p.X + (v/R)*p.Y.
+        // Invert that 2x2 system to express the focal centre back in local units.
+        var localX = (offset.X * v.Y - offset.Y * v.X) * radius / det;
+        var localY = (u.X * offset.Y - u.Y * offset.X) * radius / det;
+        var local = new SKMatrix(u.X / radius, v.X / radius, center.X, u.Y / radius, v.Y / radius, center.Y, 0, 0, 1);
+        var focalRadius = (float)Math.Clamp(FocalRadius, 0, 1) * radius;
+        return SKShader.CreateTwoPointConicalGradient(new SKPoint(localX, localY), focalRadius, new SKPoint(0, 0), radius,
+            colors.ToArray(), space, offsets.ToArray(), tile, local);
+
+        SKPoint At(double x, double y) => new(frame.Left + (float)(frame.Width * x), frame.Top + (float)(frame.Height * y));
     }
 
     // Oklab matrices for linear sRGB: https://bottosson.github.io/posts/oklab/

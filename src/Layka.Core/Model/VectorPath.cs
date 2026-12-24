@@ -21,12 +21,12 @@ public sealed partial record VectorPath
     public override int GetHashCode() { var hash = new HashCode(); hash.Add(Closed); hash.Add(EvenOdd); foreach (var node in Nodes) hash.Add(node); return hash.ToHashCode(); }
     public VectorPath Normalized() => this with
     {
-        Nodes = Nodes.Take(4096).Where(n => new[] { n.X, n.Y, n.InX, n.InY, n.OutX, n.OutY }.All(double.IsFinite))
+        Nodes = Nodes.Take(DocumentLimits.MaxVectorNodesPerPath).Where(n => new[] { n.X, n.Y, n.InX, n.InY, n.OutX, n.OutY }.All(double.IsFinite))
             .Select(n => n.CornerRadius >= 0 && n.CornerRadius <= DocumentLimits.MaxSide ? n : n with { CornerRadius = 0 }).ToArray()
     };
     public VectorPath SplitSegment(int segment, double t)
     {
-        if (Nodes.Length < 2 || Nodes.Length >= 4096 || segment < 0 || !HasSegment(segment)) return this;
+        if (Nodes.Length < 2 || Nodes.Length >= DocumentLimits.MaxVectorNodesPerPath || segment < 0 || !HasSegment(segment)) return this;
         t = Math.Clamp(t, 0, 1); var end = SegmentEnd(segment); var a = Nodes[segment]; var b = Nodes[end];
         static (double X, double Y) Lerp((double X, double Y) a, (double X, double Y) b, double t) => (a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
         var p = Lerp((a.X, a.Y), (a.OutX, a.OutY), t); var q = Lerp((a.OutX, a.OutY), (b.InX, b.InY), t); var r = Lerp((b.InX, b.InY), (b.X, b.Y), t);

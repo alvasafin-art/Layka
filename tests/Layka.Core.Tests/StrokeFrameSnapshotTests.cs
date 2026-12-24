@@ -129,6 +129,40 @@ public class StrokeFrameSnapshotTests
     }
 
     [Fact]
+    public void End_stroke_marks_completion_before_commit_and_announces_canvas_damage_once()
+    {
+        var s = EditorSession.NewCanvas(420, 300, SKColors.White);
+        s.Brush = new BrushSettings { Size = 30, Hardness = .6, Opacity = .85, Spacing = .11 };
+        Assert.True(s.BeginStroke(new SKPoint(120, 120), out _, backgroundFrames: true));
+        s.ContinueStroke(new SKPoint(186, 143));
+        var canvasChanged = 0;
+        var layersChanged = 0;
+        var duringHistory = new List<(bool Completing, bool Native)>();
+        var duringLayers = new List<(bool Completing, bool Native)>();
+        s.CanvasChanged += _ => canvasChanged++;
+        s.HistoryChanged += () => duringHistory.Add((s.IsCompletingCanvasStroke, s.IsCommittingNativeRasterStroke));
+        s.LayersChanged += () =>
+        {
+            layersChanged++;
+            duringLayers.Add((s.IsCompletingCanvasStroke, s.IsCommittingNativeRasterStroke));
+        };
+
+        s.EndStroke();
+
+        // Commit's history notification already belongs to the completion, and the
+        // finished stroke publishes one damaged canvas update and one layer event.
+        Assert.NotEmpty(duringHistory);
+        Assert.All(duringHistory, flags => Assert.Equal((true, true), flags));
+        Assert.Equal(1, layersChanged);
+        Assert.Equal((true, true), Assert.Single(duringLayers));
+        Assert.Equal(1, canvasChanged);
+        Assert.False(s.IsCompletingCanvasStroke);
+        Assert.False(s.IsCommittingNativeRasterStroke);
+        Assert.Equal(1, s.History.Count);
+        Assert.True(s.ActiveLayer!.Pixels!.GetPixel(150, 130).Alpha > 0);
+    }
+
+    [Fact]
     public async Task A_long_diagonal_input_copies_only_source_tiles_along_its_path()
     {
         var s = EditorSession.NewCanvas(1024, 1024, SKColors.White);

@@ -246,7 +246,15 @@ public sealed partial class MainWindow : StudioWindow
         {
             if (CanApplyExpansion) ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
         };
-        canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
+        canvas.ToolStateChanged += () =>
+        {
+            // Leaving Free Transform or Warp changes which actions belong on the right of the options bar.
+            var actionsChanged = session is { } active &&
+                ((active.WarpEdit != null) != optionsPresentation.Warp || (active.FreeTransform != null) != optionsPresentation.FreeTransform);
+            if (actionsChanged || session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions();
+            else refreshOptions?.Invoke();
+            UpdateColors(); RefreshAiUi(); UpdateStatus();
+        };
         canvas.CanCreateArtboard = () => session != null && !embeddedTabs.ContainsKey(session);
         canvas.AiToolsAvailable = () => settings.ImageRouteFor(AiTaskKind.RemoveObject) == ImageGenerationRoute.ComfyWorkflow
             ? aiTasks.ConnectionState == ComfyConnectionState.Connected && CanRunAi(AiTaskKind.RemoveObject)

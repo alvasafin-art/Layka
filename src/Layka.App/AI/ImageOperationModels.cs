@@ -29,10 +29,15 @@ internal static class ImageOperationModels
     internal static ImageModelChoice? PreferredChoice(AiTaskKind task, IReadOnlyList<ImageModelChoice> options,
         ImageModelChoice? current, bool explicitChoice)
     {
-        var saved = options.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
-        if (current is { Route: ImageGenerationRoute.DirectApi } && explicitChoice) return saved ?? current;
-        if ((explicitChoice && saved != null) || IsUtility(task)) return saved ?? options.FirstOrDefault();
-        return options.OrderBy(DefaultPriority)
+        // A current choice that is no longer offered (hidden, disabled or on an offline server)
+        // must not shadow the options the user can still pick. The caller keeps `current` as a
+        // diagnostic fallback only when no option is available at all.
+        var available = options.Where(choice => choice.Available).ToArray();
+        if (available.Length == 0) return null;
+        var saved = available.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
+        if (explicitChoice && saved != null) return saved;
+        if (IsUtility(task)) return saved ?? available.FirstOrDefault();
+        return available.OrderBy(DefaultPriority)
             .ThenByDescending(choice => choice.SelectionKey == saved?.SelectionKey).FirstOrDefault();
     }
 
@@ -203,6 +208,13 @@ internal static class ImageOperationModels
 
     internal static string VisibilityKey(string address, string key) => address + "\n" + key;
 
+    internal static string VisibilityKey(AiTaskService service, Settings settings, ImageModelChoice choice) =>
+        VisibilityKey(choice.Direct == null ? service.ConnectedServerUrl ?? settings.ComfyServerUrl : "", choice.SelectionKey);
+
+    internal static bool IsHidden(AiTaskService service, Settings settings, ImageModelChoice choice,
+        IReadOnlySet<string>? hidden = null) =>
+        !choice.BuiltIn && !choice.AssignedWorkflow && (hidden ?? settings.HiddenImageModels).Contains(VisibilityKey(service, settings, choice));
+
     internal static ImageModelChoice[] Choices(AiTaskService service, AiTaskKind task, EngineProfile? preferred,
         IReadOnlyDictionary<string, string> files, WorkflowPreferences workflows, Settings settings, bool connected,
         bool hasCredits, IEnumerable<ImageModelChoice> direct, ImageModelChoice? current, bool onlyCurrent = false, IReadOnlySet<string>? hidden = null)
@@ -246,8 +258,7 @@ internal static class ImageOperationModels
         }
         // Different packs can expose the same model on the same connection. Keep the currently preferred route for it.
         return result.Where(choice => !onlyCurrent || choice.SelectionKey == current!.SelectionKey)
-            .Where(choice => choice.BuiltIn || choice.AssignedWorkflow || !(hidden ?? settings.HiddenImageModels).Contains(
-                VisibilityKey(choice.Direct == null ? service.ConnectedServerUrl ?? settings.ComfyServerUrl : "", choice.SelectionKey)))
+            .Where(choice => !IsHidden(service, settings, choice, hidden))
             .GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow, choice.Direct?.Connection?.Id))
             .Select(group => group.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
                 ?? group.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? group.First()).ToArray();

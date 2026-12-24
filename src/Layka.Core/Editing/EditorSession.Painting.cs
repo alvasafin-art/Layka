@@ -529,6 +529,13 @@ public sealed partial class EditorSession
             Invalidate(AffectedArea(layer));
         }
         var background = strokeFramePixels is { PreferWorker: true } or { HasCapture: true };
+        var matrix = layer.Matrix;
+        var native = background && strokeMode is (BrushMode.Paint or BrushMode.Erase) &&
+            document.WorkingDepth == ColorDepth.Eight && document.SceneCamera == null &&
+            !IsEditingChannel && !IsEditingMask && ReferenceEquals(layer.Pixels, current.Working) &&
+            layer is { Kind: LayerKind.Raster, Effects: null, Mask: null, VectorMask: null, FilterSource: null, HasWarp: false } &&
+            matrix == SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY) &&
+            matrix.TransX == MathF.Round(matrix.TransX) && matrix.TransY == MathF.Round(matrix.TransY);
         var effectBase = strokeEffectBase;
         strokeEffectBase = null;
         if (background && effectBase != null && ReferenceEquals(layer.Pixels, current.Working))
@@ -542,20 +549,17 @@ public sealed partial class EditorSession
         if (strokeMode != BrushMode.Heal && document.WorkingDepth == ColorDepth.Eight && StrokeCanUsePatch(layer) != null
             && (background || synchronousEffect == null || !LayerEffectsRenderer.CacheStroke(layer, synchronousEffect)))
             finishingStrokeEffect = layer.Id;
-        Commit();
-        IsCompletingCanvasStroke = background;
         try
         {
-            // Replace any interactive sampling with canonical committed pixels.
+            // The canvas must see the stroke as completing from the very first
+            // history notification through the final Invalidate/LayersChanged pair.
+            IsCompletingCanvasStroke = background;
+            IsCommittingNativeRasterStroke = native;
+            Commit();
             if (background)
             {
-                var matrix = layer.Matrix;
-                IsCommittingNativeRasterStroke = strokeMode is BrushMode.Paint or BrushMode.Erase &&
-                    document.WorkingDepth == ColorDepth.Eight && document.SceneCamera == null &&
-                    !IsEditingChannel && !IsEditingMask && ReferenceEquals(layer.Pixels, current.Working) &&
-                    layer is { Kind: LayerKind.Raster, Effects: null, Mask: null, VectorMask: null, FilterSource: null, HasWarp: false } &&
-                    matrix == SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY) &&
-                    matrix.TransX == MathF.Round(matrix.TransX) && matrix.TransY == MathF.Round(matrix.TransY);
+                // Replace any interactive sampling with canonical committed pixels.
+                // This is the single canvas publication of the finished stroke.
                 Invalidate(StrokeDamageArea(current, layer, current.Touched));
             }
             NotifyLayerChange(LayerChangeKind.Stroke, layer);
