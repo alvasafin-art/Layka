@@ -46,6 +46,9 @@ public static partial class PdfImporter
         foreach (var item in ContentReader.ReadContent(page))
         {
             if (item is not COperator op || painted >= 2000 || path.Length > 256_000) return null;
+            // Marked content and non-painting graphics state hints are common in
+            // Illustrator exports. The final rendering check still guards fidelity.
+            if (op.Name is "BMC" or "BDC" or "EMC" or "MP" or "DP" or "ri" or "i" or "M") continue;
             var operands = op.Operands.Select(value => value switch
             {
                 CInteger integer => (float)integer.Value,

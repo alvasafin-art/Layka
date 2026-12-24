@@ -98,7 +98,10 @@ public sealed partial class MainWindow
         {
             if (session == null) return;
             var state = ToolbarState;
+            if (helpOptional) DismissHelp();
             aiToolsOpen = !aiToolsOpen;
+            if (aiToolsOpen) advice.Learn("ai-toggle");
+            ScheduleHelp();
             state.HideResults = false;
             if (aiToolsOpen && automaticDockTask == AiTaskKind.GenerateImage && !state.Prompt)
                 OpenToolbarPrompt(AiTaskKind.GenerateImage);
@@ -166,6 +169,7 @@ public sealed partial class MainWindow
         CloseParameters();
         if (session == null) return;
         var state = ToolbarState;
+        if (helpOptional) DismissHelp();
         aiToolsOpen = state.Prompt = true;
         state.HideResults = false;
         state.HasSelection = session.Selection != null;

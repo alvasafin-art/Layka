@@ -756,7 +756,7 @@ public sealed partial class MainWindow : StudioWindow
         UpdateColors();
         UpdateStatus();
         RefreshAiUi();
-        if (session != null) canvas.Focus();
+        if (session != null) { canvas.Focus(); ScheduleHelp(); }
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Set session", sessionStart);
 #endif

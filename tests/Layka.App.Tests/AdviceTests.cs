@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -23,6 +24,52 @@ public class AdviceTests
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1280)]
+    [InlineData("en", EditorTheme.LightNeutral, 940)]
+    public void Workspace_tour_survives_an_unrelated_click_and_leads_to_AI(string language, EditorTheme theme, int width)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var old = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        app.ApplyTheme(theme);
+        var w = new MainWindow { Width = width, Height = 840 };
+        w.Settings.Theme = theme;
+        app.ApplyTheme(theme);
+        w.Show();
+        try
+        {
+            w.AddSession(EditorSession.NewCanvas(500, 350, SKColors.White));
+            Pump();
+            w.SuggestHelp();
+            Pump();
+            var card = w.GetVisualDescendants().OfType<TutorialGuide>().Single(c => c.Name == "ContextHelp");
+            Assert.True(card.IsVisible);
+            var message = card.Instruction;
+            w.MouseDown(new Point(12, 12), MouseButton.Left);
+            w.MouseUp(new Point(12, 12), MouseButton.Left);
+            Pump();
+            Assert.True(card.IsVisible);
+            Assert.Equal(message, card.Instruction);
+            Assert.True(Screenshots.Save(w, "workspace-guide-" + language));
+            for (int index = 0; index < 6 && card.Target?.Name != "AiToolsToggle"; index++)
+            {
+                var next = card.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "HelpAction");
+                next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            Assert.Equal("AiToolsToggle", card.Target?.Name);
+            var toggle = Assert.IsAssignableFrom<Button>(card.Target);
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            w.SuggestHelp();
+            Pump();
+            Assert.Equal("AiMoreTools", card.Target?.Name);
+            Assert.True(Screenshots.Save(w, "workspace-more-" + language));
+        }
+        finally { w.Close(); Locale.Language = old.Language; app.ApplyTheme(old.CurrentTheme); }
     }
 
     [AvaloniaFact]

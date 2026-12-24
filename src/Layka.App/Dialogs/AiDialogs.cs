@@ -1747,7 +1747,7 @@ public static partial class AiDialogs
                     choice.Name + " · " + Locale.T(choice.ConnectionLabel), DeliveryKey: choice.SelectionKey));
             var profiles = fileProfiles.SelectMany(pack =>
             {
-                if (pack.Engine.PaidApi || pack.Tool is not { } tool || catalog == null || pack.Engine.Id == "seedvr2-native") return [pack];
+                if (pack.Engine.PaidApi || pack.Tool is not { } tool || catalog == null || pack.Engine.Id is "seedvr2-native" or KandinskySr.Id) return [pack];
                 var variants = ImageOperationModels.InstalledUtilityModels(service.Engines, pack.Engine, tool, catalog)
                     .Select(choice => new ModelFileProfile(pack.Engine, tool, choice.Name, choice)).ToArray();
                 return variants.Length > 0 ? variants : [pack];
@@ -2003,6 +2003,45 @@ public static partial class AiDialogs
                             line.RowSpacing = stack && links.Children.Count > 0 ? 8 : 0;
                         };
                         row.Children.Add(line);
+                        if (engine.Id == KandinskySr.Id && showing && catalog != null &&
+                            !catalog.NodeTypes.Contains("KandinskyImageSRModelLoader"))
+                        {
+                            row.Children.Add(AiSetupWizard.LicenseLink(
+                                L("Нужны узлы ComfyUI от visualbruno", "Requires visualbruno’s ComfyUI nodes"),
+                                KandinskySr.Repository, settingsDialog ?? owner, status));
+                            var address = ComfyAddress()?.ToString() ?? "";
+                            if (localComfy.IsLocal(address))
+                            {
+                                var addNodes = SetupLink(L("Установить узлы и модель", "Install nodes and model"), async () =>
+                                {
+                                    if (SettingsTransfer.IsBusy || settingsDialog == null ||
+                                        !await Prompts.Confirm(settingsDialog, "Kandinsky Image SR 2.0",
+                                            L("Установить сторонние узлы visualbruno, модель FP8 и VAE (до 4,37 ГБ)? Код узлов запустится после перезапуска ComfyUI.",
+                                              "Install visualbruno’s third-party nodes, FP8 model and VAE (up to 4.37 GB)? The node code will run after restarting ComfyUI."),
+                                            L("Установить", "Install")) || lifetime.IsCancellationRequested) return;
+                                    try
+                                    {
+                                        var local = localComfy.Resolve(address);
+                                        if (local == null) return;
+                                        if (await SettingsTransfer.Run("Installing the ComfyUI model…", async (progress, cancel) =>
+                                        {
+                                            await KandinskySr.InstallNodes(local, cancel);
+                                            foreach (var slot in service.Engines.ModelSlots(engine))
+                                                await ComfyModelInstallation.InstallLocalAsync(local, slot,
+                                                    ComfyModelInstallation.KnownDownload(slot, slot.Default)!, progress, cancel);
+                                        }))
+                                            installStatus.Text = L("Перезапустите ComfyUI и обновите список моделей.",
+                                                "Restart ComfyUI and refresh the model list.");
+                                    }
+                                    catch (OperationCanceledException) { }
+                                    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                                        or HttpRequestException or FormatException or InvalidOperationException)
+                                    { installStatus.Text = Locale.Message(error.Message); }
+                                });
+                                addNodes.Name = "InstallKandinskySr";
+                                row.Children.Add(addNodes);
+                            }
+                        }
                         if (pack.Tool == null && pack.DeliveryKey == null)
                         {
                             var more = AiSetupWizard.ModelInfo(engine, engine.Tasks.Select(b => b.Task)
@@ -2465,6 +2504,10 @@ public static partial class AiDialogs
         string[] upscaleResolutions = [NanoBanana.AutoResolution, ..GeminiImageProfile.AvailableUpscaleSizes(width, height)];
         var quality = upscaleResolutions.Contains(profile.ApiQuality) ? profile.ApiQuality : NanoBanana.AutoResolution;
         var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);
+        var creativity = Math.Clamp(settings.OperationFor(KandinskySr.Id, AiTaskKind.Upscale).KandinskyCreativity, 0, 8);
+        var strength = Ui.Combo(Enumerable.Range(0, 9), creativity, i => i.ToString(), i => creativity = i, 100);
+        strength.Name = "KandinskyCreativity";
+        var detail = CanvasDialogs.Form(("Creativity", strength));
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh()
@@ -2488,6 +2531,7 @@ public static partial class AiDialogs
         TextBlock? outputLabel = null;
         void RefreshOutput()
         {
+            detail.IsVisible = model?.Engine.Id == KandinskySr.Id;
             var gemini = UsesResolution();
             output.Child = gemini ? resolution : scaleRow;
             if (outputLabel != null) outputLabel.Text = Locale.T(gemini ? "Resolution" : "Scale");
@@ -2521,13 +2565,14 @@ public static partial class AiDialogs
         var form = CanvasDialogs.Form(("Model", modelField), ("Scale", output));
         outputLabel = form.Children.OfType<TextBlock>().Single(label => Grid.GetRow(label) == 1);
         RefreshOutput();
-        var body = Ui.Column(12, form, target);
+        var body = Ui.Column(12, form, detail, target);
         var accepted = showPanel != null ? await showPanel(body) :
             await new DialogWindow("AI Upscale", body, "Upscale") { CanAccept = model?.Available == true }.Ask(owner);
         if (!accepted || model is not { Available: true }) return null;
         settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with
         {
             ApiQuality = UsesResolution() ? quality : Profile().ApiQuality,
+            KandinskyCreativity = model.Engine.Id == KandinskySr.Id ? creativity : Profile().KandinskyCreativity,
             UpscaleFactor = UsesResolution() ? Profile().UpscaleFactor : factor,
             UpscaleLayerOnly = selection || model.BuiltIn ? Profile().UpscaleLayerOnly : layer.IsChecked == true
         });

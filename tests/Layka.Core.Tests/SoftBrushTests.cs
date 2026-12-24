@@ -32,6 +32,21 @@ public class SoftBrushTests
         Assert.Equal(latest, session.ActiveLayer!.Pixels!.GetPixel(probe.X, probe.Y).Alpha);
     }
 
+    [Theory]
+    [InlineData(0.01)]
+    [InlineData(0.05)]
+    public void Full_flow_soft_stroke_preserves_the_half_radius_falloff(double spacing)
+    {
+        using var target = Pixels.NewColor(600, 260);
+        using var stroke = new BrushStroke(target, BrushSettings.PaintDefaults with
+            { Size = 225, Hardness = 0, Spacing = spacing }, BrushMode.Paint, SKColors.Black);
+        stroke.AddPoint(new(120, 130));
+        stroke.AddPoint(new(480, 130));
+        stroke.AddPoint(new(120, 130));
+        Assert.InRange(stroke.Working.GetPixel(300, 186).Alpha, 120, 132);
+        Assert.InRange(stroke.Working.GetPixel(300, 214).Alpha, 30, 43);
+    }
+
     [Fact]
     public void Flow_builds_up_without_exceeding_opacity_and_does_not_change_source()
     {

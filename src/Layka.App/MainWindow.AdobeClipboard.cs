@@ -11,9 +11,10 @@ public partial class MainWindow
 {
     private static readonly DataFormat<byte[]>[] PdfClipboardFormats =
         [DataFormat.CreateBytesPlatformFormat("PDF"), DataFormat.CreateBytesPlatformFormat("Portable Document Format"),
-            DataFormat.CreateBytesPlatformFormat("application/pdf")];
+            DataFormat.CreateBytesPlatformFormat("application/pdf"), DataFormat.CreateBytesPlatformFormat("Adobe PDF")];
     private static readonly DataFormat<byte[]>[] SvgClipboardFormats =
-        [DataFormat.CreateBytesPlatformFormat("image/svg+xml"), DataFormat.CreateBytesPlatformFormat("SVG")];
+        [DataFormat.CreateBytesPlatformFormat("image/svg+xml"), DataFormat.CreateBytesPlatformFormat("SVG"),
+            DataFormat.CreateBytesPlatformFormat("image/svg+xml;charset=utf-8"), DataFormat.CreateBytesPlatformFormat("SVG Format")];
     private static readonly DataFormat<byte[]> PngClipboardFormat = DataFormat.CreateBytesPlatformFormat("PNG");
     private const int MaxClipboardArtworkBytes = 64 * 1024 * 1024;
 
@@ -37,6 +38,24 @@ public partial class MainWindow
         try { return encode() is { Length: > 0 and <= MaxClipboardArtworkBytes } bytes ? bytes : null; }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException) { return null; }
     }
+    internal static Document? ClipboardSvg(byte[] bytes, long budget)
+    {
+        // Win32 formats may include a terminating NUL or spare allocation bytes.
+        int length = bytes.Length;
+        while (length > 0 && bytes[length - 1] == 0) length--;
+        if (length == 0) return null;
+        if (length >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe && length < bytes.Length && (length & 1) != 0) length++;
+        try
+        {
+            using var source = new MemoryStream(bytes, 0, length, writable: false);
+            return SvgImporter.ReadVectors(source, budget);
+        }
+        catch (Exception error) when (error is System.Xml.XmlException or InvalidDataException or ArgumentException)
+        {
+            return null; // Try the other formats offered by Illustrator.
+        }
+    }
+
     private async Task<(Document Artwork, bool IsSvg)?> ExternalClipboardArtwork(long budget)
     {
         if (!OperatingSystem.IsWindows() || Clipboard is not { } clipboard) return null;
@@ -48,8 +67,7 @@ public partial class MainWindow
             foreach (var format in SvgClipboardFormats)
             {
                 if (await data.TryGetValueAsync(format) is not { Length: > 0 and <= MaxClipboardArtworkBytes } bytes) continue;
-                using var source = new MemoryStream(bytes, writable: false);
-                var document = await Task.Run(() => SvgImporter.ReadVectors(source, budget));
+                var document = await Task.Run(() => ClipboardSvg(bytes, budget));
                 if (document != null) return (document, true);
             }
             var text = await data.TryGetValueAsync(DataFormat.Text);
@@ -57,8 +75,7 @@ public partial class MainWindow
                 (text.TrimStart().StartsWith("<svg", StringComparison.OrdinalIgnoreCase)
                     || text.TrimStart().StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)))
             {
-                using var source = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
-                var document = await Task.Run(() => SvgImporter.ReadVectors(source, budget));
+                var document = await Task.Run(() => ClipboardSvg(System.Text.Encoding.UTF8.GetBytes(text), budget));
                 if (document != null) return (document, true);
             }
             foreach (var format in PdfClipboardFormats)

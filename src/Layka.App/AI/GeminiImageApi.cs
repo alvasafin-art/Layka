@@ -157,7 +157,7 @@ internal static class GeminiImageApi
         if (!model.StartsWith("gemini-2.5-flash-image", StringComparison.Ordinal))
             config["imageSize"] = NanoBanana.Resolution(selected, NanoBanana.Model3, width, height, sizes);
         if (svg) config["task"] = "SVG_LAYERING";
-        if (DirectImageRequestOptions.IsExplicit(settings, GeminiImageProfile.BackgroundSetting))
+        if (!GeminiImageProfile.IsLayered(task) && DirectImageRequestOptions.IsExplicit(settings, GeminiImageProfile.BackgroundSetting))
         {
             var background = (string)settings![GeminiImageProfile.BackgroundSetting]!;
             if (!contract.Transparent || !GeminiImageProfile.Backgrounds.Contains(background))
@@ -259,7 +259,7 @@ internal static class GeminiImageApi
                 costReported = true;
                 onCharge?.Invoke(rate);
             }
-            var result = ReadResult(json.RootElement);
+            var result = ReadResult(json.RootElement, task == AiTaskKind.GenerateSvg);
             if (deadline.IsCancellationRequested)
             {
                 result.Dispose();
@@ -279,7 +279,7 @@ internal static class GeminiImageApi
         { throw new InvalidDataException(DirectImageHttp.WithChargeStatus(error.Message, costReported)); }
     }
 
-    internal static GeminiImageResult ReadResult(JsonElement response)
+    internal static GeminiImageResult ReadResult(JsonElement response, bool layeredSvg = false)
     {
         var result = new GeminiImageResult();
         try
@@ -298,6 +298,15 @@ internal static class GeminiImageApi
                     foreach (var part in parts.EnumerateArray())
                     {
                         if (part.TryGetProperty("thought", out var thought) && thought.ValueKind == JsonValueKind.True) continue;
+                        if (layeredSvg && (part.TryGetProperty("toolCall", out var call) || part.TryGetProperty("tool_call", out call))
+                            && call.ValueKind == JsonValueKind.Object && call.TryGetProperty("args", out var args)
+                            && args.ValueKind == JsonValueKind.Object && args.TryGetProperty("svg_code", out var code)
+                            && code.ValueKind == JsonValueKind.String && code.GetString() is { Length: > 0 } xml)
+                        {
+                            if (System.Text.Encoding.UTF8.GetByteCount(xml) > Layka.Model.SmartObjectSource.MaxOriginalSvgBytes)
+                                throw new InvalidDataException("Gemini returned an SVG that exceeds the response size limit.");
+                            result.Svg = System.Text.Encoding.UTF8.GetBytes(xml);
+                        }
                         if ((!part.TryGetProperty("inlineData", out var blob) && !part.TryGetProperty("inline_data", out blob)) ||
                             !blob.TryGetProperty("data", out var data)) continue;
                         Add(data, blob.TryGetProperty("mimeType", out var mime) ? mime : blob.GetProperty("mime_type"));
@@ -316,16 +325,21 @@ internal static class GeminiImageApi
 
         void Add(JsonElement data, JsonElement mime)
         {
-            if (result.Images.Count >= 6) throw new InvalidDataException("Gemini returned too many image parts.");
-            if (mime.GetString() == "image/svg+xml")
+            var type = mime.GetString()?.Split(';', 2)[0].Trim().ToLowerInvariant();
+            if (type == "image/svg+xml")
             {
                 const int maximumSvgBase64Characters = 16 * 1024 * 1024;
                 if (data.GetString()?.Length > maximumSvgBase64Characters)
                     throw new InvalidDataException("Gemini returned an SVG that exceeds the response size limit.");
                 result.Svg ??= data.GetBytesFromBase64();
             }
-            else if (mime.GetString() is "image/png" or "image/jpeg" or "image/webp")
+            else if (type is "image/png" or "image/jpeg" or "image/webp")
+            {
+                // A layered response can include intermediate images before the final render.
+                if (layeredSvg && result.Images.Count > 0) result.TakeFirst().Dispose();
+                if (result.Images.Count >= 6) throw new InvalidDataException("Gemini returned too many image parts.");
                 result.Images.Add(DirectImageHttp.DecodeBase64(data.GetString().AsSpan(), 192 * 1024 * 1024));
+            }
         }
     }
 }

@@ -15,6 +15,30 @@ namespace Layka.App.Tests;
 
 public sealed partial class ImageConnectionTests
 {
+    [Theory]
+    [InlineData(AiTaskKind.GenerateSvg)]
+    [InlineData(AiTaskKind.DecomposeImage)]
+    [InlineData(AiTaskKind.ImageEdit)]
+    public void Gemini_picker_keeps_the_single_BetterToken_identifier(AiTaskKind task)
+    {
+        var draft = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", "https://bettertoken.ai/v1", "nano-banana-3")
+            { Task = task, ApiProvider = ImageApiProvider.Gemini };
+        var options = ImageOperationModels.DirectChoices(draft, [("nano-banana-3", "Nano Banana 3")], "BetterToken", true);
+        var choice = Assert.Single(options);
+        Assert.Equal("nano-banana-3", choice.Identifier);
+        Assert.Equal(DirectImageProtocol.GeminiContent, choice.Direct!.Contract(task)!.Protocol);
+    }
+
+    [Fact]
+    public void Layered_svg_can_arrive_as_a_tool_result()
+    {
+        using var response = JsonDocument.Parse("""
+            {"candidates":[{"content":{"parts":[{"toolCall":{"args":{"svg_code":"<svg/>"}}}]}}]}
+            """);
+        using var result = GeminiImageApi.ReadResult(response.RootElement, layeredSvg: true);
+        Assert.Equal("<svg/>", System.Text.Encoding.UTF8.GetString(result.Svg!));
+    }
+
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.Classic, 1280, "https://bettertoken.ai/v1")]
     [InlineData("en", EditorTheme.LightNeutral, 910, "")]

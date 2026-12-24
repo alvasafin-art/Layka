@@ -71,7 +71,7 @@ internal static class Program
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 
-    private static bool IsRemoteSession => OperatingSystem.IsWindows() && GetSystemMetrics(0x1000) != 0;
+    internal static bool IsRemoteSession => OperatingSystem.IsWindows() && GetSystemMetrics(0x1000) != 0;
 
     // An RDP compositor can pace the swap chain at the slower remote display cadence.
     // Keep local DXGI and its normal fallbacks unchanged. Only the opt-in mode uses this.

@@ -22,6 +22,25 @@ public class ComfyModelSelectionTests
 {
     private static string Engines => Path.Combine(AppContext.BaseDirectory, "ai", "engines");
     [Theory]
+    [InlineData(2, 0)]
+    [InlineData(4, 8)]
+    public void Kandinsky_uses_the_selected_factor_and_creativity(int factor, int creativity)
+    {
+        var catalog = new EngineCatalog(Engines);
+        var engine = Assert.Single(catalog.Profiles, p => p.Id == KandinskySr.Id);
+        var graph = catalog.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, AiTaskKind.Upscale));
+        var slots = catalog.ModelSlots(engine);
+        Assert.Equal(2, slots.Count);
+        Assert.All(slots, slot => Assert.NotNull(ComfyModelInstallation.KnownDownload(slot, slot.Default)));
+        Assert.Equal(KandinskySr.Weights, Assert.Single(slots, s => s.Kind == EngineAssetKind.DiffusionModel).Default);
+        Assert.Equal(4, new Settings().OperationFor(engine.Id, AiTaskKind.Upscale).KandinskyCreativity);
+        WorkflowExecution.Upscale(graph, factor, 512, 256);
+        KandinskySr.Configure(graph, factor, creativity);
+        Assert.Equal("x" + factor, graph["upscale"]!["inputs"]!["upscale_factor"]!.GetValue<string>());
+        Assert.Equal(creativity, graph["upscale"]!["inputs"]!["creativity"]!.GetValue<int>());
+    }
+
+    [Theory]
     [InlineData("ideogram-4.6-dev")]
     [InlineData("nano-banana-3")]
     public void Extended_edit_operations_resolve_to_installed_graphs(string id)

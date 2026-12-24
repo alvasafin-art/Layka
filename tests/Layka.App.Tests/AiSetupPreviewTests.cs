@@ -8,6 +8,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Layka.App.AI;
 using Layka.App.Dialogs;
 
 namespace Layka.App.Tests;
@@ -117,7 +118,14 @@ public sealed class AiSetupPreviewTests
             string[] Files() => setup.PortablePlan.Select(item => item.File).ToArray();
             Assert.Contains("4x_NMKD-Siax_200k.pth", Files());
             Assert.Contains("birefnet_v2_lite_dis5k_bf16.safetensors", Files());
+            Assert.DoesNotContain(KandinskySr.Weights, Files());
             Click("ExtraDetail");
+            Assert.DoesNotContain(KandinskySr.Weights, Files());
+            var sr = Find<ToggleButton>("OptionalKandinsky");
+            sr.IsChecked = true;
+            Assert.Contains(KandinskySr.Weights, Files());
+            sr.IsChecked = false;
+            Assert.DoesNotContain(KandinskySr.Weights, Files());
             Assert.Contains("birefnet-matting.safetensors", Files());
             Assert.Contains("birefnet_v2_dis5k_bf16.safetensors", Files());
             Assert.Contains("seedvr2_7b_int8_convrot.safetensors", Files());

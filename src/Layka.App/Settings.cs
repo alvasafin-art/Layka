@@ -651,6 +651,7 @@ public sealed record AiOperationSettings
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
     public string NanoBananaMaskMode { get; init; } = AI.NanoBanana.FullImage;
+    public int KandinskyCreativity { get; init; } = 4;
     public bool UpscaleLayerOnly { get; init; }
     public int UpscaleFactor { get; init; } = 2;
     public Layka.AI.AiExpansionMode ExpansionMode { get; init; } = Layka.AI.AiExpansionMode.MaskedRegion;

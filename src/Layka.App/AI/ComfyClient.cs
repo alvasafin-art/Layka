@@ -542,7 +542,8 @@ public sealed partial class ComfyClient : IComfyConnection
     internal static bool AssetKind(string input, string node, out EngineAssetKind kind)
     {
         var key = input.ToLowerInvariant();
-        if (input == "model" && node == "SeedVR2LoadDiTModel") kind = EngineAssetKind.DiffusionModel;
+        if (input == "model_name" && node == "KandinskyImageSRModelLoader") kind = EngineAssetKind.DiffusionModel;
+        else if (input == "model" && node == "SeedVR2LoadDiTModel") kind = EngineAssetKind.DiffusionModel;
         else if (input == "model" && node == "SeedVR2LoadVAEModel") kind = EngineAssetKind.Vae;
         else if (key.Contains("bg_removal") || key.Contains("background_removal") ||
             node.Contains("BackgroundRemoval", StringComparison.OrdinalIgnoreCase) && key is "model" or "model_name" or "weights")

@@ -201,11 +201,12 @@ public sealed partial class LayersPanel : UserControl
             addMask,
             effectsButton,
             adjustButton,
+            Ui.IconButton(Icons.Layers, "Flatten Image", () => session?.FlattenImage()),
             Ui.IconButton(Icons.Trash, "Delete layer, mask or effect", () => DeleteLayerOrMask()));
         footer.Name = "LayerPanelActions";
         foreach (var action in footer.Children.OfType<Button>())
         {
-            action.Width = 31;
+            action.Width = 28;
             action.Height = 30;
             action.Padding = default;
             DockRow.SupportingAction(action);
@@ -1168,6 +1169,7 @@ public sealed partial class LayersPanel : UserControl
             menu.Items.Add(new Separator());
             Add("Group Selected Layers", current.GroupSelectedLayers, gesture: "Group Selected Layers");
             Add(current.MergeTitle, current.MergeLayers, current.CanMerge, gesture: "Merge Down");
+            Add("Flatten Image", current.FlattenImage, true);
         }
         menu.Items.Add(new Separator());
         if (several || !layer.IsSmartObject) Add("Convert to Smart Object", () => current.ConvertToSmartObject(), CanConvert());
@@ -1244,6 +1246,7 @@ public sealed partial class LayersPanel : UserControl
         if (SaveLibraryElementRequested != null)
             Add("Save to Library…", () => SaveLibraryElementRequested?.Invoke(), current.CanSaveLibraryElement);
         Add("Move Out of Folder", () => current.MoveOutOfFolder(layer), current.Document.ParentOf(layer.Id) != null);
+        if (!several) Add("Flatten Image", current.FlattenImage, true);
         if (!several) Add(layer.IsGroup ? "Merge Group" : "Merge Down", current.MergeLayers, current.CanMergeLayer(layer), gesture: "Merge Down");
         destination.Add(new Separator());
         if (layer.Mask == null)

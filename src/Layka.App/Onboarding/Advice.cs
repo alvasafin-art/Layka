@@ -7,6 +7,24 @@ internal sealed record Advice(string Id, string Title, string Text, string? Less
 {
     internal static Advice Get(string id) => id switch
     {
+        "tools" => new(id,T("Панель инструментов","Tools"),
+            T("Здесь выбирают кисть, выделение, текст и другие инструменты. Варианты инструмента можно найти в меню его группы.","Choose a brush, selection, text or another tool here. Open a tool group for more options.")),
+        "options" => new(id,T("Параметры инструмента","Tool options"),
+            T("Эта строка меняется вместе с инструментом. Например, у кисти здесь настраивают размер и жёсткость.","This bar follows the current tool. For a brush, set its size and hardness here.")),
+        "layers" => new(id,T("Слои","Layers"),
+            T("Выберите слой для правки. Глаз скрывает его, а перетаскивание меняет порядок. Внизу можно добавить слой, маску или выполнить сведение.","Select a layer to edit it. Click the eye to hide it or drag to reorder. Use the buttons below to add a layer, add a mask or flatten the image.")),
+        "properties" => new(id,T("Свойства","Properties"),
+            T("Здесь можно точно настроить выбранный объект. Набор параметров зависит от типа слоя.","Fine-tune the selected object here. The controls depend on the type of layer.")),
+        "history" => new(id,T("История","History"),
+            T("Здесь записаны изменения документа. Нажмите на шаг, чтобы вернуться к нему. Пока вы не сделали новую правку, можно вернуться и к более позднему шагу.","Click a step to revisit an earlier state. You can move forward again until you make another edit.")),
+        "ai-toggle" => new(id,T("Как открыть панель ИИ","Open the AI panel"),
+            T("Нажмите эту кнопку, чтобы раскрыть инструменты ИИ. На пустом холсте можно создать изображение, на снимке — изменить его. В меню «…» есть дополнительные команды.","Click here to open AI tools. Create an image on an empty canvas or edit a photo. Open More (…) for extra actions.")),
+        "create-panel" => new(id,T("Создание изображения","Create an image"),
+            T("Опишите изображение, выберите модель внизу и нажмите кнопку запуска. Сверху можно добавить образец и открыть настройки.","Describe the image, choose a model below and click Run. Use the top row for references and settings.")),
+        "edit-panel" => new(id,T("Редактирование изображения","Edit an image"),
+            T("Укажите, что изменить. Сверху можно сменить операцию, добавить образец или отметить области. Внизу выберите модель и запустите правку.","Describe the change. Switch operations, add a reference or mark regions above. Choose a model and run the edit below.")),
+        "advanced-panel" => new(id,T("Дополнительные настройки","Advanced settings"),
+            T("Откройте параметры выбранной модели. Здесь можно проверить доступные размеры и другие настройки перед запуском.","Open the selected model’s options to review available sizes and other settings before running.")),
         "ai" => new(id, T("Инструменты ИИ","AI tools"),
             T("В меню «…» можно удалить фон, вписать объект в сцену и разложить изображение на слои.","Open More (…) to remove a background, harmonize an object or split an image into layers."),"07",2),
         "pixel" => new(id, "Pixel Perfect",
@@ -91,7 +109,9 @@ internal sealed class AdviceSession(Settings settings)
     }
     internal bool CanSuggest => settings.ShowToolTipsOnFirstUse &&
         topics.Count < MaxTopics && (topics.Count == 0 || active >= Pause);
-    internal bool CanOffer(Advice tip) => CanSuggest && !topics.Contains(Topic(tip.Id)) && !Learned(tip);
+    internal static bool IsGuide(string id) => id is "tools" or "options" or "layers" or "properties" or "history" or "ai-toggle"
+        or "ai" or "create-panel" or "edit-panel" or "advanced-panel";
+    internal bool CanOffer(Advice tip) => IsGuide(tip.Id) ? settings.ShowToolTipsOnFirstUse && !Learned(tip) : CanSuggest && !topics.Contains(Topic(tip.Id)) && !Learned(tip);
     internal bool Learned(Advice tip) => settings.LearnedTips.Contains(tip.Id) ||
         tip.Lesson != null && settings.TutorialProgress.GetValueOrDefault(tip.Lesson) >= tip.Step ||
         tip.Id == "pixel" && settings.TutorialProgress.GetValueOrDefault("02в") >= 4;
@@ -101,6 +121,7 @@ internal sealed class AdviceSession(Settings settings)
     }
     internal void Shown(Advice tip)
     {
+        if (IsGuide(tip.Id)) { Learn(tip.Id); return; }
         topics.Add(Topic(tip.Id));
         active = 0;
         Learn(tip.Id);

@@ -1708,7 +1708,7 @@ public sealed partial class MainWindow
                 }
                 try
                 {
-                    if (isSvg) target.PlaceSvg(artwork, "Pasted Artwork");
+                    if (isSvg || artwork.AllLayers().Any(layer => layer.Shape != null)) target.PlaceSvg(artwork, "Pasted Artwork");
                     else target.PlaceSmartObject(artwork, "Pasted Artwork", fit: false);
                 }
                 catch (Exception error) { DiscardPdfPage(artwork); ShowProblem(error.Message); return; }
