@@ -615,9 +615,12 @@ public class ToolInputTests
             var transformed = session.ActiveLayer!.Transform.FrameCorners();
             for (var i = 0; i < 4; i++)
                 AssertNear(original[i] + (i == first || i == second ? offset : SKPoint.Empty), transformed[i]);
-            Assert.Equal("Distort", session.History.UndoName);
+            Assert.NotNull(session.FreeTransform);
+            window.KeyPressQwerty(PhysicalKey.Enter, 0);
+            Assert.Equal("Transform", session.History.UndoName);
             window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
             Assert.Equal(original, session.ActiveLayer!.Transform.FrameCorners());
+            if (first < 3) window.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.Control);
         }
     }
 

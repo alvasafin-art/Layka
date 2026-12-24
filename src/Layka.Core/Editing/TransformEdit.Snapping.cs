@@ -18,7 +18,7 @@ public sealed partial class TransformEdit
 
     private SKRect InitialBounds()
     {
-        if (!hasFrameOverride && layers.Count == 1 && layers[0].Start.Distort != null)
+        if (startQuad != null || !hasFrameOverride && layers.Count == 1 && layers[0].Start.Distort != null)
         {
             var corners = DistortionStartCorners();
             return new(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Max(p => p.X), corners.Max(p => p.Y));

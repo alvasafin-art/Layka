@@ -36,7 +36,8 @@ public sealed partial class TransformEdit
     public IReadOnlyList<Layer> Layers { get; }
     public IReadOnlySet<Guid> MovingLayerIds { get; }
 
-    internal TransformEdit(EditorSession session, List<Layer> targets, List<Layer> maskOwners, Layer? maskTarget = null, LayerTransform? frameOverride = null)
+    internal TransformEdit(EditorSession session, List<Layer> targets, List<Layer> maskOwners, Layer? maskTarget = null, LayerTransform? frameOverride = null,
+        TransformEdit? previous = null)
     {
         this.session = session;
         this.maskTarget = maskTarget;
@@ -50,6 +51,12 @@ public sealed partial class TransformEdit
         if (frameOverride is { } frame)
         {
             StartFrame = SKRect.Create((float)frame.X, (float)frame.Y, (float)frame.Width, (float)frame.Height); StartRotation = frame.Rotation;
+        }
+        else if (previous != null && layers.Count > 1)
+        {
+            StartFrame = previous.Frame.Standardized;
+            StartRotation = previous.Rotation;
+            startQuad = overrideCorners = previous.overrideCorners;
         }
         else if (layers.Count == 0) StartFrame = new SKRect(0, 0, session.Document.Width, session.Document.Height);
         else if (layers.Count == 1)
@@ -91,7 +98,7 @@ public sealed partial class TransformEdit
         var before = Area();
         Frame = frame;
         Rotation = rotation;
-        overrideCorners = null;
+        overrideCorners = startQuad == null ? null : MapSharedCorners();
         if (layoutDelta is { } delta)
         {
             MoveMasks();
@@ -182,12 +189,13 @@ public sealed partial class TransformEdit
 
     /// <summary>Drags a resize handle, optionally snapping to the canvas edges and layout guides.</summary>
     public (float? SnapX, float? SnapY) Resize(TransformHandle handle, SKPoint point, bool free, bool fromCenter, float snapTolerance = 0,
-        SKPoint? pointerStart = null)
+        SKPoint? pointerStart = null, SKPoint? pivot = null)
     {
         // Work in the frame's own unrotated space.
         var unrotate = SKMatrix.CreateRotationDegrees((float)-StartRotation, StartFrame.MidX, StartFrame.MidY);
-        if (pointerStart is { } start && !hasFrameOverride && layers.Count == 1 && layers[0].Start.Distort is { Length: 8 })
-            return ResizeDistorted(handle, unrotate.MapVector(point - start), unrotate, free, fromCenter, snapTolerance);
+        if (pointerStart is { } start && (fromCenter && pivot != null || startQuad != null ||
+            !hasFrameOverride && layers.Count == 1 && layers[0].Start.Distort is { Length: 8 }))
+            return ResizeDistorted(handle, unrotate.MapVector(point - start), unrotate, free, fromCenter, snapTolerance, pivot);
         var p = unrotate.MapPoint(point);
         float left = StartFrame.Left, top = StartFrame.Top, right = StartFrame.Right, bottom = StartFrame.Bottom;
         var movesLeft = handle is TransformHandle.TopLeft or TransformHandle.Left or TransformHandle.BottomLeft;
@@ -300,7 +308,7 @@ public sealed partial class TransformEdit
     }
 
     private (float? SnapX, float? SnapY) ResizeDistorted(TransformHandle handle, SKPoint delta, SKMatrix unrotate,
-        bool free, bool fromCenter, float snapTolerance)
+        bool free, bool fromCenter, float snapTolerance, SKPoint? pivot)
     {
         if (distortedResizeCorners == null)
         {
@@ -320,6 +328,7 @@ public sealed partial class TransformEdit
         var opposite = Grip((index + 2) % 4);
         var anchor = fromCenter ? Midpoint(Midpoint(distortedResizeCorners[0], distortedResizeCorners[2]),
             Midpoint(distortedResizeCorners[1], distortedResizeCorners[3])) : opposite;
+        if (fromCenter && pivot is { } origin) anchor = unrotate.MapPoint(origin);
         var span = grab - anchor;
         // Near-aligned grips still need a stable scale along each axis.
         var spanX = MathF.Abs(span.X) >= 1 ? span.X : (index is 0 or 3 ? -1 : 1) * StartFrame.Width / (fromCenter ? 2 : 1);
@@ -469,14 +478,14 @@ public sealed partial class TransformEdit
         return MathF.Abs(position - boundary) <= tolerance ? boundary : null;
     }
 
-    public void RotateTo(SKPoint start, SKPoint point, bool snap)
+    public void RotateTo(SKPoint start, SKPoint point, bool snap, SKPoint? pivot = null)
     {
-        var center = new SKPoint(StartFrame.MidX, StartFrame.MidY);
+        var center = pivot ?? new SKPoint(StartFrame.MidX, StartFrame.MidY);
         var a0 = Math.Atan2(start.Y - center.Y, start.X - center.X);
         var a1 = Math.Atan2(point.Y - center.Y, point.X - center.X);
         var rotation = StartRotation + (a1 - a0) * 180 / Math.PI;
-        if (snap) rotation = Math.Round(rotation / 90) * 90;
-        Set(Frame, Normalize(rotation));
+        if (snap) rotation = Math.Round(rotation / 15) * 15;
+        RotateBy(rotation - StartRotation, center);
     }
 
     private static double Normalize(double degrees)
@@ -550,10 +559,10 @@ public sealed partial class TransformEdit
                 .PostConcat(SKMatrix.CreateRotationDegrees((float)rotation, frame.MidX, frame.MidY));
             return LayerTransform.FromMatrix(start.Matrix(1, 1).PostConcat(change), 1, 1);
         }
-        var local = SKMatrix.CreateRotationDegrees((float)-originalRotation, original.MidX, original.MidY).MapPoint(start.Center);
+        var local = RotatePoint(start.Center, new(original.MidX, original.MidY), -originalRotation);
         var x = (flipX ? original.Right - local.X : local.X - original.Left) * sx + frame.Left;
         var y = (flipY ? original.Bottom - local.Y : local.Y - original.Top) * sy + frame.Top;
-        var center = SKMatrix.CreateRotationDegrees((float)rotation, frame.MidX, frame.MidY).MapPoint((float)x, (float)y);
+        var center = RotatePoint(new((float)x, (float)y), new(frame.MidX, frame.MidY), rotation);
         return start with
         {
             X = center.X - start.Width * sx / 2, Y = center.Y - start.Height * sy / 2,
@@ -586,19 +595,19 @@ public sealed partial class TransformEdit
         return result;
     }
 
-    /// <summary>Moves one corner freely (Ctrl-drag), distorting a single layer.</summary>
+    /// <summary>Moves one corner freely (Ctrl-drag) on the selected frame.</summary>
     public void DistortCorner(int corner, SKPoint point) => DistortCorner(corner, point, perspective: false, snapTolerance: 0);
 
     /// <summary>In perspective mode the other end of the dragged edge moves by the opposite offset.</summary>
     public (float? SnapX, float? SnapY) DistortCorner(int corner, SKPoint point, bool perspective, float snapTolerance,
-        bool keepConvex = false, SKPoint? pointerStart = null)
+        bool keepConvex = false, SKPoint? pointerStart = null, bool skew = false)
     {
-        if (layers.Count != 1 || session.Transform != this) return default;
+        if (layers.Count == 0 || session.Transform != this) return default;
         var original = DistortionStartCorners();
         if (pointerStart is { } press) point = original[corner] + (point - press);
         var target = (SKPoint[])original.Clone();
         (float? SnapX, float? SnapY) guides;
-        if (perspective)
+        if (perspective || skew)
         {
             var start = original[corner];
             var across = original[corner ^ 1] - start;
@@ -611,7 +620,7 @@ public sealed partial class TransformEdit
             var offset = alongWidth ? acrossOffset : downOffset;
             var (snapped, x, y) = SnapHandle(start + offset, snapTolerance, edge);
             var length = edge.Length;
-            if (length > 0)
+            if (perspective && length > 0)
             {
                 // The paired corners must leave an edge for the perspective transform to map.
                 var fraction = ((snapped.X - start.X) * edge.X + (snapped.Y - start.Y) * edge.Y) / edge.LengthSquared;
@@ -619,7 +628,7 @@ public sealed partial class TransformEdit
                 if (fraction > limit) (snapped, x, y) = (start + new SKPoint(edge.X * limit, edge.Y * limit), null, null);
             }
             target[corner] = snapped;
-            target[opposite] -= snapped - start;
+            if (perspective) target[opposite] -= snapped - start;
             guides = (x, y);
         }
         else
@@ -667,6 +676,7 @@ public sealed partial class TransformEdit
 
     private SKPoint[] DistortionStartCorners()
     {
+        if (startQuad != null) return (SKPoint[])startQuad.Clone();
         if (hasFrameOverride || layers.Count != 1) return FrameCorners(StartFrame, StartRotation);
         var (layer, start) = layers[0];
         var pixels = layer.Pixels!;
@@ -702,7 +712,7 @@ public sealed partial class TransformEdit
                     item.Transform = unchanged ? initial
                         : LayerTransform.FromMatrix(initial.Matrix(pixels.Width, pixels.Height).PostConcat(delta), pixels.Width, pixels.Height);
                 }
-                overrideCorners = unchanged ? null : target;
+                overrideCorners = unchanged ? startQuad : target;
             }
             foreach (var (owner, initial) in masks)
             {
@@ -834,11 +844,35 @@ public sealed partial class EditorSession
 
     public void CommitTransform()
     {
-        if (EndChannelTransform(keep: true)) return;
-        if (Transform == null) return;
-        var changed = Transform.HasChanges;
-        if (changed && !Transform.IsMovingAutoLayout)
+        try { CompleteTransform(null); }
+        catch
         {
+            // Rendering a live cache can fail after an earlier layer has already
+            // been updated. The whole draft must roll back together.
+            if (FreeTransform != null) CancelTransform();
+            throw;
+        }
+    }
+
+    private void CompleteTransform(TransformRecipe? repeated, bool meshChanged = false)
+    {
+        if (EndChannelTransform(keep: true)) return;
+        if (FreeTransform != null && WarpEdit != null) LeaveTransformWarp();
+        if (Transform == null) return;
+        var free = FreeTransform;
+        var original = free?.Initial ?? Transform;
+        var geometryChanged = original.HasChanges;
+        meshChanged |= free?.WarpChanged == true;
+        var changed = geometryChanged || meshChanged;
+        var recipe = repeated ?? (changed && !IsEditingMask && original.TryGetChange(out var change)
+            ? new TransformRecipe(change, new(original.StartFrame.MidX, original.StartFrame.MidY), free?.ScaleStyles == true,
+                free?.WarpChanged == true ? new WarpChange(free.OriginalWarp, ActiveLayer?.Warp) : null,
+                FixedPivot: free?.UsedFixedPivot == true)
+            : null);
+        var layoutMove = Transform.IsMovingAutoLayout || free?.OnlyLayoutMoves == true && !Transform.HasChanges;
+        if (geometryChanged && !layoutMove && !meshChanged)
+        {
+            if (recipe?.ScaleStyles == true) original.ScaleLiveStyles();
             foreach (var layer in Transform.Layers)
             {
                 var placement = layer.Transform;
@@ -853,14 +887,22 @@ public sealed partial class EditorSession
                 }
                 // A live cache may round to whole pixels or reflow its text. Keep
                 // the exact shared transform so the selection doesn't jump on release.
-                if (Transform.Layers.Count > 1) layer.Transform = placement;
+                if (Transform.Layers.Count > 1 || free != null || repeated != null) layer.Transform = placement;
             }
             if (!IsEditingMask && !IsEditingChannel)
                 ReflowAfterTransform(Transform.Layers, PendingCanvas);
         }
         Transform.ReleaseMoveBackdrop();
         Transform = null;
-        if (changed) Commit(); else Cancel();
+        FreeTransform = null;
+        if (changed)
+        {
+            var before = History.CurrentId;
+            Commit();
+            if (History.CurrentId != before) lastTransform = recipe;
+        }
+        else if (free != null) pendingBefore = null;
+        else Cancel();
         InvalidateAll();
         LayersChanged?.Invoke();
     }
@@ -868,9 +910,16 @@ public sealed partial class EditorSession
     public void CancelTransform()
     {
         if (EndChannelTransform(keep: false)) return;
+        if (FreeTransform != null && WarpEdit != null)
+        {
+            WarpEdit.Layer.ReleaseWarpViewport();
+            WarpEdit = null;
+            committedWarpFrame = null;
+        }
         if (Transform == null) return;
         Transform.ReleaseMoveBackdrop();
         Transform = null;
+        FreeTransform = null;
         Cancel();
     }
 

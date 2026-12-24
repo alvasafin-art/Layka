@@ -99,6 +99,7 @@ public sealed partial class EditorSession
             // Older preferences and integrations may still request the separate rectangle tool.
             if (value == Tool.ObjectSelectionAi) { value = Tool.Wand; WandMode = WandMode.Object; }
             if (value is Tool.Brush or Tool.Eraser) eraserMode = value == Tool.Eraser;
+            if (value != tool && FreeTransform != null) CommitTransform();
             if (value != tool && WarpEdit != null) CommitWarp();
             if (value != tool && TextEdit != null) FinishText();
             tool = value;
@@ -287,6 +288,7 @@ public sealed partial class EditorSession
     {
         // Color Range's panel is not modal, so another edit can begin while it is open; that keeps what it shows.
         if (ColorRange != null) CommitColorRange();
+        if (FreeTransform != null) CommitTransform();
         if (WarpEdit != null) CommitWarp();
         if (TextEdit != null) FinishText();
         else if (stroke != null) EndStroke();
@@ -392,6 +394,7 @@ public sealed partial class EditorSession
 
     public void Undo()
     {
+        if (FreeTransform != null) { CancelTransform(); return; }
         if (!CanUndo) return;
         var depthSource = History.DepthSourceId;
         if (History.Undo(CaptureProject()) is { } state) RestoreHistoryState(state, depthSource);

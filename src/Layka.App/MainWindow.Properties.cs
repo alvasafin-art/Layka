@@ -118,7 +118,7 @@ public sealed partial class MainWindow
         if (!dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Name = "ObjectProperties", Margin = new Thickness(14, 5, 14, 14), Spacing = 8 };
         PopulateObjectProperties(body, s);
-        if (s.Tool != Tool.Artboard && s.ActiveLayer is { Pixels: not null } active && !s.IsEditingText && !s.IsEditingMask &&
+        if (s.FreeTransform == null && s.Tool != Tool.Artboard && s.ActiveLayer is { Pixels: not null } active && !s.IsEditingText && !s.IsEditingMask &&
             !s.IsEditingChannel && s.Document.SelectedLayerIds.Count == 1 && s.WarpEdit == null &&
             s.SelectedFilterBlending == null && HasStandardOptions && upscaleChoice == null &&
             optionsLayoutInspector != LayoutInspector.Preview)
@@ -130,6 +130,7 @@ public sealed partial class MainWindow
 
     private void PopulateObjectProperties(StackPanel body, EditorSession s)
     {
+        if (s.FreeTransform is { } free) { BuildFreeTransformProperties(body, s, free); return; }
         if (upscaleChoice is { } choice) { SetPropertiesHeading("Upscale"); BuildUpscaleProperties(body, choice); return; }
         if (VisibleSceneModel is { } model) { SetPropertiesHeading("3D Model"); ModelProperties(body, model); return; }
         if (VisibleHarmonize is { } shadow) { SetPropertiesHeading("Geometric Harmonize"); BuildHarmonizeProperties(body, shadow); return; }
@@ -516,9 +517,10 @@ public sealed partial class MainWindow
         value.BorderThickness = default;
         var rotation = value.Name?.EndsWith("Rotation", StringComparison.Ordinal) == true;
         if (!rotation) AutomationProperties.SetName(value, ((TextBlock)caption).Text);
-        var unit = Ui.Label(rotation ? "°" : "", Palette.Secondary, 12);
+        var percent = value.Name is "FreeWidth" or "FreeHeight";
+        var unit = Ui.Label(rotation ? "°" : percent ? "%" : "", Palette.Secondary, 12);
         unit.VerticalAlignment = VerticalAlignment.Center;
-        unit.IsVisible = rotation;
+        unit.IsVisible = rotation || percent;
         return Ui.EditableSurface(new Border
         {
             Height = 30, CornerRadius = Palette.FieldRadius, ClipToBounds = true,

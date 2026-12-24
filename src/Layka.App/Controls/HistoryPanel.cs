@@ -269,6 +269,7 @@ public sealed class HistoryPanel : UserControl
         "Deselect" => Icons.Packed("deselect"),
         "Color Range" => Icons.Marquee,
         "Crop" or "Trim" or "Canvas Size" or "Image Size" or "Reveal All" => Icons.Crop,
+        "Transform Again" or "Transform Again with Copy" or "Reset Layer Transform" => Icons.Move,
         "Duplicate and Move" or "Move" or "Nudge" or "Scale" or "Rotate" or "Distort" or "Transform" or "Warp" or "Align Objects" or "Distribute Horizontal Gaps" or "Distribute Vertical Gaps" => Icons.Move,
         _ when name.StartsWith("Select", StringComparison.Ordinal) || name.EndsWith("Selection", StringComparison.Ordinal) => Icons.Marquee,
         _ when name.Contains("Text", StringComparison.Ordinal) => Icons.Text,
