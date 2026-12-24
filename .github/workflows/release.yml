@@ -66,6 +66,7 @@ jobs:
         with:
           name: layka-linux-x64
           path: dist/*
+          compression-level: 0
           if-no-files-found: error
 
   windows:
@@ -90,8 +91,8 @@ jobs:
           DRAFT_TAG: ${{ inputs.draft_tag }}
         run: echo "MinVerVersionOverride=${DRAFT_TAG#v}" >> "$GITHUB_ENV"
 
-      - name: Build the input archive for Windows Studio
-        run: scripts/package/windows.sh win-x64 staging --no-installer
+      - name: Stage the Windows Studio publish tree
+        run: scripts/package/windows.sh win-x64 staging --stage-only
 
       - name: Package Windows Studio with incremental updates
         shell: pwsh
@@ -101,9 +102,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $work = New-Item -Type Directory (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
-          $archive = Get-Item "staging/*-$env:RID.zip"
-          Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$work/tree"
-          $exe = Get-ChildItem "$work/tree" -Recurse -Filter layka.exe -File | Select-Object -First 1
+          $exe = Get-Item -LiteralPath 'staging/tree/layka.exe'
           $machine = 0x8664
           foreach ($library in 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'DirectML.dll', "Magick.Native-Q16-$($env:RID.Substring(4)).dll") {
             $path = Join-Path $exe.DirectoryName $library
@@ -112,7 +111,7 @@ jobs:
               $reader.BaseStream.Position = 0x3c
               $reader.BaseStream.Position = $reader.ReadInt32()
               if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
-                throw "Wrong architecture for $library in the $env:RID archive."
+                throw "Wrong architecture for $library in the $env:RID publish tree."
               }
             } finally { $reader.Dispose() }
           }
@@ -240,6 +239,7 @@ jobs:
         with:
           name: layka-win-x64
           path: dist/*
+          compression-level: 0
           if-no-files-found: error
 
   imagemagick-source:
@@ -253,6 +253,7 @@ jobs:
         with:
           name: imagemagick-source
           path: source-dist/Layka-ImageMagick-14.17.1-Sources.zip
+          compression-level: 0
           if-no-files-found: error
 
   # macOS artifacts arrive in Phase 4. They are deliberately absent rather than stubbed, so a green
@@ -261,8 +262,7 @@ jobs:
   publish:
     needs: [linux, windows, imagemagick-source]
     runs-on: ubuntu-22.04
-    # Either a real release, or a dispatch that named a draft to fill.
-    if: github.event_name == 'release' || inputs.draft_tag != ''
+    # Exercise the complete asset and checksum checks during a rehearsal too.
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -300,6 +300,7 @@ jobs:
       # A draft is addressable by the tag name it will eventually get, so the same command serves
       # both paths.
       - name: Attach to the release
+        if: github.event_name == 'release' || inputs.draft_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.draft_tag }}

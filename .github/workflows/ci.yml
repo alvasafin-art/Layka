@@ -14,17 +14,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    # 22.04 rather than latest: a self-contained build links against the build machine's glibc, and
-    # 24.04 would produce binaries that refuse to start on Debian 12 or Ubuntu 22.04.
-    runs-on: ubuntu-22.04
+  tests:
+    # Keep the native test hosts independent, including the serial Avalonia tests.
+    # Use the same partitions on both systems so a failed job can be rerun on its own.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+        shard: [app-a, app-b, app-c, core-models, core-render]
+    runs-on: ${{ matrix.os }}
     env:
       LAYKA_MODELS_DIR: ${{ github.workspace }}/src/Layka.Core/Models
       LAYKA_TEST_NATIVE_SELECTION: '1'
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # MinVer needs the tags, or it versions everything 0.0.0.
+          fetch-depth: 0 # MinVer needs tags.
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -36,14 +41,22 @@ jobs:
 
       - name: Build
         id: build
-        run: dotnet build --configuration Release
+        shell: bash
+        run: |
+          case "${{ matrix.shard }}" in
+            app-a) dotnet build Layka.slnx -c Release ;;
+            app-*) dotnet build tests/Layka.App.Tests -c Release ;;
+            core-*) dotnet build tests/Layka.Core.Tests -c Release -m:1 ;;
+          esac
 
       - name: Verify Direct API setup and settings layout
+        if: runner.os == 'Linux' && matrix.shard == 'app-b'
         run: >-
           dotnet test tests/Layka.App.Tests/Layka.App.Tests.csproj --configuration Release --no-build -m:1
           --filter "FullyQualifiedName~DirectApi|FullyQualifiedName~User_credentials_roundtrip|FullyQualifiedName~Operations_and_model_files_show_every_compatible_weight"
 
       - name: Verify persistence with Linux Secret Service
+        if: runner.os == 'Linux' && matrix.shard == 'app-b'
         shell: bash
         run: |
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring libglib2.0-bin libsecret-tools
@@ -63,144 +76,35 @@ jobs:
 
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        # Release Skia and ONNX native allocations between groups. Include every other
-        # namespace and any newly added suites in the final, complementary filter.
-        shell: bash
-        run: |
-          project=tests/Layka.App.Tests/Layka.App.Tests.csproj
-          result=0
-          remaining=''
-          run_tests() {
-            dotnet test "$project" --configuration Release --no-build -m:1 --filter "$1" || result=1
-          }
-          for group in ABC DEF GHI JKLM NOPQ RS; do
-            selected=''
-            for ((i=0; i<${#group}; i++)); do
-              prefix="Layka.App.Tests.${group:i:1}"
-              selected="${selected:+$selected|}FullyQualifiedName~$prefix"
-              remaining="${remaining:+$remaining&}FullyQualifiedName!~$prefix"
-            done
-            run_tests "$selected"
-          done
-          run_tests "$remaining"
-          exit "$result"
+        run: python scripts/ci/test.py ${{ matrix.shard }}
 
       - name: Upload direct image API screenshots
-        if: always()
+        if: always() && startsWith(matrix.shard, 'app-')
         uses: actions/upload-artifact@v4
         with:
-          name: direct-image-api-linux
+          name: direct-image-api-${{ runner.os }}-${{ matrix.shard }}
           path: artifacts/screenshots/api-runtime-*.png
           if-no-files-found: ignore
-
-      # Screenshots are how a UI regression is inspected without a display, so they are worth
-      # keeping when something failed.
-      - name: Upload screenshots
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: artifacts/screenshots/
-          if-no-files-found: ignore
-
-  core-linux:
-    # Give the core suite its own runner so a shutdown in one suite leaves the other result available.
-    runs-on: ubuntu-22.04
-    env:
-      LAYKA_MODELS_DIR: ${{ github.workspace }}/src/Layka.Core/Models
-      LAYKA_TEST_NATIVE_SELECTION: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Fetch and verify subject models
-        run: bash scripts/models/fetch.sh --selection
-
-      - name: Run the full core suite in separate test hosts
-        shell: bash
-        run: |
-          project=tests/Layka.Core.Tests/Layka.Core.Tests.csproj
-          dotnet build "$project" --configuration Release -m:1
-          # ONNX Runtime retains model arenas for the life of the host. Release
-          # each before loading another model or exercising large RGB16 images.
-          # Generate the complementary filter so new tests always run by default.
-          isolated=(LocalSelectionGeometryTests PreciseObjectSelectionTests BackgroundMattingTests TrimapMattingTests SubjectModelTests PromptSegmentationTests SceneDepthTests ViewportOcclusionTests PyramidPatchTests LayerEffectsPerformanceTests)
-          remaining=''
-          result=0
-          run_tests() {
-            dotnet test "$project" --configuration Release --no-build -m:1 \
-              --filter "$1" --logger 'console;verbosity=normal' || result=1
-          }
-          for suite in "${isolated[@]}"; do
-            pattern="Layka.Core.Tests.$suite."
-            run_tests "FullyQualifiedName~$pattern"
-            remaining="${remaining:+$remaining&}FullyQualifiedName!~$pattern"
-          done
-          # Keep model sessions out of the general-purpose Skia and high-depth tests.
-          # Each filter excludes only classes already run in a preceding host.
-          for family in HighPrecision Scene Viewport; do
-            pattern="Layka.Core.Tests.$family"
-            run_tests "$remaining&FullyQualifiedName~$pattern"
-            remaining="$remaining&FullyQualifiedName!~$pattern"
-          done
-          run_tests "$remaining"
-          exit "$result"
-
-  # The same suite on Windows, headless UI tests included. Layka is developed on Linux, so this is
-  # the only place a path separator, a line ending or a platform folder is tested the other way round.
-  build-windows:
-    runs-on: windows-latest
-    env:
-      LAYKA_MODELS_DIR: ${{ github.workspace }}/src/Layka.Core/Models
-      LAYKA_TEST_NATIVE_SELECTION: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # MinVer needs the tags, or it versions everything 0.0.0.
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Fetch and verify subject models
-        shell: bash
-        run: bash scripts/models/fetch.sh --selection
-
-      - name: Build
-        run: dotnet build --configuration Release
-
-      - name: Test
-        run: dotnet test --configuration Release --no-build -m:1
-
-      - name: Upload direct image API screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: direct-image-api-windows
-          path: artifacts/screenshots/api-runtime-*.png
-          if-no-files-found: ignore
+          compression-level: 0
 
       - name: Upload screenshots
-        if: always()
+        if: always() && startsWith(matrix.shard, 'app-') && (runner.os == 'Windows' || failure())
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots-windows
+          name: screenshots-${{ runner.os }}-${{ matrix.shard }}
           path: artifacts/screenshots/
           if-no-files-found: ignore
+          compression-level: 0
 
       - name: Upload Direct API setup screenshots
-        if: always()
+        if: always() && runner.os == 'Windows' && startsWith(matrix.shard, 'app-')
         uses: actions/upload-artifact@v4
         with:
-          name: direct-api-setup-windows
+          name: direct-api-setup-windows-${{ matrix.shard }}
           path: artifacts/screenshots/direct-*.png
           if-no-files-found: ignore
           retention-days: 14
+          compression-level: 0
 
   packaging:
     runs-on: ubuntu-22.04
@@ -219,12 +123,13 @@ jobs:
         run: appstreamcli validate packaging/layka.metainfo.xml
 
       - name: Check every script parses
-        run: for f in scripts/*.sh scripts/package/*.sh; do bash -n "$f"; done
+        run: for f in scripts/*.sh scripts/package/*.sh scripts/models/*.sh; do bash -n "$f"; done
 
   # The packaging scripts used to be exercised only by a release, which meant a release rehearsal
   # was the first thing to discover that they did not run on a clean checkout. x86-64 only: arm64
   # differs in the runner rather than in the scripts, and is covered by the release workflow.
   packages:
+    # Keep glibc compatible with Debian 12 and Ubuntu 22.04.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -269,6 +174,7 @@ jobs:
         with:
           name: layka-linux-x64
           path: dist/*
+          compression-level: 0
           retention-days: 7
           if-no-files-found: error
 
@@ -308,5 +214,6 @@ jobs:
         with:
           name: layka-win-x64
           path: dist/*
+          compression-level: 0
           retention-days: 30
           if-no-files-found: error
