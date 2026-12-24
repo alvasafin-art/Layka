@@ -2568,7 +2568,7 @@ Delete region	Удалить область
 Regions	Области
 Show regions	Показать рамки
 Hide regions	Скрыть рамки
-Enter to save · Esc to cancel	Enter — готово · Esc — отмена
+Autosave · Esc to cancel	Автосохранение · Esc — отмена
 Coordinates	Координаты
 Mark source image	Разметка на изображении
 Draw an AI region to preview the request.	Нарисуйте область для предпросмотра запроса.

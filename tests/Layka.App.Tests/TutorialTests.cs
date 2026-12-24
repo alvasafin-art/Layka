@@ -377,14 +377,15 @@ public class TutorialTests
                     foreach (var box in LessonEdits.Boxes)
                     {
                         Drag(w,new(box.Bounds.Left,box.Bounds.Top),new(box.Bounds.Right,box.Bounds.Bottom));
-                        Assert.Equal("RegionPromptInput",w.Guide.Target?.Name);
-                        Assert.Empty(Assert.IsType<TextBox>(w.Guide.Target).SelectedText ?? "");
+                        var field = Assert.Single(w.GetVisualDescendants().OfType<TextBox>(),
+                            b => b.Name == "RegionPromptInput" && b.IsEffectivelyVisible);
+                        Assert.Empty(field.SelectedText ?? "");
+                        Assert.Equal(box.Prompt, field.Text);
                         Assert.True(Screenshots.Save(w,"guide-region-"+box.Number));
-                        w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-                        w.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
                         Step(box.Number+1);
                     }
-                    Press("AiPromptBoxes");
+                    Assert.Equal(Tool.PromptRegion, editor.Tool);
+                    Assert.Equal("AiPixelAlignment", w.Guide.Target?.Name);
                 }
                 else Press("AiPrimary");
                 if (id=="09")
@@ -420,7 +421,7 @@ public class TutorialTests
                 await WaitFor(w,()=>run.Step >= (id is "02а" or "02в" ? 4 : 3));
                 Assert.Equal(id=="09"?1:2,editor.AiVariantGroup!.Children.Count);
                 Assert.True(Screenshots.Save(w,"guide-result-"+id));
-                if(id=="02в") Press("ToggleAllPromptRegions");
+                if(id=="02в") Assert.NotEqual(Tool.PromptRegion, editor.Tool);
                 if(id!="09") Press("AiVariant1");
                 if(id is "02б" or "02в")
                 {

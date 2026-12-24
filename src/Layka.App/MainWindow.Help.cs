@@ -92,13 +92,13 @@ public sealed partial class MainWindow
             {
                 var name = source.GetSelfAndVisualAncestors().OfType<Control>().Select(c => c.Name)
                     .FirstOrDefault(n => n is "SceneLightIntensity" or "DepthPick" or "DepthDensity" or "MockupPhotoSize" or
-                        "MockupSurfaceTexture" or "CreateAutoLayout" or "AiRegions" or "AiPromptBoxes" or
+                        "MockupSurfaceTexture" or "CreateAutoLayout" or "AiRegions" or
                         "CompareAiVariants" or "AiAddReference" or "ToggleAllPromptRegions" or "AiMoreTools");
                 var learned = name switch
                 {
                     "SceneLightIntensity" => "light", "DepthPick" => "focus", "DepthDensity" => "fog",
                     "MockupPhotoSize" => "mockup", "MockupSurfaceTexture" => "texture",
-                    "CreateAutoLayout" => "layout", "AiRegions" or "AiPromptBoxes" => "regions",
+                    "CreateAutoLayout" => "layout", "AiRegions" => "regions",
                     "CompareAiVariants" => "compare", "AiAddReference" => "sample",
                     "ToggleAllPromptRegions" => "boxes", "AiMoreTools" => "ai", _ => null
                 };
@@ -249,7 +249,7 @@ public sealed partial class MainWindow
         if (editor.Tool == Tool.PromptRegion || editor.Document.PromptRegions.Count > 0)
         {
             yield return ("boxes", GuideControl("ToggleAllPromptRegions"));
-            yield return ("regions", aiBoxButton);
+            yield return ("regions", GuideControl("AiRegions"));
         }
         if (aiToolsOpen && aiComposer.IsVisible)
         {
@@ -264,7 +264,7 @@ public sealed partial class MainWindow
                 if (EditorTask == AiTaskKind.ImageEdit)
                 {
                     if (editor.Selection == null) yield return ("edit", aiOperationChoice);
-                    yield return ("regions", aiBoxButton);
+                    yield return ("regions", GuideControl("AiRegions"));
                 }
             }
             if (EditorTask == AiTaskKind.GenerativeFill)

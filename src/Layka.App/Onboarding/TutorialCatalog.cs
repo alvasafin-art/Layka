@@ -54,7 +54,7 @@ internal static class TutorialCatalog
             new("Обведите жёлтую кружку. Рядом появится поле запроса.", "Draw a box around the yellow mug. A prompt will appear beside it."),
             new("Теперь обведите лимон справа.", "Now draw a box around the lemon on the right."),
             new("Включите Pixel Perfect и выполните обе правки.", "Enable Pixel Perfect and run both edits."),
-            new("Скройте рамки значком глаза. Кнопка корзины удаляет их.", "Hide the boxes with the eye icon. The bin deletes them."),
+            new("Рамки скрылись автоматически. Выберите второй вариант.", "The boxes are now hidden. Select the second variant."),
             new("Сравните варианты. Pixel Perfect сохраняет детали вокруг изменённых предметов.", "Compare the variants. Pixel Perfect preserves details outside the edits.")
         ]),
         new("03", "03-meadow.jpg", 100, "Фокус и туман по глубине", "Depth focus and mist",

@@ -59,7 +59,7 @@ public sealed partial class MainWindow
             draft = region;
             Input = RegionTextBox(region);
             Body = Ui.Column(floating ? 7 : 5, Input);
-            var hint = Ui.Label(Locale.T("Enter to save · Esc to cancel"), Palette.Secondary, 11);
+            var hint = Ui.Label(Locale.T("Autosave · Esc to cancel"), Palette.Secondary, 11);
             hint.VerticalAlignment = VerticalAlignment.Center;
             hint.HorizontalAlignment = HorizontalAlignment.Right;
             hint.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -132,7 +132,7 @@ public sealed partial class MainWindow
                 }
                 menu.Items.Add(item);
                 if (selected) Select();
-                item.Click += (_, _) => Select();
+                item.Click += (_, _) => { Select(); RefreshAvailability(); };
             }
             if (engine == IdeogramWorkflow.EngineId)
             {
@@ -166,8 +166,23 @@ public sealed partial class MainWindow
 
         internal bool Contains(Visual? source) => menu.IsOpen || source?.GetSelfAndVisualAncestors().Contains(Body) == true;
 
+        private void RefreshAvailability()
+        {
+            if (window.editorInToolbar && (window.canvasRegionEditor == this || window.dockRegionEditor == this))
+                window.RefreshAiFloatingUi();
+        }
+
         internal void Watch(Action<bool> finish)
         {
+            var empty = string.IsNullOrWhiteSpace(Input.Text);
+            Input.PropertyChanged += (_, change) =>
+            {
+                if (change.Property != TextBox.TextProperty) return;
+                var wasEmpty = empty;
+                empty = string.IsNullOrWhiteSpace(Input.Text);
+                if (empty != wasEmpty) RefreshAvailability();
+            };
+            RefreshAvailability();
             Body.KeyDown += (_, key) =>
             {
                 if (menu.IsOpen || key.Key is not (Key.Enter or Key.Escape)) return;

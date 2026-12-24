@@ -34,7 +34,7 @@ internal sealed record Advice(string Id, string Title, string Text, string? Less
         "regions" => new(id,T("Несколько правок за один запрос","Multiple edits in one request"),
             T("Обведите каждый предмет рамкой и укажите, что изменить. Затем запустите все правки вместе.","Draw a box around each object, describe each change, then run all edits together."),"02в",2),
         "boxes" => new(id,T("Управление областями","Manage regions"),
-            T("В правой панели можно изменить запрос, скрыть рамки или удалить область.","Edit a prompt, hide the boxes or delete a region in the properties panel."),"02в",5),
+            T("Рамки видны только с инструментом «Области». При смене инструмента ваши запросы сохраняются.","Boxes appear only while Regions is active. Switching tools keeps your prompts."),"02в",5),
         "fill" => new(id,T("Генеративная заливка","Generative fill"),
             T("При замене предмета выделите его с небольшим запасом и опишите, что должно появиться на его месте.","Leave a little space around the selected object and describe what should replace it."),"02а",2),
         "context" => new(id,T("Что видит модель?","What can the model see?"),

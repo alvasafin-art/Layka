@@ -599,14 +599,6 @@ public sealed partial class MainWindow
                 break;
             case Tool.PromptRegion:
                 Add(Title("AI region"), Flat(canvas.ShowPromptRegions ? "Hide regions" : "Show regions", TogglePromptRegions));
-                if (ToolbarAiMode)
-                {
-                    var done = Ui.TextButton("Done", FinishAiRegions, accent: true);
-                    done.Name = "AiRegionsDone";
-                    done.Height = Controls.SliderField.DefaultHeight;
-                    done.Padding = Palette.CompactCapsulePadding;
-                    toolActions.Children.Add(done);
-                }
                 break;
             case Tool.Artboard:
                 Add(Title("Artboard"));

@@ -734,14 +734,18 @@ public sealed partial class MainWindow
         {
             aiEngineCombo.IsEnabled = !busy && aiEngineCombo.ItemCount > 0;
         }
+        // Validate the visible text without adding an undo step for each keystroke.
+        var draft = canvasRegionEditor?.Value ?? dockRegionEditor?.Value;
+        var currentRegions = draft == null ? listedRegions :
+            listedRegions.Select(r => r.Number == draft.Number ? draft : r).ToArray();
         var incomplete = editorInToolbar && RegionPrompt.Supports(task) &&
-            listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt) &&
+            currentRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt) &&
                 !(r.Flux?.Role == FluxRegionRole.Source && RegionRoleEngine() == Flux3Workflow.EngineId));
         var availability = AiAvailability(task);
         var canStart = hasModels && !busy && !incomplete && availability.Available &&
             (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
-            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
-        if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
+            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || currentRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
+        if (editorInToolbar) aiOperationChoice.IsEnabled = !busy;
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var operation = aiTasks.OperationFor(session);
