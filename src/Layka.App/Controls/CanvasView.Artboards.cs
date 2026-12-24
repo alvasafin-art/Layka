@@ -126,6 +126,11 @@ public sealed partial class CanvasView
     internal void FitAllArtboards()
     {
         if (session?.ActiveArtboard is not { } active) { Fit(); return; }
+        if (session.HideOtherArtboards)
+        {
+            session.HideOtherArtboards = false;
+            ToolStateChanged?.Invoke();
+        }
         var bounds = SKRectI.Empty;
         foreach (var board in session.Artboards) bounds = Geometry.Union(bounds, board.Bounds);
         bounds.Offset(-active.X, -active.Y);
@@ -163,6 +168,8 @@ public sealed partial class CanvasView
         artboardFocusFrame = session?.IsChangingArtboardFocus == true;
         ClearVisibilityFrames();
         ResetFrameScheduler();
+        if (artboardFocusFrame && session?.HideOtherArtboards == true && VisibleDocumentRect.IsEmpty)
+            FitArtboardBounds(session.Document.Bounds);
         InvalidateCanvas();
         ViewChanged?.Invoke();
     }
@@ -188,7 +195,7 @@ public sealed partial class CanvasView
         var local = ToDocument(position);
         var world = new SKPoint(local.X + active.X, local.Y + active.Y);
         var screen = position;
-        foreach (var board in session.Artboards.Reverse())
+        foreach (var board in session.VisibleArtboards.Reverse())
         {
             var top = ToScreen(new(board.X - active.X, board.Y - active.Y));
             if (screen.Y < top.Y - 20 || screen.Y > top.Y - 2 || screen.X < top.X) continue;

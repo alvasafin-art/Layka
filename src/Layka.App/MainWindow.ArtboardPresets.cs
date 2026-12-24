@@ -78,20 +78,30 @@ public sealed partial class MainWindow
         convert.Name = "ConvertCanvasToArtboard";
         var fromSelection = Flat("Create Artboard from Selection", MakeArtboardFromSelection);
         fromSelection.Name = "ArtboardFromSelection";
-        var draw = Flat("Draw Artboard", BeginDrawingArtboard);
-        draw.Name = "DrawArtboard";
-        var fit = Flat("Fit All Artboards", canvas.FitAllArtboards);
+        var visibility = Flat("Hide Other Artboards", ToggleVisibility);
+        visibility.Name = "ToggleOtherArtboards";
+        void ToggleVisibility()
+        {
+            if (session != target || IsDragging) return;
+            target.HideOtherArtboards = !target.HideOtherArtboards;
+            if (target.HideOtherArtboards && canvas.VisibleDocumentRect.IsEmpty) canvas.Fit();
+            else canvas.InvalidateCanvas();
+            refreshOptions?.Invoke();
+            canvas.Focus();
+        }
         void Refresh()
         {
             var allowed = canvas.CanCreateArtboard?.Invoke() != false;
             convert.IsVisible = target.ActiveArtboard == null;
-            fit.IsVisible = !convert.IsVisible;
-            convert.IsEnabled = draw.IsEnabled = allowed;
+            visibility.IsVisible = !convert.IsVisible;
+            visibility.IsEnabled = target.HideOtherArtboards || target.Artboards.Count > 1;
+            visibility.Content = Locale.T(target.HideOtherArtboards ? "Show All Artboards" : "Hide Other Artboards");
+            convert.IsEnabled = allowed;
             fromSelection.IsEnabled = allowed && target.CanMakeArtboardFromSelection;
         }
         Refresh();
         refreshOptions += Refresh;
-        row.Children.AddRange([convert, fromSelection, draw, fit]);
+        row.Children.AddRange([convert, fromSelection, visibility]);
     }
 
     private void BuildArtboardPresets(StackPanel body, EditorSession target, bool alongsideBoard)

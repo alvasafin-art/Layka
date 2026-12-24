@@ -238,6 +238,7 @@ public sealed partial class MainWindow : StudioWindow
             if (!ExplainPaintProblem(message)) { problem = message; UpdateStatus(); }
         };
         canvas.TransformPreviewChanged += QueueTransformFields;
+        canvas.ArtboardCopySourceChanged += layers.ShowArtboardCopySource;
         canvas.ExpansionRequested += () =>
         {
             if (CanApplyExpansion) ChooseToolbarOperation(AiTaskKind.GenerativeExpand);

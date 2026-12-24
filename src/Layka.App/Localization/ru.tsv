@@ -3542,6 +3542,8 @@ Delete “{0}” and all its layers?	Удалить «{0}» и все её сл�
 Move Layers to Artboard	Переместить слои в монтажную область
 Fit Active Artboard	Показать активную область
 Fit All Artboards	Показать все области
+Hide Other Artboards	Скрыть другие области
+Show All Artboards	Показать все области
 Export Artboards	Экспорт монтажных областей
 Exporting artboards…	Экспорт монтажных областей…
 Exported {0} artboards.	Экспортировано областей: {0}.

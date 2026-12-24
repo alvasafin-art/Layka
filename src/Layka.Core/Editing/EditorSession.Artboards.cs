@@ -10,6 +10,10 @@ public sealed partial class EditorSession
     private Document? project;
 
     public IReadOnlyList<Artboard> Artboards => project?.Artboards ?? [];
+    // A per-tab view choice. The layer tree, export and saved project always use the full list.
+    public bool HideOtherArtboards { get; set; }
+    public IReadOnlyList<Artboard> VisibleArtboards => !HideOtherArtboards ? Artboards :
+        ActiveArtboard is { IsPasteboard: false } active ? [active] : [];
     public Artboard? ActiveArtboard { get; private set; }
     public event Action<SKPointI>? ArtboardsChanged;
     public int ArtboardRevision { get; private set; }

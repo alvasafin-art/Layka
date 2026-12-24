@@ -16,7 +16,7 @@ public sealed partial class CanvasView
     private void BeginArtboardTranslation(Artboard board, bool duplicate)
     {
         artboardPosition = new(board.X, board.Y);
-        artboardSnaps = session?.ActiveArtboard == null ? null : new(session.Artboards, board, duplicate);
+        artboardSnaps = session?.ActiveArtboard == null ? null : new(session.VisibleArtboards, board, duplicate);
         artboardLineX = artboardLineY = null;
         artboardGaps = [];
     }
