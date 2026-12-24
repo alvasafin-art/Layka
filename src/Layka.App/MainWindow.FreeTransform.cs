@@ -152,8 +152,6 @@ public sealed partial class MainWindow
         var pad = new Border { Child = anchorPad, Background = Palette.Field, CornerRadius = Palette.FieldRadius, Padding = new Thickness(2) };
         var hint = Ui.Label(Locale.T("Drag the pivot on the canvas or choose a point on the frame."), Palette.Secondary, 12);
         hint.TextWrapping = TextWrapping.Wrap;
-        body.Children.Add(InspectorHeading("Pivot"));
-        body.Children.Add(PaintLayout.Columns("Auto,*", 12, pad, hint));
 
         NumericUpDown Number(string name, double min, double max, Action<double> set)
         {
@@ -166,9 +164,11 @@ public sealed partial class MainWindow
         var dx = OffsetLabel("X");
         var dy = OffsetLabel("Y");
         Border Cell(string label, NumericUpDown field, TextBlock? delta = null) => GeometryCell(Ui.Label(Locale.T(label)), field, delta);
-        body.Children.Add(PaintLayout.Columns("*,*", 6, Cell("X", x, dx), Cell("Y", y, dy)));
+        body.Children.Add(Ui.Column(8, InspectorHeading("Pivot"),
+            PaintLayout.Columns("Auto,*", 12, pad, hint),
+            PaintLayout.Columns("*,*", 6, Cell("X", x, dx), Cell("Y", y, dy))));
         body.Children.Add(InspectorRule());
-        body.Children.Add(InspectorHeading("Scale"));
+
         double WidthPercent() => 100d * Math.Abs(s.Transform!.Frame.Width) / free.OriginalFrame.Width;
         double HeightPercent() => 100d * Math.Abs(s.Transform!.Frame.Height) / free.OriginalFrame.Height;
         var width = Number("FreeWidth", .01, 100000, v => s.SetTransformSize(v,
@@ -177,23 +177,25 @@ public sealed partial class MainWindow
             constrainObjectSize ? WidthPercent() * v / HeightPercent() : WidthPercent(), v));
         var link = Ui.ProportionsLink("LinkObjectSize", constrainObjectSize);
         link.Click += (_, _) => constrainObjectSize = link.IsChecked == true;
-        body.Children.Add(PaintLayout.Columns("*,*,Auto", 6, Cell("W", width), Cell("H", height), link));
+        var scaleFields = PaintLayout.Columns("*,*,Auto", 6, Cell("W", width), Cell("H", height), link);
         var sizeLabel = Ui.Label(Locale.T("Size"), Palette.Secondary);
         var size = Ui.Label("");
         size.Name = "FreeTransformSize";
         size.HorizontalAlignment = HorizontalAlignment.Right;
         sizeLabel.VerticalAlignment = size.VerticalAlignment = VerticalAlignment.Center;
         var sizeRow = PaintLayout.Columns("Auto,*", 8, sizeLabel, size);
-        sizeRow.MinHeight = 26;
-        body.Children.Add(sizeRow);
-        var angle = Number("FreeRotation", -360, 360, v => s.RotateFreeTransform(v - s.Transform!.Rotation));
-        AutomationProperties.SetName(angle, Locale.T("Angle"));
-        body.Children.Add(PaintLayout.Columns("*,*", 6, Ui.Label(Locale.T("Angle"), Palette.Secondary), GeometryCell(Icons.Create(Icons.Angle, 16), angle)));
+        sizeRow.MinHeight = 20;
         var styles = Ui.Switch("Scale styles", free.ScaleStyles, v => free.ScaleStyles = v);
         styles.IsEnabled = s.Transform!.Layers.Any(layer => layer.Shape != null || layer.Text != null);
         styles.Name = "ScaleStyles";
         Locale.Tip(styles, "Scale strokes, corners and effects of live shapes and text when applying.");
-        body.Children.Add(styles);
+        body.Children.Add(Ui.Column(8, InspectorHeading("Scale"),
+            Ui.Column(5, scaleFields, sizeRow), styles));
+        body.Children.Add(InspectorRule());
+
+        var angle = Number("FreeRotation", -360, 360, v => s.RotateFreeTransform(v - s.Transform!.Rotation));
+        AutomationProperties.SetName(angle, Locale.T("Angle"));
+        body.Children.Add(PaintLayout.Columns("*,*", 6, Ui.Label(Locale.T("Angle"), Palette.Secondary), GeometryCell(Icons.Create(Icons.Angle, 16), angle)));
 
         void Refresh()
         {

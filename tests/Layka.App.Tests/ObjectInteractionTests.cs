@@ -226,7 +226,7 @@ public class ObjectInteractionTests
     }
 
     [AvaloniaFact]
-    public void Compact_free_transform_keeps_size_separate_from_scale_and_angle()
+    public void Compact_free_transform_groups_size_and_styles_with_scale_and_separates_rotation()
     {
         var app = (App)Application.Current!;
         var before = (Locale.Language, app.CurrentTheme);
@@ -243,10 +243,13 @@ public class ObjectInteractionTests
             width.Value = 120;
             Pump(w);
             var size = Field<TextBlock>(w, "FreeTransformSize");
+            var styles = Field<Control>(w, "ScaleStyles");
             var angle = Field<NumericUpDown>(w, "FreeRotation");
             double Top(Control c) => c.TranslatePoint(default, w)!.Value.Y;
-            Assert.True(Top(size) - Top(width) - width.Bounds.Height >= 12);
-            Assert.True(Top(angle) - Top(size) - size.Bounds.Height >= 12);
+            double Gap(Control a, Control b) => Top(b) - Top(a) - a.Bounds.Height;
+            Assert.InRange(Gap(width, size), 3, 12);
+            Assert.InRange(Gap(size, styles), 4, 14);
+            Assert.True(Gap(styles, angle) >= 20);
             Assert.True(Screenshots.Save(w, "object-size-ru-light"));
             w.Canvas.Focus();
             w.KeyPressQwerty(PhysicalKey.Escape, 0);
