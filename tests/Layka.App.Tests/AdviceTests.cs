@@ -83,6 +83,33 @@ public class AdviceTests
     }
 
     [AvaloniaFact]
+    public async Task Opening_a_document_does_not_interrupt_painting_with_the_workspace_guide()
+    {
+        var window = new MainWindow { Width = 1280, Height = 840 };
+        var editor = EditorSession.NewCanvas(500, 350, SKColors.White);
+        try
+        {
+            UseDefaultWorkspace(window);
+            window.Show();
+            window.AddSession(editor);
+            window.SelectTool(Tool.Brush);
+            Assert.True(editor.BeginStroke(new SKPoint(200, 150), out _));
+            await Task.Delay(900, TestContext.Current.CancellationToken);
+            Pump();
+            var guide = window.GetVisualDescendants().OfType<TutorialGuide>().Single(c => c.Name == "ContextHelp");
+            Assert.False(guide.IsVisible);
+            window.SuggestHelp();
+            Assert.False(guide.IsVisible);
+            editor.CancelStroke();
+            Pump();
+            window.SuggestHelp();
+            Pump();
+            Assert.True(guide.IsVisible);
+        }
+        finally { editor.CancelStroke(); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Advice_respects_lessons_different_topics_and_active_time()
     {
         var s = new Settings();

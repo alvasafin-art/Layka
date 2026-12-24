@@ -158,11 +158,17 @@ public sealed partial class MainWindow
     {
         if (session == null || ActiveTutorial != null || help.IsVisible ||
             !settings.ShowToolTipsOnFirstUse && !aiToolsOpen && VisibleDepthEdit == null && VisibleMockup == null && VisibleCamera == null && VisibleSceneModel == null) return;
+        // The user can start editing during the delay, including with a pen
+        // or a keyboard shortcut. Do not open a stale guide over the stroke.
+        var owner = session;
+        var tool = owner.Tool;
+        var revision = owner.Revision;
         pendingHelp?.Dispose();
         pendingHelp = DispatcherTimer.RunOnce(() =>
         {
             pendingHelp = null;
-            if (CanAdvise && !ToolbarBusy) SuggestHelp();
+            if (session == owner && owner.Tool == tool && owner.Revision == revision &&
+                CanAdvise && !ToolbarBusy) SuggestHelp();
         }, TimeSpan.FromMilliseconds(750));
     }
 
@@ -300,7 +306,7 @@ public sealed partial class MainWindow
 
     internal void SuggestHelp()
     {
-        if (session == null || ActiveTutorial != null || LessonSession.Find(session, out _) || help.IsVisible) return;
+        if (session == null || session.IsStroking || ActiveTutorial != null || LessonSession.Find(session, out _) || help.IsVisible) return;
         if (VisibleDepthEdit != null || VisibleMockup != null || VisibleCamera != null || VisibleSceneModel != null)
         {
             var install = GuideControl(VisibleDepthEdit != null ? "DepthModelSettings" : VisibleMockup != null ? "MockupDepthModelSettings" :

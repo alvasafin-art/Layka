@@ -35,6 +35,7 @@ public class SoftBrushTests
     [Theory]
     [InlineData(0.01)]
     [InlineData(0.05)]
+    [InlineData(BrushSettings.DefaultStampSpacing)]
     public void Full_flow_soft_stroke_preserves_the_half_radius_falloff(double spacing)
     {
         using var target = Pixels.NewColor(600, 260);

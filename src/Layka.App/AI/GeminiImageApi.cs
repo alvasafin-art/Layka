@@ -31,8 +31,16 @@ internal static class GeminiImageProfile
     internal static bool IsNativeAddress(Uri uri) => IsHost(uri) &&
         !uri.AbsolutePath.Split('/').Contains("openai", StringComparer.OrdinalIgnoreCase);
 
-    internal static string DecompositionPrompt(string prompt) =>
-        "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + prompt;
+    internal static string DecompositionPrompt(string prompt)
+    {
+        const string layout = "Return separate full-canvas PNG layers. Return the reconstructed background first, " +
+            "then a transparent layer for each selected object or requested group in stacking order. " +
+            "Preserve the original position, scale and framing. Reconstruct only the areas hidden by the selected objects. ";
+        return layout + (string.IsNullOrWhiteSpace(prompt)
+            ? "Choose the main foreground objects to separate."
+            : "Separate only the objects requested below. Keep everything else in the background. " +
+              "If a single object is requested, return only the background and that object on its own layer.\n" + prompt.Trim());
+    }
 
     internal static bool IsSpecialOperation(AiTaskKind task) => task == AiTaskKind.Upscale || IsLayered(task);
 
