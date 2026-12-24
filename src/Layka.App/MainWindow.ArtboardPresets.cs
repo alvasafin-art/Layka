@@ -76,7 +76,7 @@ public sealed partial class MainWindow
     {
         var convert = Flat("Convert to Artboard", ConvertCanvasToArtboard);
         convert.Name = "ConvertCanvasToArtboard";
-        var fromSelection = Flat("Create Artboard from Selection", MakeArtboardFromSelection);
+        var fromSelection = Flat("Create from Selection", MakeArtboardFromSelection);
         fromSelection.Name = "ArtboardFromSelection";
         var visibility = Flat("Hide Other Artboards", ToggleVisibility);
         visibility.Name = "ToggleOtherArtboards";

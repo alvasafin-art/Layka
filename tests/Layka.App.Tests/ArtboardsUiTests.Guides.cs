@@ -44,6 +44,13 @@ public partial class ArtboardsUiTests
             await Settle(canvas);
             var history = session.History.CurrentId;
             var toggle = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ToggleOtherArtboards");
+            var create = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ArtboardFromSelection");
+            Assert.Equal(language == "ru" ? "Создать по выделению" : "Create from Selection", create.Content);
+            Assert.False(create.IsEffectivelyEnabled);
+            var surface = create.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+                .Single(p => p.Name == "PART_ContentPresenter");
+            Assert.Equal(toggle.Background, surface.Background);
+            Assert.Equal(toggle.CornerRadius, surface.CornerRadius);
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "DrawArtboard");
             Assert.Equal(Locale.T("Hide Other Artboards"), toggle.Content);
             Assert.Equal(1, canvas.VisibleNeighborArtboards);
