@@ -128,7 +128,10 @@ public sealed partial class MainWindow : StudioWindow
         canvas.PickIndividualLayers = settings.PickIndividualLayers;
         jpegQuality = Math.Clamp(settings.JpegQuality, 1, 100);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://layka/Assets/icon.png")));
+        // The Win32 backend selects an ICO frame at the taskbar's DPI.
+        var iconAsset = OperatingSystem.IsWindows() ? "layka.ico" : "icon.png";
+        using (var icon = Avalonia.Platform.AssetLoader.Open(new Uri($"avares://layka/Assets/{iconAsset}")))
+            Icon = new WindowIcon(icon);
 
         welcome = BuildWelcome();
         aiFloatingHost.Child = BuildAiFloatingMenu();
