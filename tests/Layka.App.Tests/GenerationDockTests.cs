@@ -1612,16 +1612,30 @@ public class GenerationDockTests
             if (width == 1280) Assert.True(Screenshots.Save(window, "ai-regions-inactive-1280"));
             Click("AiToolsToggle");
             Assert.True(prompt.IsEffectivelyVisible);
+            bool VisibleRegions() => window.GetVisualDescendants().OfType<Button>()
+                .Any(b => b.Name is "RegionPrompt1" or "RegionPrompt2" && b.IsEffectivelyVisible);
+            Assert.False(VisibleRegions());
             if (width == 1280)
             {
                 Click("AiRegions");
                 Click("AiRegions");
                 Assert.Equal(Tool.PromptRegion, session.Tool);
-                Assert.Equal(2, session.Document.PromptRegions.Count);
+                Click("RegionPrompt2");
+                var second = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(),
+                    b => b.Name == "RegionPromptInput" && b.IsEffectivelyVisible);
+                second.Text = "Красная ручка";
                 window.SelectTool(Tool.Brush);
                 Pump();
+                Assert.False(VisibleRegions());
+                Assert.True(prompt.IsEffectivelyVisible);
                 Assert.True(Screenshots.Save(window, "ai-regions-brush-1280"));
+                Click("AiRegions");
+                Assert.True(Find("RegionPrompt1").IsEffectivelyVisible);
+                Assert.True(Find("RegionPrompt2").IsEffectivelyVisible);
+                Assert.Equal(["Фильтр из белой бумаги", "Красная ручка"], session.Document.PromptRegions.Select(r => r.Prompt));
                 window.SelectTool(Tool.Move);
+                Pump();
+                Assert.False(VisibleRegions());
             }
             window.ApplyEditorArrangement(null, AiPanelPlacement.Sidebar);
             Pump();

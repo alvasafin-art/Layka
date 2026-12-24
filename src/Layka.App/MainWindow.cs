@@ -1490,11 +1490,13 @@ public sealed partial class MainWindow : StudioWindow
     {
         finishColor?.Invoke(true);
         if (session == null) return;
-        if (session.Tool == Tool.PromptRegion && tool != Tool.PromptRegion) finishRegionCard?.Invoke(true);
+        var changingRegions = (session.Tool == Tool.PromptRegion) != (tool == Tool.PromptRegion);
+        if (changingRegions && session.Tool == Tool.PromptRegion) CommitRegionPromptOutside(null);
         session.Tool = tool;
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
+        if (changingRegions && editorInToolbar) RefreshToolbarAi();
         if (tool == Tool.Artboard)
         {
             if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection)

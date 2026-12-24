@@ -429,11 +429,12 @@ public sealed partial class MainWindow
             destination.Child = new ScrollViewer { Content = regions, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         }
-        aiPropertyRegions.IsVisible = inspector && aiComposer.IsVisible && RegionPrompt.Supports(EditorTask)
+        var showRegions = session.Tool == Tool.PromptRegion && RegionPrompt.Supports(EditorTask)
             && session.Document.PromptRegions.Count > 0;
+        aiPropertyRegions.IsVisible = inspector && aiComposer.IsVisible && showRegions;
         aiPropertyRegions.Padding = new Thickness(8);
         UpdateRegionListHeight();
-        aiRegionHost.IsVisible = !inspector && RegionPrompt.Supports(EditorTask) && session.Document.PromptRegions.Count > 0;
+        aiRegionHost.IsVisible = !inspector && showRegions;
         RefreshToolbarResults(inspector && !settings.AiResultsBelow);
         aiPropertiesHost.IsVisible = aiPropertyRegions.IsVisible || aiPropertyResults.IsVisible;
         ArrangeAiTools();
