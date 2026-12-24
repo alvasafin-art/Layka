@@ -148,7 +148,7 @@ public sealed partial class MainWindow
         void PixelComparison()
         {
             if (!run.Switched)
-                ButtonAt("AiVariant1", T("Выберите второй вариант. В этом примере сдвиг цвета и потеря деталей без Pixel Perfect усилены для наглядности.", "Select the second variant. Colour drift and detail loss without Pixel Perfect are exaggerated for this demo."));
+                ButtonAt("AiVariant1", T("Выберите второй вариант — без Pixel Perfect.", "Select the second variant without Pixel Perfect."));
             else if (run.Id == "02б" && canvas.Zoom <= run.Zoom)
                 CanvasAt(new SKRect(62, 282, 248, 433), T("Зажмите Ctrl и прокрутите колёсико над краем лампы. Рассмотрите фактуру стены.", "Hold Ctrl and scroll over the lamp edge. Inspect the wall texture."));
             else ButtonAt("AiVariant0", T("Верните первый вариант. Pixel Perfect сохраняет исходные детали вне правки.", "Return to the first variant. Pixel Perfect preserves unchanged details."));
