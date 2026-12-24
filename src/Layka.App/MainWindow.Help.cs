@@ -111,7 +111,14 @@ public sealed partial class MainWindow
         {
             pointing = false;
             advice.Input(Environment.TickCount64);
-            if (!Inside(e.Source)) ScheduleHelp();
+            // A pause between clicks on the artwork is not a request for a
+            // tour. Leave any open card alone, but keep the next click clear.
+            if (!aiToolsOpen && e.Source is Visual source && (source == canvas || canvas.IsVisualAncestorOf(source)))
+            {
+                pendingHelp?.Dispose();
+                pendingHelp = null;
+            }
+            else if (!Inside(e.Source)) ScheduleHelp();
         }, RoutingStrategies.Tunnel, true);
         AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -281,7 +288,7 @@ public sealed partial class MainWindow
         }
         if (!aiToolsOpen)
         {
-            yield return ("tools", GuideControl("ToolMove") ?? toolSurface);
+            yield return ("tools", settings.ToolsPosition == "Bottom" ? toolSurface : RailButton(Tool.Move));
             yield return ("options", optionsHost);
             yield return ("layers", layers);
             yield return ("properties", propertiesView);
