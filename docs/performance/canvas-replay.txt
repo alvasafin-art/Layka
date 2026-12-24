@@ -10,9 +10,9 @@
 
 Нужны .NET 10, PowerShell 7, пакеты проекта и модели из штатной сборки.
 Создание worktree не копирует игнорируемые файлы из src/Layka.Core/Models.
-Возьмите vitmatte_small.onnx, efficient_sam_vits_encoder.onnx и
-efficient_sam_vits_decoder.onnx из существующей рабочей копии или
-получите штатным скриптом проекта. Выделите одну
+Для текущей версии загрузите веса командой bash scripts/models/fetch.sh --selection.
+Укажите абсолютный путь к src/Layka.Core/Models в LAYKA_MODELS_DIR.
+Для старой сборки используйте скрипт из её рабочей копии. Выделите одну
 папку для результатов. В её подпапке fixtures будут три одинаковых для
 обеих сборок проекта CMPS. Хеши проектов записываются в fixtures.json.
 

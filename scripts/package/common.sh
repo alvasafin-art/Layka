@@ -18,16 +18,12 @@ verify_model_free_package() {
     return 1
   fi
   local required
-  for required in depth-processing/depth-trimap model-licenses/MediaPipe-LICENSE.txt licenses/MPL-2.0.txt; do
+  for required in depth-processing/depth-trimap model-licenses/Selection-NOTICE.txt model-licenses/ViTMatte-MIT.txt model-licenses/Apache-2.0.txt licenses/MPL-2.0.txt; do
     if [ ! -s "$tree/$required" ]; then
       echo "Missing release file: $required" >&2
       return 1
     fi
   done
-  if [[ ! -s "$tree/libmediapipe.so" && ! -s "$tree/libmediapipe.dll" ]]; then
-    echo "Missing native MediaPipe library in $tree" >&2
-    return 1
-  fi
 }
 
 # Every format spells the same architecture differently, which is a classic source of a download

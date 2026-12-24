@@ -235,8 +235,6 @@ public static partial class AiDialogs
             _ when LightVersion(group).HasValue => "Scene lighting",
             "Depth Anything V2 Small" => "Fog and depth blur",
             _ when AiSetupWizard.IsBaseSelection(group.Name) => group.Usage,
-            "MODNet" => "Person selection",
-            "U²-Net lite" => "Subject selection",
             _ => "Upscale"
         };
         string Label(BuiltInModels.Group group)

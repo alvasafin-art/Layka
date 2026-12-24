@@ -23,13 +23,12 @@ public sealed partial class EditorSession
     {
         if (!CanRefineCutout || ActiveLayer is not { Pixels: { } pixels } layer ||
             !cutouts.TryGetValue(pixels, out var cutout) || !cutout.Source.TryGetTarget(out var source)) return false;
-        if (!TrimapMatting.IsAvailable)
-            throw new InvalidOperationException("Install BiRefNet V1 Lite Matting for precise edges in AI Settings → Models.");
+        BackgroundMatting.RequireModels();
         var revision = Revision;
         var history = History.CurrentId;
         using var refined = await Task.Run(() =>
         {
-            using var matte = BackgroundMatting.Refine(source, cutout.Grid, cancellation);
+            using var matte = BackgroundMatting.Refine(source, cutout.Grid, cancellation, wider: true);
             return ApplyCutoutMatte(source, matte, cutout.Region, cancellation);
         }, cancellation);
         cancellation.ThrowIfCancellationRequested();
@@ -48,7 +47,7 @@ public sealed partial class EditorSession
     internal static SKBitmap ApplyCutoutMatte(SKBitmap source, SKBitmap matte, SKBitmap? region, CancellationToken token)
     {
         // Recompose once from the uncut layer, even if the current selection changed.
-        var result = ApplyForegroundAlpha(source, matte);
+        var result = CutoutColors.Apply(source, matte, token);
         try { return MixBySelection(source, result, region, token); }
         catch { result.Dispose(); throw; }
     }

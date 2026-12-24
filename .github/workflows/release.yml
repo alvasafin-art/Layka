@@ -104,7 +104,7 @@ jobs:
           $work = New-Item -Type Directory (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
           $exe = Get-Item -LiteralPath 'staging/tree/layka.exe'
           $machine = 0x8664
-          foreach ($library in 'OpenCvSharpExtern.dll', 'libmediapipe.dll', 'onnxruntime.dll', 'DirectML.dll', "Magick.Native-Q16-$($env:RID.Substring(4)).dll") {
+          foreach ($library in 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'DirectML.dll', "Magick.Native-Q16-$($env:RID.Substring(4)).dll") {
             $path = Join-Path $exe.DirectoryName $library
             $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
             try {
@@ -161,14 +161,14 @@ jobs:
           if ($env:EXPECTED_TAG -and $version -ne $env:EXPECTED_TAG.TrimStart('v')) { throw "Wrong package version: $version" }
           if (-not (Test-Path -LiteralPath (Join-Path $folder 'depth-processing/depth-trimap'))) { throw 'Missing native depth trimap configuration' }
           if (Get-ChildItem -LiteralPath $folder -Recurse -Filter '*.onnx' -File) { throw 'Unexpected model weights in package' }
-          foreach ($relative in @("licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "libmediapipe.dll", "onnxruntime.dll")) {
+          foreach ($relative in @("licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "model-licenses/Selection-NOTICE.txt", "model-licenses/ViTMatte-MIT.txt", "onnxruntime.dll")) {
             if (-not (Test-Path -LiteralPath (Join-Path $folder $relative) -PathType Leaf)) { throw "Missing $relative" }
           }
           $installRoot = Join-Path $env:RUNNER_TEMP ("layka-install-" + [guid]::NewGuid().ToString("N"))
           $setup = Get-Item "dist/Layka-$env:RID-Setup.exe"
           $installer = Start-Process -FilePath $setup.FullName -ArgumentList @("--silent", "--installto", "`"$installRoot`"") -WindowStyle Hidden -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Windows setup failed: $($installer.ExitCode)" }
-          foreach ($relative in @("layka.exe", "LICENSE", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "libmediapipe.dll", "onnxruntime.dll")) {
+          foreach ($relative in @("layka.exe", "LICENSE", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt", "licenses/PDFium-139.0.7215/licenses/pdfium.txt", "model-licenses/Selection-NOTICE.txt", "model-licenses/ViTMatte-MIT.txt", "onnxruntime.dll")) {
             if (-not (Test-Path -LiteralPath (Join-Path $installRoot "current/$relative") -PathType Leaf)) { throw "Windows setup did not install $relative" }
           }
           $fixtures = Join-Path $smokeRoot 'fixtures'

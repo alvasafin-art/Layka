@@ -13,12 +13,6 @@ namespace Layka.App;
 public sealed partial class MainWindow
 {
     private bool localSelectionBusy;
-    private SubjectDetect LocalDetect => settings.ObjectSelectionModel switch
-    {
-        ObjectSelectionSource.Person => SubjectDetect.Person,
-        ObjectSelectionSource.PlainBackdrop => SubjectDetect.Backdrop,
-        _ => SubjectDetect.Any
-    };
 
     internal sealed record ObjectModelChoice(ObjectSelectionSource Source, string Label, string? ServerModel = null, string? SlotKey = null,
         ObjectSelectionProfile Profile = ObjectSelectionProfile.Normal, ImageGenerationRoute Route = ImageGenerationRoute.BuiltIn)
@@ -127,7 +121,6 @@ public sealed partial class MainWindow
                     settings.AiTaskEngineIds[nameof(AiTaskKind.ObjectSelection)] = engine.Id;
                 }
             }
-            if (session != null) session.Detect = LocalDetect;
             settings.Save();
             RefreshAiUi();
         };
@@ -155,9 +148,9 @@ public sealed partial class MainWindow
             try
             {
                 var current = CaptureLocalModelTarget(target);
-                if (LocalSelectionRuntime.SelectionRuntimeAvailable && !await EnsureBuiltInModels([LocalSelectionModels.MagicTouch])) return;
+                if (LocalSelectionRuntime.SelectionRuntimeAvailable && !await EnsureBuiltInModels(LocalSelectionModels.Selection)) return;
                 if (!current()) return;
-                var found = await ProgressWindow.Run(this, "Selecting with MagicTouch…", async (c, progress) =>
+                var found = await ProgressWindow.Run(this, "Selecting with MobileSAM…", async (c, progress) =>
                 {
                     return await SelectLocalObject(target, region, point, mode, c, progress);
                 });

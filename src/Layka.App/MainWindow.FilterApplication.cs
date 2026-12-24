@@ -27,8 +27,7 @@ public sealed partial class MainWindow
         try
         {
             var current = CaptureLocalModelTarget(target);
-            var model = refine ? Layka.Vision.LocalSelectionModels.Matting : Layka.Vision.LocalSelectionModels.Openings;
-            if (!await EnsureBuiltInModels([model]) || !current()) return;
+            if (!await EnsureBuiltInModels(Layka.Vision.LocalSelectionModels.Background) || !current()) return;
             bool CanApply() => session == target && sessions.Contains(target);
             if (refine)
                 await ProgressWindow.Run(this, "Refining cutout edges…", token => target.RefineCutoutAsync(token, CanApply));

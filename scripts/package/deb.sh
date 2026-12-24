@@ -28,7 +28,7 @@ Version: $DEB_VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_KB
-Depends: libc6, libx11-6, libice6, libsm6, libfontconfig1, libgcc-s1, libstdc++6, zlib1g, libegl1, libgles2
+Depends: libc6, libx11-6, libice6, libsm6, libfontconfig1, libgcc-s1, libstdc++6, zlib1g
 Recommends: imagemagick, libgl1
 Section: graphics
 Priority: optional

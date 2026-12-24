@@ -299,7 +299,7 @@ internal sealed partial class AiSetupWizard
             foreach (var e in entries.Where(e => e.Roles.HasFlag(ImageModelCapabilities.ForTask(task)))) yield return new("api:" + e.Id, e.Name, "API · " + apiName);
         if (hasCli && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit) yield return new("cli", CodexLabel, "Codex CLI");
         if (task == AiTaskKind.Upscale && installed.Contains("4x NMKD Siax 200k") && tools.Contains("4x NMKD Siax 200k")) yield return new("siax", "NMKD Siax", "Layka");
-        if (task == AiTaskKind.ObjectSelection) yield return new("base", "MagicTouch V2 + BiRefNet V1", "Layka");
+        if (task == AiTaskKind.ObjectSelection) yield return new("base", "MobileSAM INT8 + ViTMatte Small D646", "Layka");
     }
 
     private static ComboBox GroupedPicker(AiTaskKind task, Choice[] choices, string? selected, Action<string> update)

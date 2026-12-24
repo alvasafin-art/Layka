@@ -938,8 +938,13 @@ public static partial class AiDialogs
         const string editorGpuLabel = "Use GPU acceleration for editing";
         var editorGpu = new Controls.EditorSwitch { Name = "UseEditorGpu", Content = Locale.T(editorGpuLabel),
             IsChecked = settings.UseEditorGpu, IsEnabled = Layka.Rendering.GpuAcceleration.CanEnable };
-        var devices = new[] { Layka.Vision.LocalSelectionModels.Openings };
-        var usedDevices = devices.Select(m => (m.Name, Device: Layka.Vision.ModelRunner.DeviceFor(m)))
+        var usedDevices = new[]
+        {
+            (Name: "MobileSAM INT8", Device: Layka.Vision.LocalSelectionRuntime.SelectionDevice),
+            (Name: "ViTMatte Small D646", Device: Layka.Vision.LocalSelectionRuntime.DetailDevice),
+            (Name: "BiRefNet V1 Lite Matting", Device: Layka.Vision.LocalSelectionRuntime.MattingDevice),
+            (Name: Layka.Vision.LocalSelectionModels.Openings.Name, Device: Layka.Vision.ModelRunner.DeviceFor(Layka.Vision.LocalSelectionModels.Openings))
+        }
             .Where(m => m.Device != null).Select(m => $"{m.Name}: {m.Device}").ToArray();
         if (usedDevices.Length > 0) ToolTip.SetTip(selectionGpu, string.Join(Environment.NewLine, usedDevices));
         var groupedPanels = new Controls.EditorSwitch { Content = Locale.T("Group side panels in tabs"), IsChecked = settings.TabbedPanels };
@@ -1139,7 +1144,7 @@ public static partial class AiDialogs
                     GenerationRow("Execution mode", "Models without batch support run variants one at a time.", executionPicker)))));
         StyleGenerationPicker(referencePicker, "Reference resolution");
         StyleGenerationPicker(executionPicker, "Execution mode");
-        var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
+        var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, lifetime.Token,
             out var applyGeometry));
         var expandedModels = new HashSet<string>();
         Border? openModelHost = null;
@@ -1452,7 +1457,7 @@ public static partial class AiDialogs
             ("Workspace layout", "classic modern tools panels классическая новая панели раскладка", 3, layoutPicker, null, null),
             ("AI tools", "toolbar prompts variants ии запрос варианты инструменты холст", 3, labels, null, null),
             (rememberPromptsLabel, "remember save drafts prompt промпт промт черновики сохранение", 3, rememberPrompts, null, null),
-            (gpuLabel, "GPU CPU MagicTouch BiRefNet DirectML видеокарта выделение", 7, selectionGpu, null, null),
+            (gpuLabel, "GPU CPU MobileSAM ViTMatte BiRefNet DirectML видеокарта выделение", 7, selectionGpu, null, null),
             (rasterGpuLabel, "GPU CPU OpenCL Gaussian RGB16 видеокарта ускорение фильтры", 7, rasterGpu, null, null),
             (editorGpuLabel, "GPU CPU OpenCL rendering brush effects видеокарта ускорение холст кисть эффекты", 7, editorGpu, null, null),
             ("Group side panels in tabs", "панели вкладки", 3, groupedPanels, null, null),
@@ -1563,7 +1568,7 @@ public static partial class AiDialogs
         {
             return imageConnection.RouteFor(task) switch
             {
-                ImageGenerationRoute.BuiltIn => ImageOperationModels.LocalSelection(settings),
+                ImageGenerationRoute.BuiltIn => ImageOperationModels.LocalSelection(),
                 ImageGenerationRoute.ComfyWorkflow => ImageOperationModels.ComfyDefault(service.Engines, task,
                     EngineForOperation(task), CurrentFiles(), workflowDraft, ServerMatchesDraft() ? service.ServerCapabilities : null),
                 _ => imageConnection.DefaultModel(task)
