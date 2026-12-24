@@ -1578,7 +1578,7 @@ public sealed partial class MainWindow : StudioWindow
             "Drag the selected layout item to reorder it · Ctrl-click picks a layer",
         Tool.Move when s.ActiveLayer?.AutoLayout != null =>
             "Drag to move the whole layout group · Ctrl-click picks an item · Drag the gap label to adjust spacing",
-        Tool.Move => "Drag to move · Handles resize (Shift free, Alt from center) · Outside a corner rotates · Ctrl-drag a handle distorts · Ctrl-click picks a layer · 1–0 opacity",
+        Tool.Move => "Drag to move · Shift locks direction · Handles resize (Shift free, Alt from center) · Outside a corner rotates · Ctrl-drag a handle distorts · Ctrl-click picks a layer · 1–0 opacity",
         Tool.Marquee => "Drag to select · Shift add · Alt subtract · Shift+Alt intersect · Drag inside to move · Delete clears · Ctrl+D deselect",
         Tool.Lasso => s.LassoKind == LassoKind.Freehand ? "Drag to select · Shift add · Alt subtract · Drag inside to move" : "Click corners · Click the start, double-click or Enter to close · Backspace removes a corner · Escape cancels",
         Tool.Wand => s.WandMode == WandMode.Object ? "Click an object or drag a rectangle · Tab for Wand · Shift add · Alt subtract" : "Click to select similar colors · Tab for Object · Shift add · Alt subtract",
@@ -1586,7 +1586,7 @@ public sealed partial class MainWindow : StudioWindow
         Tool.RemoveObject => "Paint over the object · release to remove with AI · [ ] changes size",
         Tool.Bucket => "Click to fill connected pixels with the foreground color",
         Tool.Artboard when s.ActiveArtboard == null => "Choose a preset or drag to draw · Drag the title to move the canvas",
-        Tool.Artboard => "Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate",
+        Tool.Artboard => "Drag outside an artboard to draw · Drag inside to move · Shift locks direction or proportions · Alt-drag to duplicate",
         Tool.Crop => "Drag to crop · Shift keeps proportions · Alt symmetric · Enter applies · Escape cancels",
         Tool.Brush or Tool.Eraser => (s.EraserMode ? "Drag to erase" : "Drag to paint · Alt-click picks a color") + " · Shift-click draws a line · [ ] size · { } hardness · 1–0 opacity",
         Tool.SpotHealing => "Drag over blemishes to heal · [ ] size",

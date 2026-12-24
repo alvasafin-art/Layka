@@ -10,7 +10,6 @@ public sealed partial class CanvasView
     private int warpNode = -1;
     private WarpMesh? warpDragStart;
     private SKPoint warpNodeStart;
-    private bool warpShift;
     private readonly Stack<WarpMesh> warpUndo = [], warpRedo = [];
 
     public void StartWarp()
@@ -85,22 +84,28 @@ public sealed partial class CanvasView
             closest = distance; warpNode = i; warpNodeStart = document;
         }
         if (warpNode < 0) return;
-        warpDragStart = mesh; warpShift = false; drag = Drag.WarpNode; InvalidateCanvas();
+        warpDragStart = mesh; drag = Drag.WarpNode; InvalidateCanvas();
     }
 
     private void DragWarpPoint(bool shift)
     {
         if (session?.WarpEdit is not { } edit || warpNode < 0) return;
-        warpShift = shift;
-        var point = currentDocument;
-        SKPoint? direction = null;
-        if (shift)
+        guides.Clear();
+        if (Distance(pressScreen, cursorScreen) <= 2 && warpDragStart != null)
         {
-            if (Math.Abs(point.X - warpNodeStart.X) > Math.Abs(point.Y - warpNodeStart.Y))
-            { point.Y = warpNodeStart.Y; direction = new SKPoint(1, 0); }
-            else { point.X = warpNodeStart.X; direction = new SKPoint(0, 1); }
+            edit.SetMesh(warpDragStart);
+            return;
         }
-        point = SnapLayoutHandle(point, direction);
+        var offset = ConstrainTranslation(currentDocument - pressDocument, shift);
+        var point = warpNodeStart + offset;
+        if (session.View.Snap)
+        {
+            SKPoint? direction = !shift ? null : horizontalDrag == true ? new SKPoint(1, 0) : new SKPoint(0, 1);
+            if (dragSnaps?.View != session.View) dragSnaps = new(session, new HashSet<Guid> { edit.Layer.Id });
+            var (snapped, x, y) = dragSnaps.Handle(point, (float)(6 / UnitsPerPixel), direction);
+            DrawSnapLines(x, y);
+            point = snapped;
+        }
         try { edit.MovePoint(warpNode, point); }
         catch (ArgumentException error) { Problem?.Invoke(error.Message); }
         catch (InvalidOperationException error) { Problem?.Invoke(error.Message); }

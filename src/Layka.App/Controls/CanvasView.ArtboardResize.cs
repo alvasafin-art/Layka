@@ -68,6 +68,30 @@ public sealed partial class CanvasView
             bounds.Top = Math.Clamp(bounds.Top + dy, bounds.Bottom - Document.MaxSide, bounds.Bottom - 1);
         if (handle is TransformHandle.Bottom or TransformHandle.BottomLeft or TransformHandle.BottomRight)
             bounds.Bottom = Math.Clamp(bounds.Bottom + dy, bounds.Top + 1, bounds.Top + Document.MaxSide);
+        if (dragModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            var original = resize.Board.Bounds;
+            var sx = (double)bounds.Width / original.Width;
+            var sy = (double)bounds.Height / original.Height;
+            var scale = Math.Abs(sx - 1) >= Math.Abs(sy - 1) ? sx : sy;
+            scale = Math.Min(scale, (double)Document.MaxSide / Math.Max(original.Width, original.Height));
+            var width = Math.Max(1, (int)Math.Round(original.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(original.Height * scale));
+            // Fix the opposite corner, or the midpoint of the opposite side.
+            var x = handle switch
+            {
+                TransformHandle.Left or TransformHandle.TopLeft or TransformHandle.BottomLeft => original.Right - width,
+                TransformHandle.Top or TransformHandle.Bottom => original.Left + (original.Width - width) / 2,
+                _ => original.Left
+            };
+            var y = handle switch
+            {
+                TransformHandle.Top or TransformHandle.TopLeft or TransformHandle.TopRight => original.Bottom - height,
+                TransformHandle.Left or TransformHandle.Right => original.Top + (original.Height - height) / 2,
+                _ => original.Top
+            };
+            return SKRectI.Create(x, y, width, height);
+        }
         return bounds;
     }
 

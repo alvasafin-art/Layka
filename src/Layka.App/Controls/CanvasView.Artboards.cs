@@ -39,6 +39,7 @@ public sealed partial class CanvasView
     {
         if (session?.ActiveArtboard != null) session.FocusArtboard(board.Id);
         movingArtboard = board;
+        artboardOffset = default;
         // Focus may change both the local document space and the canvas origin.
         pressDocument = currentDocument = ToDocument(pressScreen);
         movingArtboardPointer = pointer;
@@ -62,17 +63,17 @@ public sealed partial class CanvasView
         {
             if (drag != Drag.ArtboardMove || movingArtboard is not { } board ||
                 Distance(pressScreen, cursorScreen) <= 2) return default;
-            var position = ArtboardCopyPosition(board, currentDocument);
+            var position = ArtboardPosition(board);
             return new((position.X - board.X) * UnitsPerPixel, (position.Y - board.Y) * UnitsPerPixel);
         }
     }
 
-    private void FinishArtboardMove(SKPoint end, bool moved)
+    private void FinishArtboardMove(bool moved)
     {
         var board = movingArtboard;
         ClearArtboardMove();
         if (!moved || board == null || session == null) return;
-        var position = ArtboardCopyPosition(board, end);
+        var position = ArtboardPosition(board);
         try
         {
             if (session.ActiveArtboard == null)
@@ -111,8 +112,16 @@ public sealed partial class CanvasView
         { Problem?.Invoke(Locale.Message(error.Message)); }
     }
 
-    private static SKRectI ArtboardDraft(SKPoint start, SKPoint end) =>
-        Geometry.RoundOut(new SKRect(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Max(start.X, end.X), Math.Max(start.Y, end.Y)));
+    private SKRectI ArtboardDraft(SKPoint start, SKPoint end)
+    {
+        if (dragModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift))
+        {
+            var side = (int)Math.Ceiling(Math.Max(Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y)));
+            return SKRectI.Create((int)Math.Round(start.X) - (end.X < start.X ? side : 0),
+                (int)Math.Round(start.Y) - (end.Y < start.Y ? side : 0), side, side);
+        }
+        return Geometry.RoundOut(new SKRect(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Max(start.X, end.X), Math.Max(start.Y, end.Y)));
+    }
 
     internal void FitAllArtboards()
     {

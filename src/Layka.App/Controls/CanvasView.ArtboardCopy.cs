@@ -34,6 +34,7 @@ public sealed partial class CanvasView
             name = name[..length].TrimEnd();
         }
         artboardCopy = new(board, pointer, name + suffix);
+        artboardOffset = default;
         drag = Drag.ArtboardCopy;
         UpdateCursor();
     }
@@ -83,21 +84,25 @@ public sealed partial class CanvasView
         catch { bitmap.Dispose(); throw; }
     }
 
-    private SKPointI ArtboardCopyPosition(Artboard source, SKPoint end)
+    private SKPoint artboardOffset;
+
+    private void UpdateArtboardOffset(SKPoint end) =>
+        artboardOffset = ConstrainTranslation(end - pressDocument, dragModifiers.HasFlag(KeyModifiers.Shift));
+
+    private SKPointI ArtboardPosition(Artboard source)
     {
-        var offset = end - pressDocument;
-        return new(Limit(source.X + offset.X), Limit(source.Y + offset.Y));
+        return new(Limit(source.X + artboardOffset.X), Limit(source.Y + artboardOffset.Y));
 
         static int Limit(float value) => (int)Math.Clamp(Math.Round(value), -Artboard.MaxPosition, Artboard.MaxPosition);
     }
 
-    private void FinishArtboardCopy(SKPoint end, bool moved)
+    private void FinishArtboardCopy(bool moved)
     {
         var copy = artboardCopy;
         ClearArtboardCopy();
         if (copy != null && moved && session != null)
         {
-            var position = ArtboardCopyPosition(copy.Source, end);
+            var position = ArtboardPosition(copy.Source);
             try { session.DuplicateArtboard(copy.Source.Id, copy.Name, position.X, position.Y, keepLayerSelection: false); }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException)
             { Problem?.Invoke(Locale.Message(error.Message)); }
@@ -119,7 +124,7 @@ public sealed partial class CanvasView
     private SKRect? ArtboardCopyBounds(Artboard? active)
     {
         if (active == null || artboardCopy is not { Visible: true } copy) return null;
-        var position = ArtboardCopyPosition(copy.Source, currentDocument);
+        var position = ArtboardPosition(copy.Source);
         return SKRect.Create(position.X - active.X, position.Y - active.Y, copy.Source.Contents.Width, copy.Source.Contents.Height);
     }
 

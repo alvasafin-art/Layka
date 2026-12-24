@@ -74,7 +74,6 @@ public sealed partial class EditorSession
         }
         if (View.SnapToLayers)
         {
-            var remaining = 60;
             AddLayers(document.Layers);
 
             void AddLayers(List<Layer> siblings)
@@ -83,13 +82,14 @@ public sealed partial class EditorSession
                 {
                     if (!other.Visible) continue;
                     if (other.Children.Count > 0) AddLayers(other.Children);
-                    if (remaining == 0) return;
                     if (other.Pixels == null || moving?.Contains(other.Id) == true) continue;
                     var b = other.ControlBounds;
+                    // A full-canvas background would silently re-enable all the
+                    // document targets when the user turns off document snapping.
+                    if (!View.SnapToDocumentBounds && b == SKRect.Create(document.Width, document.Height)) continue;
                     xs.Add(MathF.Round(b.Left)); xs.Add(MathF.Round(b.Right));
                     ys.Add(MathF.Round(b.Top)); ys.Add(MathF.Round(b.Bottom));
                     if (includeCenters) { xs.Add(MathF.Round(b.MidX)); ys.Add(MathF.Round(b.MidY)); }
-                    if (--remaining == 0) return;
                 }
             }
         }
@@ -128,24 +128,7 @@ public sealed partial class EditorSession
 
     /// <summary>Pulls a move onto the snap targets; returns the adjusted offsets and the positions snapped to.</summary>
     public (float Dx, float Dy, float? SnapX, float? SnapY) SnapMove(SKRect box, IReadOnlySet<Guid> moving, float dx, float dy, float tolerance, bool includeCenters = true, bool includeBoxCenters = true)
-    {
-        var (xs, ys) = SnapTargets(moving, includeCenters);
-        float bestX = tolerance, bestY = tolerance, addX = 0, addY = 0;
-        float? snapX = null, snapY = null;
-        foreach (var edge in includeBoxCenters ? new[] { box.Left, box.MidX, box.Right } : new[] { box.Left, box.Right })
-        foreach (var target in xs)
-        {
-            var d = Math.Abs(edge + dx - target);
-            if (d < bestX) { bestX = d; addX = target - (edge + dx); snapX = target; }
-        }
-        foreach (var edge in includeBoxCenters ? new[] { box.Top, box.MidY, box.Bottom } : new[] { box.Top, box.Bottom })
-        foreach (var target in ys)
-        {
-            var d = Math.Abs(edge + dy - target);
-            if (d < bestY) { bestY = d; addY = target - (edge + dy); snapY = target; }
-        }
-        return (dx + addX, dy + addY, snapX, snapY);
-    }
+        => new SnapIndex(this, moving, includeCenters).Move(box, dx, dy, tolerance, includeBoxCenters);
 
     /// <summary>
     /// A point moved onto the nearest snap target within a tolerance, each axis on its own, without centers as a crop
@@ -166,6 +149,12 @@ public sealed partial class EditorSession
             return (point, null, null);
         float? X(float distance) => document.Layout.NearestSnapTarget(true, document.Width, point.X, distance);
         float? Y(float distance) => document.Layout.NearestSnapTarget(false, document.Height, point.Y, distance);
+        return SnapAlong(point, tolerance, direction, X, Y);
+    }
+
+    internal static (SKPoint Point, float? SnapX, float? SnapY) SnapAlong(SKPoint point, float tolerance,
+        SKPoint? direction, Func<float, float?> X, Func<float, float?> Y)
+    {
         if (direction is not { } along)
         {
             var x = X(tolerance);

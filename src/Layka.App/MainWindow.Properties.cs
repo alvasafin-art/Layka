@@ -190,7 +190,14 @@ public sealed partial class MainWindow
             }
             if (coordinates.Body.Parent is Panel previous) previous.Children.Remove(coordinates.Body);
             coordinates.Scale.Text = "—";
-            var mixed = Ui.Column(8, InspectorHeading("Position and size", PathOperationsButton(s)), coordinates.Body, InspectorRule());
+            var together = Ui.Switch("Transform together", transformTogether, value =>
+            {
+                transformTogether = value;
+                refreshOptions?.Invoke();
+            });
+            together.Name = "TransformTogether";
+            Locale.Tip(together, "Use the bounds of the selection. Rotation turns all objects by the entered angle around their shared center.");
+            var mixed = Ui.Column(8, InspectorHeading("Position and size", PathOperationsButton(s)), together, coordinates.Body, InspectorRule());
             mixed.Name = "InspectorGeometry";
             mixed.IsEnabled = !s.SelectedRoots().Any(s.PositionLocked);
             body.Children.Add(mixed);
