@@ -13,14 +13,33 @@ namespace Layka.Core.Tests;
 /// step that no layer holds a disposed or mismatched bitmap, no edit is left pending, and the document still renders.
 /// </summary>
 [Collection(ClipboardCollection.Name)]
-public class SessionFuzzTests
+public class SessionFuzzTests : IDisposable
 {
+    public void Dispose() => EditorSession.Clipboard = null;
+
+    // With an empty clipboard, seed 3 reaches a multi-megapixel Reveal All at step 229.
+    // Keep that transition and the following edits as an explicit regression case.
+    [Fact]
+    public void Empty_clipboard_through_reveal_all()
+    {
+        EditorSession.Clipboard = null;
+        RunSequence(3, 240);
+    }
+
     [Theory]
     [InlineData(1, 500)]
     [InlineData(3, 1400)]
     [InlineData(21, 500)]
     [InlineData(34, 500)]
     public void Random_edit_sequences_keep_the_document_consistent(int seed, int steps)
+    {
+        // Paste can precede Copy. Give every long sequence the same cross-document
+        // input, independent of the order of other clipboard tests.
+        Assert.True(EditorSession.NewCanvas(32, 24, SKColors.Blue).Copy());
+        RunSequence(seed, steps);
+    }
+
+    private static void RunSequence(int seed, int steps)
     {
         var random = new Random(seed);
         var session = EditorSession.NewCanvas(160, 120, SKColors.White);

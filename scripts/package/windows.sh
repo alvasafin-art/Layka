@@ -2,12 +2,14 @@
 # Builds the Windows downloads for one architecture: a portable zip and an Inno Setup installer,
 # both packed from the same published tree.
 #
-#   usage: windows.sh [rid] [output-dir] [--no-installer]     default: win-x64, dist/
+#   usage: windows.sh [rid] [output-dir] [--no-installer|--stage-only]     default: win-x64, dist/
 #
 # Runs in Git Bash on Windows, and on Linux as well, where .NET cross-publishes the same build. The
 # installer needs Inno Setup's compiler, which only runs on Windows, so a Linux run passes
 # --no-installer and builds the zip alone. Without that flag a missing compiler is an error rather
 # than a quietly smaller release.
+#
+# --stage-only leaves the verified tree in a fresh output-dir/tree for Velopack.
 #
 # Neither is single-file, unlike the Linux tarball. With the native libraries bundled, a single-file
 # build unpacks some 40 MB into %TEMP% on its first launch, which is slow and exactly the behaviour
@@ -24,9 +26,15 @@ VERSION="$(app_version)"
 ARCH="$(inno_arch "$RID")"
 NAME="$APP-$VERSION-$RID"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-TREE="$WORK/$NAME"
+if [[ "${3:-}" == --stage-only ]]; then
+  TREE="$OUT/tree"
+  # Refuse a stale or partially populated publish directory.
+  mkdir "$TREE"
+else
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
+  TREE="$WORK/$NAME"
+fi
 
 echo "Building Layka $VERSION for $RID"
 
@@ -63,6 +71,13 @@ done
 for notice in THIRD-PARTY-NOTICES.txt DirectML-LICENSE.txt DirectML-ThirdPartyNotices.txt; do
   [ -f "$TREE/$notice" ] || { echo "windows.sh: $notice is missing from the published build." >&2; exit 1; }
 done
+
+if [[ "${3:-}" == --stage-only ]]; then
+  test -s "$TREE/layka.exe"
+  test -s "$TREE/layka.dll"
+  echo "staged $TREE"
+  exit 0
+fi
 
 echo "==> zip"
 rm -f "$OUT/$NAME.zip"
