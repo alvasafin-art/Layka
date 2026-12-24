@@ -260,6 +260,9 @@ public sealed partial class DirectImageEditTests
                 Assert.Equal(svg ? "1" : "6", Assert.Single(request.Headers.GetValues("X-BetterToken-Max-Images")));
                 using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 var config = json.RootElement.GetProperty("generationConfig").GetProperty("imageConfig");
+                var modalities = json.RootElement.GetProperty("generationConfig").GetProperty("responseModalities")
+                    .EnumerateArray().Select(value => value.GetString()).ToArray();
+                Assert.Equal(svg ? new[] { "TEXT", "IMAGE" } : new[] { "IMAGE" }, modalities);
                 if (svg) Assert.Equal("SVG_LAYERING", config.GetProperty("task").GetString());
                 else
                 {
