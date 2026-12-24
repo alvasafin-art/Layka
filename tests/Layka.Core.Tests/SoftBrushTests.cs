@@ -194,6 +194,26 @@ public class SoftBrushTests
     }
 
     [Fact]
+    public void Full_flow_hard_brush_has_no_translucent_tail_at_the_end_of_the_stroke()
+    {
+        using var target = Pixels.NewColor(420, 140);
+        using var stroke = new BrushStroke(target, new BrushSettings
+        {
+            Size = 100, Hardness = 1, Flow = 1, Opacity = 1, PressureSize = false, Spacing = .01
+        }, BrushMode.Paint, SKColors.Black);
+        using var painted = stroke.Working;
+        stroke.AddPoint(new SKPoint(60.5f, 70.5f));
+        stroke.AddPoint(new SKPoint(260.5f, 70.5f));
+        // The last raw-flow dab is centred at 260.5 with radius 50, so the stroke reaches
+        // x=310. A pixel two pixels inside that rightmost edge must be fully opaque.
+        Assert.Equal(255, painted.GetPixel(308, 70).Alpha);
+        Assert.Equal(255, painted.GetPixel(309, 70).Alpha);
+        // The antialiased outer rim is still allowed to fall off at the geometric edge.
+        Assert.InRange(painted.GetPixel(310, 70).Alpha, 1, 254);
+        Assert.Equal(0, painted.GetPixel(312, 70).Alpha);
+    }
+
+    [Fact]
     public void Soft_stroke_overlapping_edges_build_up_without_a_light_gap()
     {
         using var target = Pixels.NewColor(320, 300);

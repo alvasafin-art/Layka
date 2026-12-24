@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml.Linq;
 using Layka.IO;
 using Layka.Model;
 using Layka.Rendering;
@@ -107,5 +109,35 @@ public class SvgRasterBranchTests
             Assert.Equal(0, image.GetPixel(85, 30).Alpha);
         }
         finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Foreign_object_branch_passes_inline_html_css_to_the_rasterizer()
+    {
+        string? captured = null;
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+              <rect id="plain" x="4" y="4" width="16" height="16" fill="#00c000"/>
+              <foreignObject id="html-card" x="30" y="10" width="64" height="40">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="label" style="color: red; font-weight: bold">Hello</div>
+                <style>.label { color: red; }</style>
+              </foreignObject>
+            </svg>
+            """));
+        var doc = Assert.IsType<Document>(SvgImporter.ReadVectors(input, rasterizer: (svg, scale) =>
+        {
+            captured = svg;
+            using var pixels = Pixels.NewColor(64, 40);
+            pixels.Erase(SKColors.Red);
+            return ImageFiles.Encode(pixels, ExportFormat.Png);
+        }));
+        Assert.NotNull(captured);
+        var fragment = XDocument.Parse(captured);
+        var html = Assert.Single(fragment.Descendants(), element => element.Name.LocalName == "div");
+        Assert.Equal("color: red; font-weight: bold", html.Attribute("style")?.Value);
+        var style = Assert.Single(fragment.Descendants(), element => element.Name.LocalName == "style");
+        Assert.Contains(".label { color: red; }", style.Value);
+        Assert.Contains(doc.AllLayers(), layer => layer.Name == "plain" && layer.Shape != null);
+        Assert.Contains(doc.AllLayers(), layer => layer.Name == "html-card" && layer.Pixels != null && layer.Shape == null);
     }
 }

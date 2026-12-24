@@ -262,7 +262,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
                 dabPressure = lastPressure + (pressure - lastPressure) * t;
                 radius = Math.Max(.5f, RadiusFor(dabPressure) * speedSize);
                 var flow = DabFlow();
-                if (BuildsCoverage)
+                if (BuildsCoverage && !(hardness >= 0.995f && flow >= 1f))
                     flow = SpacingNormalizedFlow(flow, spacing / Math.Max(1e-4f, (float)ReferenceSpacing * span));
                 var center = new SKPoint(from.X + dx * t, from.Y + dy * t);
                 if (dynamics) center = ConfigureDab(center, sample, t, dx, dy);

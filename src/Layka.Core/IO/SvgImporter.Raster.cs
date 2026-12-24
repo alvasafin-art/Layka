@@ -203,9 +203,14 @@ public static partial class SvgImporter
     private static XElement CleanDefinitions(XElement source)
     {
         var clone = new XElement(source);
-        foreach (var style in clone.Descendants(SvgNamespace + "style").ToArray()) style.Remove();
+        // HTML inside foreignObject keeps its own CSS: ResolveStyles only maps SVG
+        // presentation properties, so removing style would strip the rendered look.
+        static bool KeepsCss(XElement element) => element.Name.Namespace != SvgNamespace ||
+            element.AncestorsAndSelf().Any(node => node.Name == SvgNamespace + "foreignObject");
+        foreach (var style in clone.Descendants(SvgNamespace + "style").ToArray())
+            if (!KeepsCss(style)) style.Remove();
         foreach (var element in clone.DescendantsAndSelf())
-            element.Attribute("style")?.Remove();
+            if (!KeepsCss(element)) element.Attribute("style")?.Remove();
         return clone;
     }
 

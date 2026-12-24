@@ -193,8 +193,8 @@ internal sealed class SvgExport
                     var dx = focal.X - from.X; var dy = focal.Y - from.Y;
                     var det = a * d - b * c;
                     if (Math.Abs(det) < 1e-7f) return false;
-                    var localX = (d * dx - b * dy) / det;
-                    var localY = (-c * dx + a * dy) / det;
+                    var localX = from.X + (d * dx - c * dy) / det;
+                    var localY = from.Y + (-b * dx + a * dy) / det;
                     if (!float.IsFinite(localX) || !float.IsFinite(localY)) return false;
                     paint.SetAttributeValue("fx", localX); paint.SetAttributeValue("fy", localY);
                     if (gradient.FocalRadius > 0) paint.SetAttributeValue("fr", gradient.FocalRadius * radius);

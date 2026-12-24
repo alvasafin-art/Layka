@@ -376,7 +376,6 @@ public sealed partial class MainWindow
                     Child = item, Padding = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center
                 });
             }
-            AddEmbeddedContentActions(s);
             RefreshPropertiesAccess();
             InstallToolOptions(wrap);
             return;

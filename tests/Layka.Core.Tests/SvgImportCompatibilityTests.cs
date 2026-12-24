@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Layka.Editing;
 using Layka.IO;
 using Layka.Model;
@@ -366,6 +367,52 @@ public class SvgImportCompatibilityTests
         Assert.True(image.GetPixel(35, 40).Red > image.GetPixel(90, 50).Red);
         Assert.True(image.GetPixel(35, 40).Red > 170);
         Assert.True(image.GetPixel(150, 50).Red > image.GetPixel(150, 85).Red + 40);
+    }
+
+    [Fact]
+    public void Exported_rotated_elliptical_radial_gradient_maps_its_focal_point_through_gradient_transform()
+    {
+        var doc = ReadRoot("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+              <defs>
+                <radialGradient id="rotated" gradientUnits="userSpaceOnUse" cx="120" cy="80" r="30" fx="136" fy="68" fr="4"
+                    gradientTransform="rotate(35 120 80) translate(5 -3) scale(1.8 0.7)">
+                  <stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/>
+                </radialGradient>
+              </defs>
+              <rect id="rotated-radial" width="240" height="160" fill="url(#rotated)"/>
+            </svg>
+            """);
+        var layer = Assert.Single(doc.AllLayers(), item => item.Name == "rotated-radial");
+        var gradient = layer.Shape?.FillGradient;
+        Assert.NotNull(gradient);
+        Assert.NotNull(gradient.MinorX);
+        Assert.NotNull(gradient.MinorY);
+        Assert.NotNull(gradient.FocalX);
+        Assert.NotNull(gradient.FocalY);
+        Assert.True(gradient.FocalRadius > 0);
+
+        using var frame = DocumentRenderer.Flatten(doc);
+        using var file = new MemoryStream(PageExport.Encode(frame, ExportFormat.Svg, 72, doc,
+            new(ExportFormat.Svg, 240, 160, 90, ExportBackground.Transparent, true, true)));
+        var xml = XDocument.Load(file);
+        var paint = Assert.Single(xml.Descendants(XName.Get("radialGradient", "http://www.w3.org/2000/svg")));
+        var matrix = Regex.Matches(paint.Attribute("gradientTransform")!.Value,
+            @"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?").Select(match => double.Parse(match.Value, CultureInfo.InvariantCulture)).ToArray();
+        Assert.Equal(6, matrix.Length);
+        var (a, b, c, d, tx, ty) = (matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+        var fx = double.Parse(paint.Attribute("fx")!.Value, CultureInfo.InvariantCulture);
+        var fy = double.Parse(paint.Attribute("fy")!.Value, CultureInfo.InvariantCulture);
+        Assert.True(double.Parse(paint.Attribute("fr")!.Value, CultureInfo.InvariantCulture) > 0);
+
+        // SVG gradientTransform="matrix(a b c d tx ty)" maps (x,y) to (a*x+c*y+tx, b*x+d*y+ty).
+        var mappedX = a * fx + c * fy + tx;
+        var mappedY = b * fx + d * fy + ty;
+        // VectorGradient stores the focal centre as fractions of the layer bitmap.
+        var expectedX = gradient.FocalX!.Value * layer.Pixels!.Width;
+        var expectedY = gradient.FocalY!.Value * layer.Pixels.Height;
+        Assert.InRange(Math.Abs(mappedX - expectedX), 0, 1e-3);
+        Assert.InRange(Math.Abs(mappedY - expectedY), 0, 1e-3);
     }
 
     [Fact]
