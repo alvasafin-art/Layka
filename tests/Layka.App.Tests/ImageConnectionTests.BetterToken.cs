@@ -35,7 +35,7 @@ public sealed partial class ImageConnectionTests
         using var response = JsonDocument.Parse("""
             {"candidates":[{"content":{"parts":[{"toolCall":{"args":{"svg_code":"<svg/>"}}}]}}]}
             """);
-        using var result = GeminiImageApi.ReadResult(response.RootElement, layeredSvg: true);
+        using var result = GeminiImageApi.ReadResult(response.RootElement, AiTaskKind.GenerateSvg);
         Assert.Equal("<svg/>", System.Text.Encoding.UTF8.GetString(result.Svg!));
     }
 

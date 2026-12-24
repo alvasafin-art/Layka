@@ -290,16 +290,88 @@ public sealed partial class DirectImageEditTests
             Assert.Equal(1, count);
             Assert.Equal(AiOperationStatus.Completed, service.OperationFor(document)?.Status);
             Assert.True(document.Document.AllLayers().Count() > countBefore);
-            if (!svg)
+            var group = document.ActiveLayer!;
+            Assert.True(group.IsGroup);
+            if (svg)
             {
-                var group = Assert.Single(document.Document.Layers, layer => layer.Children.Count > 0);
-                Assert.Equal(new[] { "Layer 1", "Background" }, group.Children.Select(layer => layer.Name));
+                Assert.NotNull(Assert.Single(group.Children).Shape?.Path);
+                Assert.Equal(vector, System.Text.Encoding.UTF8.GetString(group.OriginalSvg.Span));
+            }
+            else
+            {
+                using var rendered = DocumentRenderer.Flatten(document.Document);
+                Assert.Equal(new[] { "Background", "Layer 1" }, group.Children.Select(layer => layer.Name));
+                Assert.Equal(SKColors.OrangeRed, rendered.GetPixel(30, 30));
+                Assert.Equal(SKColors.CornflowerBlue, rendered.GetPixel(120, 120));
             }
             document.Undo();
             Assert.Equal(before, document.History.CurrentId);
             Assert.Equal(countBefore, document.Document.AllLayers().Count());
         }
         finally { Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previous); }
+    }
+
+    [Theory]
+    [InlineData(AiTaskKind.GenerateSvg)]
+    [InlineData(AiTaskKind.DecomposeImage)]
+    public async Task Catalog_declared_Images_artwork_uses_native_source_and_layer_order(AiTaskKind task)
+    {
+        var draft = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", "https://example.invalid/v1", "vendor/art")
+            { ApiProvider = ImageApiProvider.OpenAiImages, Task = task };
+        Assert.Null(draft.Contract(task));
+        var generator = draft with
+        {
+            ModelParameters = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>
+            {
+                [draft.CatalogScope] = new() { [draft.Model] = new()
+                {
+                    ["supported_endpoint_types"] = ["images"], ["layers_protocols"] = ["images"],
+                    ["output_format"] = ["png", "svg"], ["image_input"] = ["true"]
+                } }
+            }
+        };
+        var svg = task == AiTaskKind.GenerateSvg;
+        using var background = Pixels.NewColor(60, 40);
+        background.Erase(SKColors.Navy);
+        using var top = Pixels.NewColor(60, 40);
+        top.Erase(SKColors.Transparent);
+        top.Erase(SKColors.Gold, SKRectI.Create(10, 10, 20, 20));
+        using var http = new HttpClient(new ImageRuntimeHandler(async (request, token) =>
+        {
+            Assert.Equal(svg ? "/v1/images/generations" : "/v1/images/edits", request.RequestUri!.AbsolutePath);
+            if (svg)
+            {
+                using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                Assert.Equal("svg", json.RootElement.GetProperty("output_format").GetString());
+                return new(HttpStatusCode.OK) { Content = new StringContent(
+                    "<svg viewBox='0 0 60 40'><circle cx='20' cy='20' r='10' fill='gold'/></svg>",
+                    System.Text.Encoding.UTF8, "image/svg+xml") };
+            }
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+            {
+                data = new[] { background, top }.Select(image =>
+                    new { b64_json = Convert.ToBase64String(DirectImageEdit.EncodePng(image)) })
+            }) };
+        }));
+        var token = TestContext.Current.CancellationToken;
+        var session = EditorSession.NewCanvas(60, 40, svg ? SKColors.Transparent : SKColors.Navy);
+        var previous = Environment.GetEnvironmentVariable("LAYKA_IMAGE_API_KEY");
+        Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", "fixture-key");
+        try
+        {
+            Assert.Contains(ImageOperationModels.DirectChoices(generator, [(draft.Model, "Art")], "Test", true),
+                model => model.Direct?.Model == draft.Model);
+            var service = new AiTaskService(() => "http://127.0.0.1:1", Path.Combine(AppContext.BaseDirectory, "ai", "engines"))
+                { NanoBananaTransport = http };
+            await service.RunDirectImageAsync(new EditorCommandService(session), generator,
+                new AiTaskRequest { Task = task, Prompt = "Gold" }, () => true, token);
+            Assert.Equal(AiOperationStatus.Completed, service.OperationFor(session)?.Status);
+        }
+        finally { Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previous); }
+        using var frame = DocumentRenderer.Flatten(session.Document);
+        Assert.Equal(SKColors.Gold, frame.GetPixel(20, 20));
+        Assert.Equal(svg ? 1 : 2, session.ActiveLayer!.Children.Count);
+        Assert.Equal(svg, session.ActiveLayer.Children.Last().Shape != null);
     }
 
     [AvaloniaFact]

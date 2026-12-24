@@ -18,7 +18,8 @@ public sealed partial class MainWindow
 
     private async Task SaveOriginalSvg(Layer layer)
     {
-        if (layer.SmartObject is not { OriginalSvg.IsEmpty: false } source) return;
+        var original = layer.OriginalSvg;
+        if (original.IsEmpty) return;
         try
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -30,7 +31,7 @@ public sealed partial class MainWindow
             if (file == null) return;
             await using var stream = await file.OpenWriteAsync();
             stream.SetLength(0);
-            await stream.WriteAsync(source.OriginalSvg);
+            await stream.WriteAsync(original);
         }
         catch (Exception error) { ShowProblem(error.Message); }
     }

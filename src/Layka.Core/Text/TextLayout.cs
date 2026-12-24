@@ -85,9 +85,9 @@ public sealed partial class TextLayout
     });
 
     /// <summary>The font for layout and drawing alike. A face without a bold or italic variant gets them synthesized, as Photoshop's faux styles do.</summary>
-    private static SKFont MakeFont(TextFace face, double size, string axes)
+    private static SKFont MakeFont(TextFace face, double size, string axes, SKTypeface? embedded = null)
     {
-        var typeface = FontVariations.Instance(TypefaceFor(face), axes);
+        var typeface = FontVariations.Instance(embedded ?? TypefaceFor(face), axes);
         var font = new SKFont(typeface, (float)Math.Clamp(size, 1, 4000)) { Subpixel = true, Edging = SKFontEdging.Antialias, Hinting = SKFontHinting.None };
         if (face.FontStyle == null && face.Bold && typeface.FontWeight < (int)SKFontStyleWeight.SemiBold) font.Embolden = true;
         if (face.FontStyle == null && face.Italic && typeface.FontSlant == SKFontStyleSlant.Upright) font.SkewX = -0.25f;
@@ -98,13 +98,15 @@ public sealed partial class TextLayout
     private sealed class Fonts(TextLayout layout) : IDisposable
     {
         private readonly Dictionary<Typography, OpenTypeGlyphs> features = [];
-        private readonly Dictionary<(TextFace, double, string), SKFont> fonts = [];
+        private readonly Dictionary<(TextFace, double, string, SKTypeface?), SKFont> fonts = [];
         public OpenTypeGlyphs Features(Typography type) =>
             features.TryGetValue(type, out var cached) ? cached : features[type] = new(type);
-        public SKFont For(TextFace face, double? size = null, string? axes = null)
+        public SKTypeface? Embedded(TextFace face, int index) =>
+            layout.Style.FontSource?.Match(face, layout.Text, index);
+        public SKFont For(TextFace face, double? size = null, string? axes = null, int index = 0)
         {
-            var key = (face, size ?? layout.Style.Size, axes ?? layout.Style.Type.Axes);
-            return fonts.TryGetValue(key, out var font) ? font : fonts[key] = MakeFont(face, key.Item2, key.Item3);
+            var key = (face, size ?? layout.Style.Size, axes ?? layout.Style.Type.Axes, Embedded(face, index));
+            return fonts.TryGetValue(key, out var font) ? font : fonts[key] = MakeFont(face, key.Item2, key.Item3, key.Item4);
         }
         public void Dispose()
         {
@@ -173,7 +175,7 @@ public sealed partial class TextLayout
                 var size = style.SizeAt(k);
                 var format = style.FormatAt(k);
                 hasExplicitLeading |= format.Leading > 0;
-                var m = fonts.For(style.FaceAt(k), size, format.Type.Axes).Metrics;
+                var m = fonts.For(style.FaceAt(k), size, format.Type.Axes, k).Metrics;
                 ascent = Math.Max(ascent, format.Type.Trim && m.CapHeight > 0 ? m.CapHeight : -m.Ascent); descent = Math.Max(descent, m.Descent);
                 var leading = format.Leading > 0 ? (format.Type.PercentLeading ? style.Size * format.Leading / 100 : format.Leading) : format.Type.Trim ? ascent + descent : size * 1.2;
                 height = Math.Max(height, (float)leading);
@@ -331,8 +333,9 @@ public sealed partial class TextLayout
             var face = Style.FaceAt(start);
             var size = Style.SizeAt(start);
             var end = start + 1;
-            while (end < text.Length && Style.FaceAt(end) == face && Style.SizeAt(end) == size && Style.FormatAt(end) == format) end++;
-            var font = fonts.For(face, size, format.Type.Axes);
+            while (end < text.Length && Style.FaceAt(end) == face && Style.SizeAt(end) == size && Style.FormatAt(end) == format &&
+                (Style.FontSource == null || char.IsLowSurrogate(text[end]) || fonts.Embedded(face, start) == fonts.Embedded(face, end))) end++;
+            var font = fonts.For(face, size, format.Type.Axes, start);
             var segment = text.Substring(start, end - start);
             var features = fonts.Features(format.Type);
             if (Style.IsVertical)
@@ -576,8 +579,10 @@ public sealed partial class TextLayout
             var size = Style.SizeAt(line.Start + k);
             var colorRun = Style.PaintRunAt(line.Start + k);
             var end = k + 1;
-            while (end < drawLength && Style.FaceAt(line.Start + end) == face && Style.SizeAt(line.Start + end) == size && ReferenceEquals(Style.PaintRunAt(line.Start + end), colorRun) && Style.FormatAt(line.Start + end) == format) end++;
-            var font = fonts.For(face, size, format.Type.Axes);
+            while (end < drawLength && Style.FaceAt(line.Start + end) == face && Style.SizeAt(line.Start + end) == size && ReferenceEquals(Style.PaintRunAt(line.Start + end), colorRun) && Style.FormatAt(line.Start + end) == format &&
+                (Style.FontSource == null || char.IsLowSurrogate(Text[line.Start + end]) ||
+                    fonts.Embedded(face, line.Start + k) == fonts.Embedded(face, line.Start + end))) end++;
+            var font = fonts.For(face, size, format.Type.Axes, line.Start + k);
             var segment = Text.Substring(line.Start + k, end - k);
             ushort[] glyphs;
             SKPoint[] positions;
@@ -695,7 +700,9 @@ public sealed partial class TextLayout
         index = Math.Clamp(index, 0, Text.Length);
         var line = Lines[LineOf(index)];
         var k = Math.Clamp(index - line.Start, 0, line.Positions.Length - 1);
-        var metrics = MakeFont(Style.FaceAt(Math.Max(0, index - 1)), Style.SizeAt(Math.Max(0, index - 1)), Style.FormatAt(Math.Max(0, index - 1)).Type.Axes);
+        var at = Math.Max(0, index - 1);
+        var metrics = MakeFont(Style.FaceAt(at), Style.SizeAt(at), Style.FormatAt(at).Type.Axes,
+            Style.FontSource?.Match(Style.FaceAt(at), Text, at));
         using (metrics) return (line.X + line.Positions[k], line.Baseline + metrics.Metrics.Ascent, line.Baseline + metrics.Metrics.Descent);
     }
 

@@ -91,7 +91,9 @@ internal sealed class PartnerImageInputs : IDisposable
             if(nano)
             {
                 generationSize=desired;
-                if(Images.TryGetValue("apiSource",out var input))
+                if (request.Task == AiTaskKind.GenerateSvg && Images.TryGetValue("apiSource", out var artwork))
+                    nanoPadded = artwork.Info.Size;
+                else if(Images.TryGetValue("apiSource",out var input))
                 {
                     var padded = Own(NanoBanana.Pad(input, out nanoContent));
                     if (PixelPerfect.Enabled(request)) PixelPerfectFrame.Extend(padded, nanoContent);

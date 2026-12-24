@@ -10,11 +10,21 @@ Files can also be dropped onto the window. Dropped projects open in tabs. Droppe
 
 - **Layka projects**: `.lk` files, with all their layers.
 - **Images**: PNG, JPEG, WebP, BMP, GIF and ICO, plus HEIC, HEIF, AVIF and TIFF when ImageMagick is available. The orientation stored by a camera is honoured.
-- **SVG** opens at the declared size with editable paths, groups, simple text and linear gradients. Select a shape and use the Pen tool to edit its nodes. Embedded bitmap images stay raster layers. Save as a Layka project to keep edits. When an SVG uses unsupported features such as filters or masks, Layka warns you and uses ImageMagick to preserve its appearance in a smart object. For source files up to 8 MiB, use Save Original SVG to retrieve the embedded file.
+- **SVG** opens at the declared size. Select a shape and use the Pen tool to edit its nodes. The Text tool edits supported text. Embedded bitmap images stay separate raster layers. See [Editing SVG](#editing-svg) for import and export limits.
 - **Photoshop**: `.psd` and `.psb` files, 8-bit or 16-bit RGB; 16-bit channels are converted to the editor's 8-bit channels with a report. See [Photoshop files](#photoshop-files).
 - **Camera RAW**: DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF and most other RAW formats, when ImageMagick is available. See [Camera RAW files](#camera-raw-files).
 
 A single image or layer can be up to 30,000 pixels on a side and 200 megapixels. A whole document has a budget for its layers that depends on the memory in your machine, between 200 and 800 megapixels, so a banner with many large layers opens as long as the machine can hold it.
+
+## Editing SVG
+
+Open an SVG, place it in a document or choose **Generate editable SVG** with a compatible model. The same reader handles the artwork in all three cases. Select individual layers in the Layers panel to edit paths, text, fills, strokes, gradients and vector masks. CSS rules become layer properties. Local symbol instances become independent groups. Embedded fonts are private to the artwork. When you type characters missing from an embedded subset, Layka looks for a local font.
+
+The reader supports common selectors, inherited paint and type properties, inline styles, custom properties with fallbacks, solid colors, dashed strokes, linear and radial gradients, local references and supported clipping paths. Simple text and explicitly positioned lines remain editable. Layka does not fetch linked fonts, images or external stylesheets. Save a self-contained file with embedded assets. The source limit is 8 MiB.
+
+If a file uses unsupported features such as filters or masks, opening or placing it can use ImageMagick to preserve its appearance in a smart object with a warning. Generation requires an editable SVG source. A PNG preview alone, a bitmap wrapped in SVG or unsupported artwork leaves the document unchanged.
+
+Save a Layka project to keep the layer stack. To retrieve the provider file, select the generated group and choose **Save Original SVG**. To share your edits, export SVG. Export writes supported visible paths, text, groups and embedded PNG layers. It can split multiline text into positioned lines. For unsupported combinations that would flatten live paths or text, simplify the effects or keep the project.
 
 ## Placing
 
@@ -32,7 +42,7 @@ Projects saved by the macOS app cannot be opened; Layka has its own format.
 
 ## Exporting
 
-Exporting flattens the document to a single image and leaves the project as it is.
+Raster export flattens the document to a single image and leaves the project as it is.
 
 - **File > Export PNG** (Ctrl+Shift+E): lossless, with transparency.
 - **File > Export JPEG** (Ctrl+Alt+Shift+S): shows a preview with a quality slider from 1 to 100, the image size and the resulting file size, and composites transparent areas over white. The quality you choose is remembered.

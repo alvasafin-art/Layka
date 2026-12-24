@@ -57,26 +57,6 @@ internal static class GeminiImageProfile
     internal static bool IsGatewayEngine(string? engineId) => engineId is OpenRouterEngineId or PolzaEngineId;
 }
 
-internal sealed class GeminiImageResult : IDisposable
-{
-    internal List<SKBitmap> Images { get; } = [];
-    internal byte[]? Svg { get; set; }
-
-    internal SKBitmap TakeFirst()
-    {
-        if (Images.Count == 0) throw new InvalidDataException("Gemini returned no image.");
-        var first = Images[0];
-        Images.RemoveAt(0);
-        return first;
-    }
-
-    public void Dispose()
-    {
-        foreach (var image in Images) image.Dispose();
-        Images.Clear();
-    }
-}
-
 internal static class GeminiImageApi
 {
     internal static JsonObject CreateRequest(string model, AiTaskKind task, string prompt, int width, int height,
@@ -190,7 +170,7 @@ internal static class GeminiImageApi
         }
     }
 
-    internal static async Task<GeminiImageResult> SendAsync(Uri endpoint, string key, string model, AiTaskKind task, string prompt,
+    internal static async Task<ImageGenerationResult> SendAsync(Uri endpoint, string key, string model, AiTaskKind task, string prompt,
         int width, int height, DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings,
         CancellationToken token, IProgress<TransferProgress>? progress = null, HttpClient? transport = null,
         DirectImageContract? contract = null, bool betterToken = false, Action<ImageApiRate>? onCharge = null,
@@ -267,7 +247,7 @@ internal static class GeminiImageApi
                 costReported = true;
                 onCharge?.Invoke(rate);
             }
-            var result = ReadResult(json.RootElement, task == AiTaskKind.GenerateSvg);
+            var result = ReadResult(json.RootElement, task);
             if (deadline.IsCancellationRequested)
             {
                 result.Dispose();
@@ -287,9 +267,9 @@ internal static class GeminiImageApi
         { throw new InvalidDataException(DirectImageHttp.WithChargeStatus(error.Message, costReported)); }
     }
 
-    internal static GeminiImageResult ReadResult(JsonElement response, bool layeredSvg = false)
+    internal static ImageGenerationResult ReadResult(JsonElement response, AiTaskKind? task = null)
     {
-        var result = new GeminiImageResult();
+        var result = new ImageGenerationResult();
         try
         {
             if (response.ValueKind != JsonValueKind.Object)
@@ -300,20 +280,22 @@ internal static class GeminiImageApi
             if (response.TryGetProperty("candidates", out var candidates) && candidates.ValueKind == JsonValueKind.Array)
                 foreach (var candidate in candidates.EnumerateArray())
                 {
+                    if (task == AiTaskKind.DecomposeImage && candidates.GetArrayLength() > 1)
+                        throw new InvalidDataException(Locale.T("Expected separate layers with the same canvas size."));
                     if (candidate.TryGetProperty("finishReason", out var reason) && reason.GetString() is "SAFETY" or "IMAGE_SAFETY")
                         throw new InvalidOperationException("The image provider blocked this request with its content filter.");
                     if (!candidate.TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts)) continue;
                     foreach (var part in parts.EnumerateArray())
                     {
                         if (part.TryGetProperty("thought", out var thought) && thought.ValueKind == JsonValueKind.True) continue;
-                        if (layeredSvg && (part.TryGetProperty("toolCall", out var call) || part.TryGetProperty("tool_call", out call))
+                        if (task == AiTaskKind.GenerateSvg && (part.TryGetProperty("toolCall", out var call) || part.TryGetProperty("tool_call", out call))
                             && call.ValueKind == JsonValueKind.Object && call.TryGetProperty("args", out var args)
                             && args.ValueKind == JsonValueKind.Object && args.TryGetProperty("svg_code", out var code)
                             && code.ValueKind == JsonValueKind.String && code.GetString() is { Length: > 0 } xml)
                         {
                             if (System.Text.Encoding.UTF8.GetByteCount(xml) > Layka.Model.SmartObjectSource.MaxOriginalSvgBytes)
                                 throw new InvalidDataException("Gemini returned an SVG that exceeds the response size limit.");
-                            result.Svg = System.Text.Encoding.UTF8.GetBytes(xml);
+                            SetSource(System.Text.Encoding.UTF8.GetBytes(xml));
                         }
                         if ((!part.TryGetProperty("inlineData", out var blob) && !part.TryGetProperty("inline_data", out blob)) ||
                             !blob.TryGetProperty("data", out var data)) continue;
@@ -326,10 +308,19 @@ internal static class GeminiImageApi
                         foreach (var part in content.EnumerateArray())
                             if (part.GetProperty("type").GetString() == "image" && part.TryGetProperty("data", out var data))
                                 Add(data, part.GetProperty("mime_type"));
+            if (task == AiTaskKind.GenerateSvg && result.Svg == null)
+                throw new InvalidDataException(Locale.T("The provider returned no SVG source."));
             if (result.Svg == null && result.Images.Count == 0) throw new InvalidDataException("Gemini returned no image.");
             return result;
         }
         catch { result.Dispose(); throw; }
+
+        void SetSource(byte[] source)
+        {
+            if (result.Svg != null && !source.AsSpan().SequenceEqual(result.Svg))
+                throw new InvalidDataException(Locale.T("Expected one SVG source from the provider."));
+            result.Svg = source;
+        }
 
         void Add(JsonElement data, JsonElement mime)
         {
@@ -339,12 +330,10 @@ internal static class GeminiImageApi
                 const int maximumSvgBase64Characters = 16 * 1024 * 1024;
                 if (data.GetString()?.Length > maximumSvgBase64Characters)
                     throw new InvalidDataException("Gemini returned an SVG that exceeds the response size limit.");
-                result.Svg ??= data.GetBytesFromBase64();
+                SetSource(data.GetBytesFromBase64());
             }
-            else if (type is "image/png" or "image/jpeg" or "image/webp")
+            else if (task != AiTaskKind.GenerateSvg && type is "image/png" or "image/jpeg" or "image/webp")
             {
-                // A layered response can include intermediate images before the final render.
-                if (layeredSvg && result.Images.Count > 0) result.TakeFirst().Dispose();
                 if (result.Images.Count >= 6) throw new InvalidDataException("Gemini returned too many image parts.");
                 result.Images.Add(DirectImageHttp.DecodeBase64(data.GetString().AsSpan(), 192 * 1024 * 1024));
             }

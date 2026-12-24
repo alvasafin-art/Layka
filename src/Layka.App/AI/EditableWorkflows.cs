@@ -15,7 +15,8 @@ public sealed class WorkflowPreferences
     public Dictionary<AiTaskKind, string> AssignedEngines { get; init; } = [];
     public HashSet<AiTaskKind> FactoryDefaults { get; init; } = [];
 
-    internal static readonly AiTaskKind[] Operations = [AiTaskKind.GenerateImage, AiTaskKind.ImageEdit, AiTaskKind.GenerativeFill, AiTaskKind.GenerativeExpand];
+    internal static readonly AiTaskKind[] Operations = [AiTaskKind.GenerateImage, AiTaskKind.ImageEdit, AiTaskKind.GenerativeFill, AiTaskKind.GenerativeExpand,
+        AiTaskKind.GenerateSvg, AiTaskKind.DecomposeImage];
 
     internal WorkflowPreferences Copy() => new()
     {
@@ -97,9 +98,9 @@ internal static class EditableWorkflows
                 throw new InvalidDataException($"Bind {source} to a {kind.ToString().ToLowerInvariant()} input. Check \"{target.NodeId}.{target.Input}\".");
         }
         if (task == null) return;
-        if (!workflow.Bindings.ContainsKey("prompt"))
+        if (task != AiTaskKind.DecomposeImage && !workflow.Bindings.ContainsKey("prompt"))
             throw new InvalidDataException("Bind Prompt to a text input before assigning this workflow.");
-        if (task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill
+        if (task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or AiTaskKind.DecomposeImage
             && !workflow.Bindings.Keys.Any(source => source is "sourceImage" or "contextImage" or "activeLayerImage"))
             throw new InvalidDataException("Bind Source image, Context image or Active layer image to an image input for this operation.");
         if (task == AiTaskKind.GenerativeExpand && !workflow.Bindings.Keys.Any(source => source is "sourceImage" or "contextImage"))
@@ -151,7 +152,9 @@ internal static class EditableWorkflows
         if (engine.PaidApi && task != AiTaskKind.GenerateImage && graph["gpt"]?["inputs"] is JsonObject apiInputs)
         {
             graph["layka_source"] = new JsonObject { ["class_type"] = "LoadImage", ["inputs"] = new JsonObject { ["image"] = "placeholder.png" } };
-            apiInputs["model.images.image_1"] = new JsonArray("layka_source", 0);
+            var prefix = engine.ApiModel == NanoBanana.Model3 ? "images." : "model.images.";
+            apiInputs[prefix + "image_1"] = new JsonArray("layka_source", 0);
+            if (apiInputs.ContainsKey("prompt")) bindings["prompt"] = new() { NodeId = "gpt", Input = "prompt" };
             bindings["sourceImage"] = new() { NodeId = "layka_source", Input = "image" };
         }
         return new(engine.DisplayName + " · " + task.DisplayName(), graph, bindings, binding.OutputIsComposited);
@@ -164,6 +167,7 @@ internal static class EditableWorkflows
         var frame = inputs.SourceImage.Info.Rect;
         values["prompt"] = RegionPrompt.MaskedPrompt(inputs.Prompt, request, frame, frame,
             new SKSizeI(frame.Width, frame.Height), annotationBounds: inputs.MaskPlan?.Bounds);
+        if (request.Task == AiTaskKind.DecomposeImage) values["prompt"] = GeminiImageProfile.DecompositionPrompt(inputs.Prompt);
         editFrame?.Bind(values, inputs, request);
         values["seed"] = seed;
         foreach (var key in new[] { "steps", "sampler" })

@@ -173,6 +173,8 @@ public static class ProjectFile
         public LayerStyleBinding? SharedAppearanceStyle { get; set; }
         public List<LayerRecord>? Children { get; set; }
         public string? SmartObject { get; set; }
+        public string? ArtworkFile { get; set; }
+        public string? FontSourceFile { get; set; }
     }
 
     public static void Save(Document document, string path, Action? beforeReplace = null, Action<Stream>? encoded = null) =>
@@ -243,6 +245,19 @@ public static class ProjectFile
             var entry = zip.CreateEntry(name, compression);
             if (timestamp is { } fixedTime) entry.LastWriteTime = fixedTime;
             return entry;
+        }
+
+        var artwork = new Dictionary<SvgSource, string>();
+        string? StoreSvg(SvgSource? svg)
+        {
+            if (svg == null) return null;
+            if (artwork.TryGetValue(svg, out var key)) return key;
+            rasters.Count(svg.Bytes.Length);
+            key = $"artwork/{artwork.Count}.svg";
+            using var stream = Entry(key).Open();
+            stream.Write(svg.Bytes.Span);
+            artwork.Add(svg, key);
+            return key;
         }
 
         string StoreLookup(CubeLut table)
@@ -419,6 +434,7 @@ public static class ProjectFile
                 SharedTextStyle = layer.SharedTextStyle, SharedAppearanceStyle = layer.SharedAppearanceStyle,
             SharedFillStyle = layer.SharedFillStyle, SharedStrokeStyle = layer.SharedStrokeStyle,
                 Children = layer.IsGroup ? layer.Children.Select(child => Record(child, groupDepth + 1)).ToList() : null,
+                ArtworkFile = StoreSvg(layer.ArtworkSource), FontSourceFile = StoreSvg(layer.Text?.FontSource),
                 SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
             };
         }
@@ -706,6 +722,19 @@ public static class ProjectFile
             return source;
         }
 
+        var artwork = new Dictionary<string, SvgSource>();
+        SvgSource FetchSvg(string key)
+        {
+            if (artwork.TryGetValue(key, out var known)) return known;
+            var entry = zip.GetEntry(key);
+            if (!key.StartsWith("artwork/", StringComparison.Ordinal) || entry == null ||
+                entry.Length is < 1 or > SmartObjectSource.MaxOriginalSvgBytes)
+                throw new InvalidDataException("The SVG source is missing or too large.");
+            rasters.Count(entry.Length);
+            using var stream = entry.Open();
+            return artwork[key] = SvgSource.Read(stream);
+        }
+
         Layer Build(LayerRecord record, int depth, int version)
         {
             if (++count > MaxLayers || depth > MaxLayerDepth) throw new InvalidDataException("The project has too many layers.");
@@ -735,6 +764,9 @@ public static class ProjectFile
             SharedFillStyle = record.SharedFillStyle, SharedStrokeStyle = record.SharedStrokeStyle,
                 VectorMask = record.VectorMask?.Normalized(), VectorMaskEnabled = record.VectorMaskEnabled ?? true, VectorMaskFollowsWarp = record.VectorMaskFollowsWarp
             };
+            if (record.ArtworkFile != null) layer.ArtworkSource = FetchSvg(record.ArtworkFile);
+            if (record.FontSourceFile != null && layer.Text is { } live)
+                layer.Text = live with { FontSource = FetchSvg(record.FontSourceFile) };
             if (record.Tags != null)
                 foreach (var tag in record.Tags.Take(64)) if (LayerTags.Normalize(tag) is { } normalized) layer.Tags.Add(normalized);
             if (record.SmartObject != null)
