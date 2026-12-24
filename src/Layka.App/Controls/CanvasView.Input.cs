@@ -31,6 +31,22 @@ public sealed partial class CanvasView
     private bool cursorInside;
     private SelectionMode dragMode;
     private KeyModifiers dragModifiers;
+    // One choice per Shift press, shared by every translation gesture. Ignore
+    // initial pointer jitter in screen units, regardless of the document zoom.
+    private bool? horizontalDrag;
+    private SnapIndex? dragSnaps;
+
+    private SKPoint ConstrainTranslation(SKPoint delta, bool shift)
+    {
+        if (!shift)
+        {
+            horizontalDrag = null;
+            return delta;
+        }
+        bool horizontal = horizontalDrag ?? (Math.Abs(delta.X) >= Math.Abs(delta.Y));
+        if (delta.LengthSquared * UnitsPerPixel * UnitsPerPixel > 4) horizontalDrag = horizontal;
+        return horizontal ? new(delta.X, 0) : new(0, delta.Y);
+    }
     /// <summary>Shift was let go during a marquee drag, so pressing it again squares the marquee (see <see cref="ConstrainsMarquee"/>).</summary>
     private bool shiftReleased;
     /// <summary>A Ctrl-drag with another tool is moving layers: Photoshop's temporary Move tool.</summary>
@@ -324,7 +340,9 @@ public sealed partial class CanvasView
         brushCursorPointer = e.Pointer.Type;
         pressScreen = cursorScreen = point.Position;
         pressTopLevel = e.GetPosition(TopLevel.GetTopLevel(this));
+        horizontalDrag = null;
         pendingMoveDoubleClick = false;
+        dragSnaps = null;
         pressDocument = currentDocument = ToDocument(point.Position);
         dragButton = point.Properties.IsMiddleButtonPressed ? MouseButton.Middle : point.Properties.IsRightButtonPressed ? MouseButton.Right : MouseButton.Left;
         dragModifiers = e.KeyModifiers;
@@ -670,9 +688,8 @@ public sealed partial class CanvasView
         {
             case Drag.Patch: session.PreviewPatch(currentDocument - pressDocument); break;
             case Drag.MovePixels:
-                float mx = currentDocument.X - pressDocument.X, my = currentDocument.Y - pressDocument.Y;
-                if (shift) { if (Math.Abs(mx) > Math.Abs(my)) my = 0; else mx = 0; }
-                duplicatePixelsOffset = new((int)Math.Round(mx), (int)Math.Round(my));
+                var offset = ConstrainTranslation(currentDocument - pressDocument, shift);
+                duplicatePixelsOffset = new((int)Math.Round(offset.X), (int)Math.Round(offset.Y));
                 session.MovePixelsBy(duplicatePixelsOffset.X, duplicatePixelsOffset.Y);
                 break;
             case Drag.Gradient:
@@ -712,6 +729,9 @@ public sealed partial class CanvasView
         currentDocument = ToDocument(position);
         if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
         {
+            dragModifiers = e.KeyModifiers;
+            if (drag is Drag.ArtboardCopy or Drag.ArtboardMove)
+                UpdateArtboardOffset(currentDocument);
             if (drag == Drag.ArtboardCopy) UpdateArtboardCopy();
             InvalidateCanvas();
             e.Handled = true;
@@ -760,6 +780,8 @@ public sealed partial class CanvasView
             case Drag.ShapeParameter: UpdateShapeParameter(); break;
             case Drag.Pan: PanBy(delta); break;
             case Drag.Patch or Drag.MovePixels or Drag.Gradient:
+                // Capture the first direction even if frame coalescing drops this sample.
+                if (drag == Drag.MovePixels) ConstrainTranslation(currentDocument - pressDocument, shift);
                 QueueDragUpdate(shift);
                 break;
             case Drag.PenNode: PenMove(alt, shift); break;
@@ -886,7 +908,8 @@ public sealed partial class CanvasView
         }
         var releasePosition = e.GetPosition(this);
         if (drag == Drag.Filter) MoveFilterPointer?.Invoke(ToDocument(releasePosition));
-        if (drag is Drag.Gradient or Drag.MovePixels or Drag.Patch && (dragUpdateQueued || releasePosition != cursorScreen))
+        if (drag is Drag.Gradient or Drag.MovePixels or Drag.Patch && (dragUpdateQueued || releasePosition != cursorScreen ||
+            drag == Drag.MovePixels && e.KeyModifiers != dragModifiers))
         {
             currentDocument = ToDocument(releasePosition);
             ApplyDragUpdate(shift);
@@ -900,6 +923,15 @@ public sealed partial class CanvasView
         var copyToLibrary = moved && IsOverLibraryCopyTarget(releasePosition);
         var wasOverLibrary = libraryCopyOver;
         ShowLibraryCopyCue(false);
+        if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
+            dragModifiers = e.KeyModifiers;
+        if (drag is Drag.ArtboardCopy or Drag.ArtboardMove)
+            UpdateArtboardOffset(ToDocument(releasePosition));
+        if (drag == Drag.MoveSelection && moved)
+        {
+            currentDocument = ToDocument(releasePosition);
+            selectionOffset = SnappedSelectionOffset(shift, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+        }
         if (drag == Drag.Crop && moved && (releasePosition != cursorScreen || e.KeyModifiers != dragModifiers))
         {
             cursorScreen = releasePosition;
@@ -908,21 +940,25 @@ public sealed partial class CanvasView
             DragCrop(shift, alt);
         }
         if (drag == Drag.Transform && moved && !copyToLibrary && (wasOverLibrary || releasePosition != cursorScreen ||
-            UpdatesTransformModifiers && e.KeyModifiers != dragModifiers && Distance(pressScreen, releasePosition) > 2))
+            e.KeyModifiers != dragModifiers && Distance(pressScreen, releasePosition) > 2))
         {
             cursorScreen = releasePosition;
             currentDocument = ToDocument(cursorScreen);
             DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
         }
-        if ((drag is Drag.PenNode or Drag.WarpNode or Drag.TextResize && releasePosition != cursorScreen)
-            || (drag == Drag.WarpNode && warpShift != shift))
+        if (drag == Drag.WarpNode && (releasePosition != cursorScreen || e.KeyModifiers != dragModifiers))
+        {
+            cursorScreen = releasePosition;
+            currentDocument = ToDocument(cursorScreen);
+            DragWarpPoint(shift);
+        }
+        if (drag is Drag.PenNode or Drag.TextResize && releasePosition != cursorScreen)
         {
             cursorScreen = e.GetPosition(this);
             currentDocument = ToDocument(cursorScreen);
             if (Distance(pressScreen, cursorScreen) > 2)
             {
                 if (drag == Drag.PenNode) PenMove(alt, shift);
-                else if (drag == Drag.WarpNode) DragWarpPoint(shift);
                 else DragTextBox(e.KeyModifiers.HasFlag(KeyModifiers.Control));
             }
         }
@@ -953,8 +989,8 @@ public sealed partial class CanvasView
                 if (session.Tool == Tool.Crop) ToolStateChanged?.Invoke();
                 break;
             case Drag.ArtboardResize: FinishArtboardResize(ToDocument(releasePosition), moved); break;
-            case Drag.ArtboardMove: FinishArtboardMove(ToDocument(releasePosition), moved); break;
-            case Drag.ArtboardCopy: FinishArtboardCopy(ToDocument(releasePosition), moved); break;
+            case Drag.ArtboardMove: FinishArtboardMove(moved); break;
+            case Drag.ArtboardCopy: FinishArtboardCopy(moved); break;
             case Drag.LayoutGap or Drag.LayoutReorder:
                 EndLayoutGesture(keep: !copyToLibrary);
                 if (copyToLibrary) LibraryCopyRequested?.Invoke(session);
@@ -1234,15 +1270,17 @@ public sealed partial class CanvasView
     private SKPointI SnappedOutlineOffset(SKRect box, bool shift, bool control, bool includeBoxCenters = true)
     {
         guides.Clear();
-        float dx = MathF.Round(currentDocument.X - pressDocument.X), dy = MathF.Round(currentDocument.Y - pressDocument.Y);
-        bool horizontal = true, vertical = true;
-        if (shift) { if (Math.Abs(dx) >= Math.Abs(dy)) { dy = 0; vertical = false; } else { dx = 0; horizontal = false; } }
+        var offset = ConstrainTranslation(currentDocument - pressDocument, shift);
+        float dx = MathF.Round(offset.X), dy = MathF.Round(offset.Y);
+        bool horizontal = !shift || offset.X != 0, vertical = !shift || offset.Y != 0;
         if (session != null && session.View.Snap && !control)
         {
-            var (snappedX, snappedY, snapX, snapY) = session.SnapSelectionMove(box, dx, dy,
-                (float)((includeBoxCenters ? 6 : 8) / UnitsPerPixel), horizontal, vertical, includeBoxCenters);
-            dx = snappedX; dy = snappedY;
-            DrawSnapLines(snapX, snapY);
+            if (dragSnaps?.View != session.View) dragSnaps = new(session, includeCenters: false);
+            var (snappedX, snappedY, snapX, snapY) = dragSnaps.Move(box, dx, dy,
+                (float)((includeBoxCenters ? 6 : 8) / UnitsPerPixel), includeBoxCenters);
+            if (horizontal) dx = snappedX;
+            if (vertical) dy = snappedY;
+            DrawSnapLines(horizontal ? snapX : null, vertical ? snapY : null);
         }
         return new SKPointI((int)MathF.Round(dx), (int)MathF.Round(dy));
     }
@@ -1423,14 +1461,29 @@ public sealed partial class CanvasView
             (points[0], TransformHandle.TopLeft), (points[1], TransformHandle.TopRight), (points[2], TransformHandle.BottomRight), (points[3], TransformHandle.BottomLeft),
             (Mid(0, 1), TransformHandle.Top), (Mid(1, 2), TransformHandle.Right), (Mid(2, 3), TransformHandle.Bottom), (Mid(3, 0), TransformHandle.Left)
         ];
-        foreach (var (p, h) in handles) if (Distance(p, screen) <= 7) return h;
+        // Preserve a move target when opposite handles overlap. A press on
+        // the outside of the frame can still resize the nearest edge.
+        var inside = Contains(points, screen);
+        var closest = handles[0];
+        double radius = Distance(closest.P, screen);
+        foreach (var candidate in handles)
+        {
+            var distance = Distance(candidate.P, screen);
+            if (distance < radius) (closest, radius) = (candidate, distance);
+        }
+        if (radius <= 7)
+        {
+            var center = Mid(0, 2);
+            if (allowRotate && inside && Distance(center, screen) < radius)
+                return TransformHandle.Move;
+            return closest.H;
+        }
         if (allowRotate)
         {
             SKPoint P(int i) => new((float)points[i].X, (float)points[i].Y);
             var grip = RotationGrip(P(0), P(1), P(2));
             if (Distance(new Point(grip.X, grip.Y), screen) <= 9) return TransformHandle.Rotate;
         }
-        var inside = Contains(points, screen);
         if (inside) return TransformHandle.Move;
         if (allowRotate && rotateFromCorners) foreach (var p in points) if (Distance(p, screen) <= 26) return TransformHandle.Rotate;
         return TransformHandle.None;
@@ -1621,13 +1674,20 @@ public sealed partial class CanvasView
             {
                 Key.LeftShift or Key.RightShift => KeyModifiers.Shift,
                 Key.LeftAlt or Key.RightAlt => KeyModifiers.Alt,
-                Key.LeftCtrl or Key.RightCtrl when IsResizeDrag || drag == Drag.Crop => KeyModifiers.Control,
+                Key.LeftCtrl or Key.RightCtrl when IsResizeDrag || drag is Drag.Crop or Drag.MoveSelection ||
+                    drag == Drag.Transform && handle == TransformHandle.Move => KeyModifiers.Control,
                 _ => KeyModifiers.None
             };
             if (flag == KeyModifiers.None) return;
             dragModifiers = down ? dragModifiers | flag : dragModifiers & ~flag;
+            if (flag == KeyModifiers.Shift && !down) horizontalDrag = null;
+            if (drag is Drag.ArtboardMove or Drag.ArtboardCopy) UpdateArtboardOffset(currentDocument);
+            if (drag == Drag.MoveSelection)
+                selectionOffset = SnappedSelectionOffset(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Control));
+            if (drag == Drag.WarpNode && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)
+                DragWarpPoint(down);
             if (drag == Drag.Marquee && flag == KeyModifiers.Shift && !down) shiftReleased = true;
-            if (drag == Drag.Transform && (UpdatesTransformModifiers || flag == KeyModifiers.Shift) &&
+            if (drag == Drag.Transform && (UpdatesTransformModifiers || flag == KeyModifiers.Shift || flag == KeyModifiers.Control) &&
                 Distance(pressScreen, cursorScreen) > 2)
                 DragTransform(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Alt),
                     dragModifiers.HasFlag(KeyModifiers.Control));
@@ -1768,11 +1828,11 @@ public sealed partial class CanvasView
                 var screen = root != null ? this.TranslatePoint(cursorScreen, root) ?? cursorScreen : cursorScreen;
                 float dx = (float)((screen.X - pressTopLevel.X) / UnitsPerPixel);
                 float dy = (float)((screen.Y - pressTopLevel.Y) / UnitsPerPixel);
-                var horizontal = Math.Abs(dx) >= Math.Abs(dy);
-                if (shift) { if (horizontal) dy = 0; else dx = 0; }
-                dx = MathF.Round(dx); dy = MathF.Round(dy);
+                var offset = ConstrainTranslation(new(dx, dy), shift);
+                dx = MathF.Round(offset.X); dy = MathF.Round(offset.Y);
                 // Ctrl is what started a temporary move, so it cannot also mean "no snapping" there.
-                if (!control || temporaryMove) SnapMove(edit, ref dx, ref dy, shift ? horizontal : null);
+                if ((!control || temporaryMove) && (!shift || horizontalDrag.HasValue))
+                    SnapMove(edit, ref dx, ref dy, horizontalDrag);
                 edit.MoveBy(dx, dy);
                 break;
             case TransformHandle.Rotate:
@@ -1782,6 +1842,7 @@ public sealed partial class CanvasView
                 if (distortCorner >= 0)
                 {
                     var (x, y) = edit.DistortCorner(distortCorner, currentDocument, perspective: shift && alt,
+                        pointerStart: pressDocument,
                         snapTolerance: (float)(6 / UnitsPerPixel), keepConvex: true);
                     DrawSnapLines(x, y);
                 }
@@ -1807,9 +1868,7 @@ public sealed partial class CanvasView
     {
         if (session == null || !session.View.Snap) return;
         var threshold = (float)(6 / UnitsPerPixel);
-        var rotate = SKMatrix.CreateRotationDegrees((float)edit.StartRotation, edit.StartFrame.MidX, edit.StartFrame.MidY);
-        var box = rotate.MapRect(edit.StartFrame);
-        var (snappedX, snappedY, snapX, snapY) = session.SnapMove(box, edit.MovingLayerIds, dx, dy, threshold);
+        var (snappedX, snappedY, snapX, snapY) = edit.SnapMove(dx, dy, threshold);
         if (horizontal != false) dx = snappedX;
         if (horizontal != true) dy = snappedY;
         DrawSnapLines(horizontal == false ? null : snapX, horizontal == true ? null : snapY);

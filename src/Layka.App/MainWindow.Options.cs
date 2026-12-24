@@ -34,6 +34,7 @@ public sealed partial class MainWindow
     private Action? refreshTransformFields;
     private ObjectGeometry? moveCoordinates;
     private bool constrainObjectSize = true;
+    private bool transformTogether;
     private bool transformRefreshPending;
     private sealed class OptionsTarget(Guid? layerId)
     {
@@ -1534,7 +1535,7 @@ public sealed partial class MainWindow
                 if (updating || live == null || session is not { } editor) return;
                 if (!independent && SupportsMixedGeometry(editor))
                 {
-                    editor.SetSelectedControlFrames(frame => set(frame, v));
+                    editor.SetSelectedControlFrames(frame => set(frame, v), transformTogether);
                     return;
                 }
                 var transform = set(editor.EditingControlTransform(live), v);
@@ -1626,6 +1627,17 @@ public sealed partial class MainWindow
             updating = true;
             if (session != null && SupportsMixedGeometry(session))
             {
+                if (transformTogether)
+                {
+                    var bounds = session.SelectionControlFrame();
+                    x.Value = (decimal)bounds.X; y.Value = (decimal)bounds.Y;
+                    w.Value = (decimal)bounds.Width; h.Value = (decimal)bounds.Height;
+                    angle.Value = 0;
+                    Locale.Tip(angle, "Rotate selection by this angle");
+                    updating = false;
+                    return;
+                }
+                Locale.Tip(angle, "Rotation (degrees)");
                 var frames = session.SelectedRoots().Select(l => l.ControlTransform).ToArray();
                 decimal? Common(Func<LayerTransform, double> get) =>
                     frames.All(t => Math.Abs(get(t) - get(frames[0])) < .0001) ? (decimal)get(frames[0]) : null;

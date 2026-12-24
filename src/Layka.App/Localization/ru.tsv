@@ -3598,6 +3598,9 @@ Drag the shadow point on the canvas	Точку тени можно двигат�
 Maximize Panel	Развернуть на всю колонку
 Restore Panels	Вернуть панели
 Position and size	Положение и размер
+Transform together	Трансформировать вместе
+Use the bounds of the selection. Rotation turns all objects by the entered angle around their shared center.	Поля задают положение и размер общей рамки. Поворот меняет угол всех объектов вокруг общего центра на указанную величину.
+Rotate selection by this angle	Повернуть выделение на указанный угол
 Paint on a shape	Рисование на фигуре
 Create layer above	Создать слой сверху
 Back to layer	Вернуться к слою
@@ -3718,6 +3721,7 @@ Fill styles	Стили заливки
 Stroke styles	Стили обводки
 Remove artboard background	Убрать фон монтажной области
 Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
+Drag outside an artboard to draw · Drag inside to move · Shift locks direction or proportions · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · Shift фиксирует направление или пропорции · С Alt для копирования
 Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
 Combine Shapes	Объединение контуров
 Vector Mask	Векторная маска

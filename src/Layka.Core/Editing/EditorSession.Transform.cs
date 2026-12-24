@@ -10,7 +10,7 @@ public enum TransformHandle { None, Move, TopLeft, Top, TopRight, Right, BottomR
 /// An interactive move/scale/rotate of the selected layers. Every change is computed from the transforms captured
 /// when the drag started, so rounding never accumulates.
 /// </summary>
-public sealed class TransformEdit
+public sealed partial class TransformEdit
 {
     private readonly EditorSession session;
     private readonly List<(Layer Layer, LayerTransform Start)> layers;
@@ -194,6 +194,12 @@ public sealed class TransformEdit
         var movesRight = handle is TransformHandle.TopRight or TransformHandle.Right or TransformHandle.BottomRight;
         var movesTop = handle is TransformHandle.TopLeft or TransformHandle.Top or TransformHandle.TopRight;
         var movesBottom = handle is TransformHandle.BottomLeft or TransformHandle.Bottom or TransformHandle.BottomRight;
+        if (pointerStart is { } press)
+        {
+            // A handle has a hit area. Preserve where inside it the press landed.
+            var delta = unrotate.MapVector(point - press);
+            p = new((movesLeft ? left : right) + delta.X, (movesTop ? top : bottom) + delta.Y);
+        }
         if (movesLeft) left = p.X;
         if (movesRight) right = p.X;
         if (movesTop) top = p.Y;
@@ -379,7 +385,7 @@ public sealed class TransformEdit
         SKPoint ray, SKMatrix rotation, float tolerance, bool free, bool horizontal, bool vertical)
     {
         var freeCorner = free && horizontal && vertical;
-        var (snapped, x, y) = session.SnapLayoutPoint(grip, tolerance, freeCorner ? null : ray);
+        var (snapped, x, y) = SnapHandle(grip, tolerance, freeCorner ? null : ray);
         if (!session.View.SnapToDocumentBounds || maskTarget != null || hasFrameOverride) return (snapped, x, y);
         var (canvasPoint, canvasX, canvasY) = SnapResizeToCanvas(corners, anchor, grip, ray, rotation, tolerance, free, horizontal, vertical);
         if (freeCorner)
@@ -511,46 +517,39 @@ public sealed class TransformEdit
         // A negative width or height means the frame was dragged through itself: a flip.
         bool flipX = Frame.Width < 0, flipY = Frame.Height < 0;
         var frame = Frame.Standardized;
-        if (layers.Count == 1)
+        if (hasFrameOverride && layers.Count == 1)
         {
             var (layer, start) = layers[0];
-            if (hasFrameOverride)
-            {
-                var original = new LayerTransform { X = StartFrame.Left, Y = StartFrame.Top, Width = StartFrame.Width, Height = StartFrame.Height, Rotation = StartRotation }.Matrix(1, 1);
-                var next = new LayerTransform { X = frame.Left, Y = frame.Top, Width = frame.Width, Height = frame.Height, Rotation = Rotation, FlipHorizontal = flipX, FlipVertical = flipY }.Matrix(1, 1);
-                if (Frame == StartFrame && Rotation == StartRotation) layer.Transform = start;
-                else if (original.TryInvert(out var inverse))
-                    layer.Transform = LayerTransform.FromMatrix(start.Matrix(layer.Pixels!.Width, layer.Pixels.Height).PostConcat(inverse.PostConcat(next)), layer.Pixels.Width, layer.Pixels.Height);
-                return;
-            }
-            layer.Transform = MapControlFrame(start, StartFrame, StartRotation, frame, Rotation, flipX, flipY);
+            var original = new LayerTransform { X = StartFrame.Left, Y = StartFrame.Top, Width = StartFrame.Width, Height = StartFrame.Height, Rotation = StartRotation }.Matrix(1, 1);
+            var next = new LayerTransform { X = frame.Left, Y = frame.Top, Width = frame.Width, Height = frame.Height, Rotation = Rotation, FlipHorizontal = flipX, FlipVertical = flipY }.Matrix(1, 1);
+            if (Frame == StartFrame && Rotation == StartRotation) layer.Transform = start;
+            else if (original.TryInvert(out var inverse))
+                layer.Transform = LayerTransform.FromMatrix(start.Matrix(layer.Pixels!.Width, layer.Pixels.Height).PostConcat(inverse.PostConcat(next)), layer.Pixels.Width, layer.Pixels.Height);
             return;
         }
-        double sx = frame.Width / Math.Max(1e-6, StartFrame.Width), sy = frame.Height / Math.Max(1e-6, StartFrame.Height);
-        var delta = Rotation - StartRotation;
-        var spin = SKMatrix.CreateRotationDegrees((float)delta, frame.MidX, frame.MidY);
         foreach (var (layer, start) in layers)
-        {
-            // Each layer's center follows the group frame; its own box scales and turns with it.
-            var c = start.Center;
-            var nx = (flipX ? StartFrame.Right - c.X : c.X - StartFrame.Left) * sx + frame.Left;
-            var ny = (flipY ? StartFrame.Bottom - c.Y : c.Y - StartFrame.Top) * sy + frame.Top;
-            var center = spin.MapPoint((float)nx, (float)ny);
-            double w = start.Width * sx, h = start.Height * sy;
-            layer.Transform = start with
-            {
-                X = center.X - w / 2, Y = center.Y - h / 2, Width = w, Height = h, Rotation = Normalize(start.Rotation * (flipX ^ flipY ? -1 : 1) + delta),
-                FlipHorizontal = start.FlipHorizontal ^ flipX, FlipVertical = start.FlipVertical ^ flipY,
-                Distort = start.Distort == null ? null : ScaleDistort(start.Distort, sx, sy)
-            };
-        }
+            layer.Transform = MapControlFrame(start, StartFrame, StartRotation, frame, Rotation, flipX, flipY);
     }
 
     /// <summary>Maps a content frame without changing, cropping or resampling its padded source bitmap or mask.</summary>
     internal static LayerTransform MapControlFrame(LayerTransform start, SKRect original, double originalRotation, SKRect frame, double rotation, bool flipX = false, bool flipY = false)
     {
         if (frame == original && rotation == originalRotation && !flipX && !flipY) return start;
+        if (rotation == originalRotation && !flipX && !flipY && frame.Size == original.Size)
+            return start.Translated(frame.Left - original.Left, frame.Top - original.Top);
         double sx = frame.Width / Math.Max(1e-6, original.Width), sy = frame.Height / Math.Max(1e-6, original.Height);
+        var relative = start.Rotation - originalRotation;
+        if (relative != 0 && Math.Abs(sx - sy) > 1e-6)
+        {
+            // An anisotropic scale in the selection's axes shears rotated children.
+            // Compose in document space, including any pre-existing perspective.
+            var change = SKMatrix.CreateRotationDegrees((float)-originalRotation, original.MidX, original.MidY)
+                .PostConcat(SKMatrix.CreateTranslation(-original.MidX, -original.MidY))
+                .PostConcat(SKMatrix.CreateScale((float)(flipX ? -sx : sx), (float)(flipY ? -sy : sy)))
+                .PostConcat(SKMatrix.CreateTranslation(frame.MidX, frame.MidY))
+                .PostConcat(SKMatrix.CreateRotationDegrees((float)rotation, frame.MidX, frame.MidY));
+            return LayerTransform.FromMatrix(start.Matrix(1, 1).PostConcat(change), 1, 1);
+        }
         var local = SKMatrix.CreateRotationDegrees((float)-originalRotation, original.MidX, original.MidY).MapPoint(start.Center);
         var x = (flipX ? original.Right - local.X : local.X - original.Left) * sx + frame.Left;
         var y = (flipY ? original.Bottom - local.Y : local.Y - original.Top) * sy + frame.Top;
@@ -558,7 +557,8 @@ public sealed class TransformEdit
         return start with
         {
             X = center.X - start.Width * sx / 2, Y = center.Y - start.Height * sy / 2,
-            Width = start.Width * sx, Height = start.Height * sy, Rotation = rotation,
+            Width = start.Width * sx, Height = start.Height * sy,
+            Rotation = relative == 0 ? rotation : Normalize(rotation + (flipX ^ flipY ? -relative : relative)),
             FlipHorizontal = start.FlipHorizontal ^ flipX, FlipVertical = start.FlipVertical ^ flipY,
             Distort = start.Distort == null ? null : ScaleDistort(start.Distort, sx, sy, flipX, flipY)
         };
@@ -591,10 +591,11 @@ public sealed class TransformEdit
 
     /// <summary>In perspective mode the other end of the dragged edge moves by the opposite offset.</summary>
     public (float? SnapX, float? SnapY) DistortCorner(int corner, SKPoint point, bool perspective, float snapTolerance,
-        bool keepConvex = false)
+        bool keepConvex = false, SKPoint? pointerStart = null)
     {
         if (layers.Count != 1 || session.Transform != this) return default;
         var original = DistortionStartCorners();
+        if (pointerStart is { } press) point = original[corner] + (point - press);
         var target = (SKPoint[])original.Clone();
         (float? SnapX, float? SnapY) guides;
         if (perspective)
@@ -608,7 +609,7 @@ public sealed class TransformEdit
             var opposite = corner ^ (alongWidth ? 1 : 3);
             var edge = alongWidth ? across : down;
             var offset = alongWidth ? acrossOffset : downOffset;
-            var (snapped, x, y) = session.SnapLayoutPoint(start + offset, snapTolerance, edge);
+            var (snapped, x, y) = SnapHandle(start + offset, snapTolerance, edge);
             var length = edge.Length;
             if (length > 0)
             {
@@ -623,7 +624,7 @@ public sealed class TransformEdit
         }
         else
         {
-            var (snapped, x, y) = session.SnapLayoutPoint(point, snapTolerance);
+            var (snapped, x, y) = SnapHandle(point, snapTolerance);
             target[corner] = snapped;
             guides = (x, y);
         }
@@ -645,7 +646,7 @@ public sealed class TransformEdit
         var edge = original[second] - original[first];
         var midpoint = original[first] + new SKPoint(edge.X / 2, edge.Y / 2);
         if (skew) offset = ProjectOnto(offset, edge);
-        var (snapped, x, y) = session.SnapLayoutPoint(midpoint + offset, snapTolerance, skew ? edge : null);
+        var (snapped, x, y) = SnapHandle(midpoint + offset, snapTolerance, skew ? edge : null);
         var target = (SKPoint[])original.Clone();
         offset = snapped - midpoint;
         target[first] += offset;
@@ -836,19 +837,25 @@ public sealed partial class EditorSession
         if (EndChannelTransform(keep: true)) return;
         if (Transform == null) return;
         var changed = Transform.HasChanges;
-        if (!Transform.IsMovingAutoLayout)
+        if (changed && !Transform.IsMovingAutoLayout)
         {
             foreach (var layer in Transform.Layers)
             {
+                var placement = layer.Transform;
                 // Live shapes are redrawn at their new size instead of being stretched.
                 if (layer.Text != null && layer.Pixels != null) RescaleText(layer);
                 if (layer.Shape != null && layer.Pixels != null)
                 {
                     int w = Math.Max(1, (int)Math.Round(layer.Transform.Width)), h = Math.Max(1, (int)Math.Round(layer.Transform.Height));
-                    if (w != layer.Pixels.Width || h != layer.Pixels.Height) ReplaceLivePixels(layer, RenderWorkingShape(layer.Shape, w, h));
+                    if ((w != layer.Pixels.Width || h != layer.Pixels.Height) &&
+                        DocumentLimits.FitsSurface(w, h, layer.Pixels.BytesPerPixel))
+                        ReplaceLivePixels(layer, RenderWorkingShape(layer.Shape, w, h));
                 }
+                // A live cache may round to whole pixels or reflow its text. Keep
+                // the exact shared transform so the selection doesn't jump on release.
+                if (Transform.Layers.Count > 1) layer.Transform = placement;
             }
-            if (changed && !IsEditingMask && !IsEditingChannel)
+            if (!IsEditingMask && !IsEditingChannel)
                 ReflowAfterTransform(Transform.Layers, PendingCanvas);
         }
         Transform.ReleaseMoveBackdrop();
@@ -913,20 +920,40 @@ public sealed partial class EditorSession
             SKRect.Create((float)control.X, (float)control.Y, (float)control.Width, (float)control.Height), control.Rotation);
     }
 
-    // Mixed fields operate per selected root. Use the transform transaction so text,
-    // vector rasterizations, linked masks and layout reflow follow the canvas path.
-    public void SetSelectedControlFrames(Func<LayerTransform, LayerTransform> change)
+    // Independent objects have no stored parent angle. Use their current document
+    // bounds as the frame and interpret a rotation as a delta around its center.
+    public LayerTransform SelectionControlFrame()
+    {
+        var bounds = SKRect.Empty;
+        foreach (var layer in SelectedRoots())
+            bounds = bounds.IsEmpty ? layer.ControlBounds : SKRect.Union(bounds, layer.ControlBounds);
+        return new() { X = bounds.Left, Y = bounds.Top, Width = bounds.Width, Height = bounds.Height };
+    }
+
+    // Both inspector modes use the canvas transaction for masks, live content and undo.
+    public void SetSelectedControlFrames(Func<LayerTransform, LayerTransform> change, bool together = false)
     {
         if (IsInteracting || IsEditingMask || IsEditingChannel || IsEditingText) return;
         var roots = SelectedRoots();
         if (roots.Count < 2 || roots.Any(l => l.Pixels == null || l.IsGroup || l.IsAdjustment ||
             l.PlacedGradient != null || PositionLocked(l))) return;
-        var edits = roots.Select(l => (Layer: l, Next: MapInspectorFrame(l, change(l.ControlTransform)))).ToArray();
-        if (edits.All(e => TransformEdit.Same(e.Layer.Transform, e.Next))) return;
-        if (BeginTransform(InspectorEditName) == null) return;
+        var frame = together ? SelectionControlFrame() : null;
+        var next = frame == null ? null : change(frame);
+        if (next != null && (next == frame || next.Width <= 0 || next.Height <= 0 ||
+            !double.IsFinite(next.X + next.Y + next.Width + next.Height + next.Rotation))) return;
+        var individual = together ? null : roots.Select(l => (Layer: l, Next: MapInspectorFrame(l, change(l.ControlTransform)))).ToArray();
+        if (individual != null && individual.All(e => TransformEdit.Same(e.Layer.Transform, e.Next))) return;
+        if (BeginTransform(InspectorEditName) is not { } edit) return;
         try
         {
-            foreach (var (layer, next) in edits) layer.Transform = next;
+            if (frame == null || next == null)
+            {
+                foreach (var (layer, placement) in individual!) layer.Transform = placement;
+            }
+            else if (next.Width == frame.Width && next.Height == frame.Height && next.Rotation == 0)
+                edit.MoveBy((float)(next.X - frame.X), (float)(next.Y - frame.Y));
+            else
+                edit.Set(SKRect.Create((float)next.X, (float)next.Y, (float)next.Width, (float)next.Height), next.Rotation);
             CommitTransform();
         }
         catch

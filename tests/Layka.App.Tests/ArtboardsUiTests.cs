@@ -153,6 +153,33 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
     }
 
     [AvaloniaFact]
+    public async Task Shift_on_artboard_edge_preserves_the_opposite_midpoint_and_ratio()
+    {
+        var session = Setup(0, false);
+        var window = new MainWindow { Width = 1300, Height = 870 };
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.Artboard);
+            window.Canvas.FitAllArtboards();
+            await Settle(window.Canvas);
+            var original = session.ActiveArtboard!.Bounds;
+            Point At(float x) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, 70)), window)!.Value;
+            window.MouseDown(At(original.Right), MouseButton.Left);
+            window.MouseMove(At(original.Right / 2f), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(At(original.Right / 2f), MouseButton.Left, RawInputModifiers.Shift);
+            Pump();
+            var bounds = session.ActiveArtboard!.Bounds;
+            Assert.Equal(original.Width / 2, bounds.Width);
+            Assert.Equal(original.Height / 2, bounds.Height);
+            Assert.Equal(original.MidY, bounds.MidY);
+            Assert.Equal(original.Left, bounds.Left);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Crop_and_artboard_share_the_tool_slot_across_conversion_undo_and_tabs()
     {
         var app = (App)Application.Current!;
