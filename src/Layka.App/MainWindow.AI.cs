@@ -285,10 +285,10 @@ public sealed partial class MainWindow
         RefreshToolbarAi();
         aiTaskMenuButton.IsVisible = session != null && !ToolbarAiMode;
         shownConnection = aiTasks.ConnectionState;
-        var variants = session?.AiVariantGroup;
+        var variantGroup = session?.AiVariantGroup;
         if (aiVariantStrip.Children.Count != 0) aiVariantStrip.Children.Clear();
-        aiVariantStrip.IsVisible = variants != null && !editorInToolbar;
-        aiFloatingVariants.IsVisible = variants != null && (DockEditorVisible || ShowSelectionPanel && !settings.AiFloatingCollapsed);
+        aiVariantStrip.IsVisible = variantGroup != null && !editorInToolbar;
+        aiFloatingVariants.IsVisible = variantGroup != null && (DockEditorVisible || ShowSelectionPanel && !settings.AiFloatingCollapsed);
         if (aiFloatingVariants.IsVisible && aiFloatingVariants.Content == null)
         {
             aiActionHost.Children.Remove(aiVariantStrip);
@@ -299,14 +299,18 @@ public sealed partial class MainWindow
             aiFloatingVariants.Content = null;
             aiActionHost.Children.Add(aiVariantStrip);
         }
-        if (variants != null && session != null && !editorInToolbar)
+        if (variantGroup != null && session is { } owner && !editorInToolbar)
         {
             if (!Equals(variantDisplay, DisplayProfile)) { variantPreviews.Clear(); variantDisplay = DisplayProfile; }
-            for (var i = 0; i < variants.Children.Count; i++)
+            var variants = variantGroup.AiVariants();
+            for (var i = 0; i < variants.Count; i++)
             {
-                var index = i;
-                var button = Ui.TextButton((i + 1).ToString(), () => session?.SelectAiVariant(variants, index), accent: variants.Children[i].Visible);
-                if (variants.Children[i].Pixels is { } pixels)
+                var variant = variants[i];
+                var button = Ui.TextButton((i + 1).ToString(), () =>
+                {
+                    if (session == owner && owner.AiVariantGroup == variantGroup) owner.SelectAiVariant(variantGroup, variant.Id);
+                }, accent: variant.Visible);
+                if (variant.Pixels is { } pixels)
                     button.Content = new Image { Source = variantPreviews.GetValue(pixels, p => Ui.ToAvaloniaBitmap(p, 54, DisplayProfile)),
                         Width = 30, Height = 22, Stretch = Stretch.Uniform };
                 Locale.Tip(button, $"Variant {i + 1}");
@@ -315,7 +319,7 @@ public sealed partial class MainWindow
                 button.MinWidth = 28; button.IsEnabled = aiTasks.OperationFor(session)?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
                 aiVariantStrip.Children.Add(button);
             }
-            aiVariantStrip.Children.Add(CompareVariants(session, variants.Id));
+            aiVariantStrip.Children.Add(CompareVariants(owner, variantGroup.Id));
         }
 
         RefreshAiProgress();

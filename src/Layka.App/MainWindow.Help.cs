@@ -229,7 +229,7 @@ public sealed partial class MainWindow
         if (canvas.ExpansionMode) { yield return ("expand", GuideControl("ApplyCrop")); yield break; }
         if (editor.AiVariantGroup is { } group)
         {
-            if (group.Children.Count > 1) yield return ("variants", GuideControl("AiVariant1"));
+            if (group.AiVariants().Count > 1) yield return ("variants", GuideControl("AiVariant1"));
             yield return ("compare", GuideControl("CompareAiVariants"));
         }
         if (editor.Tool == Tool.PromptRegion || editor.Document.PromptRegions.Count > 0)

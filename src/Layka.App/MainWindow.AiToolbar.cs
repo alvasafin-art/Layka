@@ -610,11 +610,12 @@ public sealed partial class MainWindow
     {
         aiResultBar.IsVisible = aiPropertyResults.IsVisible = false;
         aiResultBar.Child = aiPropertyResults.Child = null;
-        if (session?.AiVariantGroup is not { } group || group.Children.Count == 0) return;
+        if (session?.AiVariantGroup is not { } group) return;
+        var variants = group.AiVariants();
         var state = ToolbarState;
         if (!inspector && (!aiToolsOpen || state.Prompt || state.HideResults && state.Group == group.Id)) return;
-        var selected = Math.Max(0, group.Children.FindIndex(layer => layer.Visible));
-        var count = group.Children.Count;
+        var selected = Math.Max(0, variants.FindIndex(layer => layer.Visible));
+        var count = variants.Count;
         if (state.Group != group.Id) { state.Group = group.Id; state.First = 0; }
         state.First = Math.Clamp(state.First, 0, Math.Max(0, count - 3));
         if (selected < state.First || selected >= state.First + 3) state.First = Math.Clamp(selected - 1, 0, Math.Max(0, count - 3));
@@ -624,7 +625,7 @@ public sealed partial class MainWindow
         void Select(int index)
         {
             if (session?.AiVariantGroup != group || ToolbarBusy) return;
-            session.SelectAiVariant(group, index);
+            session.SelectAiVariant(group, variants[index].Id);
         }
         if (count > 3)
         {
@@ -640,7 +641,7 @@ public sealed partial class MainWindow
             var index = i;
             var button = Ui.TextButton((index + 1).ToString(), () => Select(index));
             button.Name = "AiVariant" + index;
-            if (group.Children[i].Pixels is { } pixels)
+            if (variants[i].Pixels is { } pixels)
                 button.Content = new Border
                 {
                     ClipToBounds = true, CornerRadius = new CornerRadius(5),

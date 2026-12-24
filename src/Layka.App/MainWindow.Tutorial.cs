@@ -291,7 +291,7 @@ public sealed partial class MainWindow
             "02в" => run.Aligned && boxes.Count == 2 && boxes.Select((r, i) => r.Enabled && r.Prompt == LessonEdits.Boxes[i].Prompt
                 && run.Matches(r.Bounds, LessonEdits.Boxes[i].Bounds)).All(match => match) && editor.Selection == null,
             "08" => run.MaskMatches(LessonEdits.Hiker),
-            "expand" => editor.Document.Layers.Any(l => l.Visible && l.Tags.Contains("ai-variants")) && canvas.CropRect == (SKRect)LessonEdits.Expansion && editor.Selection == null,
+            "expand" => editor.Document.Layers.Any(l => l.Visible && l.HasAiVariants) && canvas.CropRect == (SKRect)LessonEdits.Expansion && editor.Selection == null,
             "09" => references?.SingleOrDefault()?.Key == run.Reference && editor.Selection == null,
             "10" => run.Selected("Кружка") && editor.Selection == null && editor.Document.Layers.Count == 2,
             _ => false
@@ -355,9 +355,10 @@ public sealed partial class MainWindow
         var depth = VisibleDepthEdit;
         var print = VisibleMockup?.Draft.Current;
         var regions = doc.PromptRegions;
-        bool applied = editor.AiVariantGroup != null;
+        var variants = editor.AiVariantGroup?.AiVariants();
+        bool applied = variants is { Count: > 0 };
         bool prompt = (ToolbarAiMode ? ToolbarState.Prompt : DockEditorVisible) && EditorTask == LessonEdits.TaskFor(run.Operation);
-        if (editor.AiVariantGroup is { Children.Count: > 1 } variants && variants.Children.Skip(1).Any(l => l.Visible)) run.Switched = true;
+        if (variants?.Skip(1).Any(l => l.Visible) == true) run.Switched = true;
         if (run.Id == "10" && run.Step == 2 && run.Shadow?.Visible == false) run.Hidden = true;
         if (run.Id == "03" && run.Step == 4 && depth == null && run.Effect(SceneDepthKind.Fog)?.Visible == false) run.Hidden = true;
         if (run.Id == "04" && run.Step == 3 && print != null && print.SurfaceTexture != run.Print?.SurfaceTexture) run.SawTexture = true;
@@ -377,14 +378,14 @@ public sealed partial class MainWindow
             ("02а", 0) => run.MaskMatches(LessonEdits.Vase),
             ("02а", 1) => prompt || applied,
             ("02а", 2) => VariantsChoice() != null || applied,
-            ("02а", 3) => editor.AiVariantGroup?.Children.Count == 2,
+            ("02а", 3) => variants?.Count == 2,
             ("02а", 4) => run.Switched && run.Compared,
             ("02б", 0) => prompt && editor.Selection == null || applied,
             ("02б", 1) => run.Aligned,
             ("02б", 2) or ("02в", 3) or ("09", 2) => applied,
             ("02в", 4) => !canvas.ShowPromptRegions || regions.Count == 0,
-            ("02в", 5) => run.Switched && editor.AiVariantGroup?.Children[0].Visible == true,
-            ("02б", 3) => canvas.Zoom > run.Zoom && run.Switched && editor.AiVariantGroup?.Children[0].Visible == true,
+            ("02в", 5) => run.Switched && variants?.FirstOrDefault()?.Visible == true,
+            ("02б", 3) => canvas.Zoom > run.Zoom && run.Switched && variants?.FirstOrDefault()?.Visible == true,
             ("02в", 0) => editor.Tool == Tool.PromptRegion || regions.Count > 0,
             ("02в", 1) => Box(0),
             ("02в", 2) => Box(0) && Box(1),
@@ -417,7 +418,7 @@ public sealed partial class MainWindow
             ("07", 1) => LessonSession.Find(editor, out var lesson) && lesson.CutoutApplied(editor),
             ("08", 0) => run.MaskMatches(LessonEdits.Hiker),
             ("08", 1) => applied && run.Compared,
-            ("08", 2) => editor.Selection == null && doc.Layers.Any(l => l.Visible && l.Tags.Contains("ai-variants")) &&
+            ("08", 2) => editor.Selection == null && doc.Layers.Any(l => l.Visible && l.HasAiVariants) &&
                 canvas.CropRect == (SKRect)LessonEdits.Expansion,
             ("08", 3) => doc.Width == LessonEdits.Expansion.Width && doc.Height == LessonEdits.Expansion.Height,
             ("09", 0) => prompt || applied,
