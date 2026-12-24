@@ -261,6 +261,9 @@ public sealed partial class MainWindow
     private Action? syncShapeColors;
     private Button? showProperties;
 
+    internal StackPanel ToolActions => toolActions;
+    internal Button? ShowPropertiesAction => showProperties;
+
     private void RefreshPropertiesAccess()
     {
         if (showProperties == null) return;
@@ -268,6 +271,28 @@ public sealed partial class MainWindow
         showProperties.IsVisible = !dock.Presents(properties) || properties.TemporarilyCollapsed;
         toolActions.IsVisible = toolActions.Children.Any(c => c.IsVisible);
     }
+
+    /// <summary>
+    /// Places the navigation and save actions of an open Smart Object contents tab at the right end of the options bar.
+    /// A modal tool or workspace keeps the right group for its own Cancel/Apply pair (Free Transform, Warp, Crop, open
+    /// Type editing and the scene workspaces), so the bar never shows two accent buttons. Properties keeps its usual
+    /// trailing place.
+    /// </summary>
+    private void AddEmbeddedContentActions(EditorSession s)
+    {
+        if (showProperties == null || HasModalToolActions(s) || !embeddedTabs.TryGetValue(s, out var embedded)) return;
+        var saveLabel = embedded.Source.Link != null ? "Save source ↗" : "Save contents ↗";
+        var back = Flat("Back to parent", () => SetSession(embedded.Parent));
+        back.Name = "BackToParent";
+        var save = Ui.TextButton(saveLabel, () => _ = Save(s, false), accent: true);
+        save.Name = "SaveSmartObjectContents";
+        var index = toolActions.Children.IndexOf(showProperties);
+        toolActions.Children.InsertRange(index < 0 ? toolActions.Children.Count : index, [back, save]);
+    }
+
+    /// <summary>The right-side actions a tool or scene workspace registers itself, mirroring the branches that add them.</summary>
+    private bool HasModalToolActions(EditorSession s) =>
+        !HasStandardOptions || s.WarpEdit != null || s.FreeTransform != null || s.IsEditingText || s.Tool == Tool.Crop;
 
     private void BuildCutoutActions()
     {
@@ -351,6 +376,8 @@ public sealed partial class MainWindow
                     Child = item, Padding = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center
                 });
             }
+            AddEmbeddedContentActions(s);
+            RefreshPropertiesAccess();
             InstallToolOptions(wrap);
             return;
         }
@@ -370,11 +397,6 @@ public sealed partial class MainWindow
             label.Classes.Add("tool-title");
             Locale.Tip(label, Hint(s));
             return label;
-        }
-        if (embeddedTabs.TryGetValue(s, out var embedded))
-        {
-            Add(Ui.TextButton(embedded.Source.Link != null ? "Save source ↗" : "Save contents ↗", () => _ = Save(s, false), accent: true),
-                Ui.TextButton("Back to parent", () => SetSession(embedded.Parent)));
         }
         // A tool that comes in a group is picked from its rail button, so the bar only names the one in use.
         ComboBox StampMode()
@@ -679,6 +701,7 @@ public sealed partial class MainWindow
         showProperties = Flat("Properties", RevealPropertyPane);
         showProperties.Name = "ShowObjectProperties";
         toolActions.Children.Add(showProperties);
+        AddEmbeddedContentActions(s);
         RefreshPropertiesAccess();
         foreach (var group in new[] { row, inspector })
         {
