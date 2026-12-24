@@ -1567,7 +1567,9 @@ public sealed partial class MainWindow : StudioWindow
         zoomText.Text = zoom is not { } value ? "" : value >= 0.1 ? $"{value * 100:0.#}%" : $"{value * 100:0.##}%";
     }
 
-    private static string Hint(EditorSession s) => s.WarpEdit != null ? "Drag Warp nodes · Shift locks direction · Arrows nudge selected node · Ctrl+Z undoes a point · Enter applies · Esc cancels"
+    private static string Hint(EditorSession s) => s.FreeTransform != null && s.WarpEdit == null
+        ? "Drag the pivot to change the rotation center · Shift snaps rotation to 15° · Enter applies · Esc cancels"
+        : s.WarpEdit != null ? "Drag Warp nodes · Shift locks direction · Arrows nudge selected node · Ctrl+Z undoes a point · Enter applies · Esc cancels"
         : s.IsEditingAlphaChannel || s.IsEditingComponent
         ? (s.IsEditingAlphaChannel ? "Alpha channel · " : "RGB component · ") + (s.Tool == Tool.Move ? "Drag channel contents · Handles transform · A selection limits the edit · Alt-drag duplicates" : "White adds · Black removes · Gray sets partial intensity · Other channels stay unchanged")
         : s.Tool is Tool.Move or Tool.Artboard ? ToolHint(s) : ToolHint(s) + " · Ctrl-drag moves the layer";

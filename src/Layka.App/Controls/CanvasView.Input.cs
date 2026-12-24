@@ -370,6 +370,7 @@ public sealed partial class CanvasView
         if (depthDraft != null) { BeginDepthPointer(); e.Handled = true; return; }
         if (mockup != null) { BeginMockupPointer(e.KeyModifiers.HasFlag(KeyModifiers.Control)); e.Handled = true; return; }
         if (session.WarpEdit != null) { BeginWarpPoint(point.Position); e.Handled = true; return; }
+        if (BeginFreeTransformGesture(e.KeyModifiers)) { e.Handled = true; return; }
         if (e.KeyModifiers == KeyModifiers.None && BeginShadow(point.Position)) { e.Handled = true; return; }
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -801,7 +802,7 @@ public sealed partial class CanvasView
                 break;
             case Drag.Crop: DragCrop(shift, alt); break;
             case Drag.Transform:
-                ShowLibraryCopyCue(IsOverLibraryCopyTarget(position));
+                ShowLibraryCopyCue(session.FreeTransform == null && IsOverLibraryCopyTarget(position));
                 if (!libraryCopyOver) DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
                 break;
             case Drag.WarpNode: DragWarpPoint(shift); break;
@@ -1077,7 +1078,19 @@ public sealed partial class CanvasView
             case Drag.MovePixels: EndMovePixels(keep: moved); break;
             case Drag.Transform:
                 guides.Clear();
-                if (copyToLibrary)
+                if (session.FreeTransform != null)
+                {
+                    if (!draggingPivot)
+                    {
+                        // Pointer jitter inside the click threshold is not a gesture.
+                        if (!moved && session.Transform is { HasChanges: true } active)
+                            active.Set(active.StartFrame, active.StartRotation);
+                        session.EndTransformGesture();
+                    }
+                    draggingPivot = false;
+                    ToolStateChanged?.Invoke();
+                }
+                else if (copyToLibrary)
                 {
                     var source = session;
                     source.CancelTransform();
@@ -1506,7 +1519,11 @@ public sealed partial class CanvasView
         {
             var hit = ShowTransformControls && CurrentFrame() is { } frame
                 ? HitFrame(frame, position, allowRotate: true) : TransformHandle.None;
-            if (hit is not (TransformHandle.None or TransformHandle.Move))
+            if (session?.FreeTransform is { } free && Distance(position, ToScreen(free.Pivot)) <= 6)
+                type = StandardCursorType.Cross;
+            else if (session?.FreeTransform != null && (hit == TransformHandle.None || FreeMode == TransformMode.Rotate && hit != TransformHandle.Move))
+                type = TransformCursor(TransformHandle.Rotate);
+            else if (hit is not (TransformHandle.None or TransformHandle.Move))
                 type = TransformCursor(hit);
             else if (HitGuide(position) is { } guide)
                 type = guide.Axis == GuideAxis.Vertical ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth;
@@ -1622,7 +1639,7 @@ public sealed partial class CanvasView
         if (session == null) return;
         // Warp owns pointer picking and draws its own overlay. Picking a Move
         // target here would synchronously rasterize the material on release.
-        if (session.WarpEdit != null)
+        if (session.WarpEdit != null || session.FreeTransform != null)
         {
             if (moveHover != null) { moveHover = null; InvalidateCanvas(); }
             return;
@@ -1799,13 +1816,7 @@ public sealed partial class CanvasView
             handle = TransformHandle.Move;
         }
         else if (!onHandle) handle = TransformHandle.Move;
-        else if (control && handle is TransformHandle.TopLeft or TransformHandle.TopRight or TransformHandle.BottomRight or TransformHandle.BottomLeft)
-        {
-            // Ctrl at pointer-down selects distortion for this gesture.
-            distortCorner = handle switch { TransformHandle.TopLeft => 0, TransformHandle.TopRight => 1, TransformHandle.BottomRight => 2, _ => 3 };
-        }
-        else if (control && handle is TransformHandle.Top or TransformHandle.Right or TransformHandle.Bottom or TransformHandle.Left)
-            distortEdge = true;
+        else ConfigureDistortion(control);
         if (session.BeginTransform(handle == TransformHandle.Move ? "Move" : handle == TransformHandle.Rotate ? "Rotate"
             : distortCorner >= 0 || distortEdge ? "Distort" : "Scale", duplicate: handle == TransformHandle.Move && dragModifiers.HasFlag(KeyModifiers.Alt)) == null)
         {
@@ -1815,10 +1826,28 @@ public sealed partial class CanvasView
         drag = Drag.Transform;
     }
 
+    private void ConfigureDistortion(bool distort)
+    {
+        distortCorner = !distort ? -1 : handle switch
+        {
+            TransformHandle.TopLeft => 0, TransformHandle.TopRight => 1,
+            TransformHandle.BottomRight => 2, TransformHandle.BottomLeft => 3, _ => -1
+        };
+        distortEdge = distort && handle is TransformHandle.Top or TransformHandle.Right or TransformHandle.Bottom or TransformHandle.Left;
+    }
+
     private void DragTransform(bool shift, bool alt, bool control)
     {
         if (session?.Transform is not { } edit) return;
         guides.Clear();
+        var free = session.FreeTransform;
+        if (free != null && draggingPivot)
+        {
+            free.SetPivot(pivotStart + (currentDocument - pressDocument));
+            TransformPreviewChanged?.Invoke();
+            InvalidateCanvas();
+            return;
+        }
         switch (handle)
         {
             case TransformHandle.Move:
@@ -1836,26 +1865,28 @@ public sealed partial class CanvasView
                 edit.MoveBy(dx, dy);
                 break;
             case TransformHandle.Rotate:
-                edit.RotateTo(pressDocument, currentDocument, shift);
+                edit.RotateTo(pressDocument, currentDocument, shift, free?.Pivot);
                 break;
             default:
                 if (distortCorner >= 0)
                 {
-                    var (x, y) = edit.DistortCorner(distortCorner, currentDocument, perspective: shift && alt,
-                        pointerStart: pressDocument,
+                    var (x, y) = edit.DistortCorner(distortCorner, currentDocument, perspective: shift && alt || free != null && FreeMode == TransformMode.Perspective,
+                        pointerStart: pressDocument, skew: free != null && FreeMode == TransformMode.Skew,
                         snapTolerance: (float)(6 / UnitsPerPixel), keepConvex: true);
                     DrawSnapLines(x, y);
                 }
                 else if (distortEdge)
                 {
-                    var (x, y) = edit.DistortEdge(handle, currentDocument - pressDocument, skew: shift, fromCenter: alt,
+                    var (x, y) = edit.DistortEdge(handle, currentDocument - pressDocument, skew: shift || free != null && FreeMode == TransformMode.Skew, fromCenter: alt,
                         snapTolerance: (float)(6 / UnitsPerPixel), keepConvex: true);
                     DrawSnapLines(x, y);
                 }
                 else
                 {
-                    var (x, y) = edit.Resize(handle, currentDocument, free: shift, fromCenter: alt,
-                        snapTolerance: control ? 0 : (float)(6 / UnitsPerPixel), pointerStart: pressDocument);
+                    var linked = session.IsEditingChannel || session.IsEditingMask || ConstrainObjectSize;
+                    var (x, y) = edit.Resize(handle, currentDocument, free: linked == shift, fromCenter: alt,
+                        snapTolerance: control ? 0 : (float)(6 / UnitsPerPixel), pointerStart: pressDocument,
+                        pivot: free?.Anchor == 4 ? null : free?.Pivot);
                     DrawSnapLines(x, y);
                 }
                 break;
@@ -1907,6 +1938,7 @@ public sealed partial class CanvasView
             return true;
         }
         if (session == null) return false;
+        if (HandleFreeTransformKey(e)) return true;
         if (session.WarpEdit != null)
         {
             if (e.Key == Key.Escape) { FinishWarp(keep: false); return true; }

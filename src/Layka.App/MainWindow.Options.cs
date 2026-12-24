@@ -33,7 +33,7 @@ public sealed partial class MainWindow
     private static ShapeKind? InspectorShapeKind(ShapeStyle? style) => style?.IsRectangle() == true ? ShapeKind.Rectangle : style?.Kind;
     private Action? refreshTransformFields;
     private ObjectGeometry? moveCoordinates;
-    private bool constrainObjectSize = true;
+    private bool constrainObjectSize { get => canvas.ConstrainObjectSize; set => canvas.ConstrainObjectSize = value; }
     private bool transformTogether;
     private bool transformRefreshPending;
     private sealed class OptionsTarget(Guid? layerId)
@@ -50,7 +50,7 @@ public sealed partial class MainWindow
 
     private readonly record struct OptionsPresentation(Tool Tool, Guid? Board, LayerKind? Kind, ShapeKind? Shape,
         SceneDepthKind? Depth, bool HasPixels, bool IsLive, bool HasText, bool HasTextPath, bool HasGradient,
-        bool Warp, bool EditingText, bool LayerMask, bool Mask, bool Channel, bool Component, bool IndependentMask,
+        bool Warp, bool FreeTransform, bool EditingText, bool LayerMask, bool Mask, bool Channel, bool Component, bool IndependentMask,
         bool MoveDimensions, LayoutInspector Layout, LayoutDirection? ParentDirection, bool ImageFrame,
         bool ReplaceImage, bool SharedText, bool SharedShape, bool SharedShapeStroke, bool SharedShapeHasLine, bool SharedLocked,
         int SelectionCount, bool Locked, bool SmartObject, bool SmartMask, string? Alpha, RgbChannels Components,
@@ -83,7 +83,7 @@ public sealed partial class MainWindow
         return new(editor.Tool, editor.ActiveArtboard?.Id, layer?.Kind, InspectorShapeKind(layer?.Shape), layer?.SceneDepth?.Kind,
             HasPixels: layer?.Pixels != null, IsLive: layer?.IsLive == true, HasText: layer?.Text != null,
             HasTextPath: layer?.Text?.Path != null, HasGradient: layer?.PlacedGradient != null,
-            Warp: editor.WarpEdit != null, EditingText: editor.IsEditingText, LayerMask: editor.EditingMask && layer?.Mask != null,
+            Warp: editor.WarpEdit != null, FreeTransform: editor.FreeTransform != null, EditingText: editor.IsEditingText, LayerMask: editor.EditingMask && layer?.Mask != null,
             Mask: editor.IsEditingMask, Channel: editor.IsEditingChannel, Component: editor.IsEditingComponent,
             IndependentMask: editor.IndependentMaskTarget != null, MoveDimensions: CanShowMoveDimensions(editor), Layout: layout,
             ParentDirection: layout == LayoutInspector.Child && layer != null ? editor.AutoLayoutParent(layer)?.AutoLayout?.Direction : null,
@@ -109,7 +109,7 @@ public sealed partial class MainWindow
 
     private bool CanKeepToolOptions(OptionsPresentation old, OptionsPresentation next, bool layerChanged)
     {
-        if (!HasStandardOptions || old.Tool != next.Tool || old.Warp || next.Warp) return false;
+        if (!HasStandardOptions || old.Tool != next.Tool || old.Warp || next.Warp || old.FreeTransform != next.FreeTransform) return false;
         return next.Tool switch
         {
             Tool.Move => !old.Channel && !next.Channel && old.IndependentMask == next.IndependentMask &&
@@ -386,6 +386,11 @@ public sealed partial class MainWindow
         switch (s.Tool)
         {
             case Tool.Move:
+                if (s.FreeTransform != null)
+                {
+                    BuildFreeTransformBar(row, s);
+                    break;
+                }
                 if (s.WarpEdit is { } warp)
                 {
                     Add(Title("Warp"));

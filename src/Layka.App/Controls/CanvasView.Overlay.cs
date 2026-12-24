@@ -258,6 +258,8 @@ public sealed partial class CanvasView
         if ((tool == Tool.Move && ShowTransformControls || CanTransformShape() && !controlHover) && CurrentFrame() is { } frame)
         {
             var corners = frame.Select(p => view.MapPoint(p)).ToArray();
+            SKPoint? pivot = session.FreeTransform is { } free && session.Transform is { } activeEdit
+                ? view.MapPoint(free.PreviewPivot(activeEdit)) : null;
             steps.Add(canvas =>
             {
                 using var path = new SKPath();
@@ -269,6 +271,13 @@ public sealed partial class CanvasView
                 using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
                 canvas.DrawCircle(grip, 4, fill); canvas.DrawCircle(grip, 4, line);
                 DrawHandles(canvas, corners, hair);
+                if (pivot is { } p)
+                {
+                    canvas.DrawCircle(p, 5, fill);
+                    canvas.DrawCircle(p, 5, line);
+                    canvas.DrawLine(p.X - 8, p.Y, p.X + 8, p.Y, line);
+                    canvas.DrawLine(p.X, p.Y - 8, p.X, p.Y + 8, line);
+                }
             });
         }
 

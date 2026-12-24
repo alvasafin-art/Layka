@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.App.Dialogs;
+using Layka.App.Controls;
 using Layka.Editing;
 using Layka.Model;
 using Layka.Painting;
@@ -57,7 +58,7 @@ public sealed partial class MainWindow
             flyout = StrokeContext(current);
         else
         {
-            var transform = canvas.PreferTransformContext(point);
+            var transform = current.FreeTransform != null || canvas.PreferTransformContext(point);
             var target = transform || current.Selection != null || current.IsEditingMask || current.IsEditingChannel
                 ? current.ActiveLayer : canvas.ContextLayer(point);
             if (onCanvas && target != null && !current.Document.SelectedLayerIds.Contains(target.Id))
@@ -179,7 +180,16 @@ public sealed partial class MainWindow
 
         if (transform)
         {
-            yield return Item("Warp");
+            if (current.FreeTransform != null)
+            {
+                foreach (var mode in TransformModes(current))
+                {
+                    var choice = new MenuItem { Header = Locale.T(mode.ToString()) };
+                    choice.Click += (_, _) => { if (StillCurrent()) ChooseTransformMode(mode); };
+                    yield return choice;
+                }
+            }
+            else yield return Item("Warp");
             yield return new Separator();
             foreach (var id in new[] { "Rotate Layer 90° Clockwise", "Rotate Layer 90° Counterclockwise", "Rotate Layer 180°" })
                 yield return Item(id, enabled: CanTransform);

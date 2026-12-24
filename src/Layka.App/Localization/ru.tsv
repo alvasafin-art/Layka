@@ -1732,6 +1732,20 @@ Tracking	Трекинг
 Transform	Трансформация
 Transform Controls	Рамка трансформации
 Transform Layer	Трансформировать слой
+Transform Again	Повторить трансформацию
+Transform Again with Copy	Повторить трансформацию с копией
+Free Transform	Свободная трансформация
+Reset Layer Transform	Сбросить трансформацию слоя
+Skew	Наклон
+Distort	Искажение
+Scale styles	Масштабировать стили
+Pivot	Точка опоры
+Top center	Сверху по центру
+Bottom center	Снизу по центру
+Drag the pivot to change the rotation center · Shift snaps rotation to 15° · Enter applies · Esc cancels	Перетащите точку опоры для смены центра поворота · Shift — шаг 15° · Enter применяет · Esc отменяет
+Drag the pivot on the canvas or choose a point on the frame.	Перетащите точку опоры на холсте или выберите точку на рамке.
+Scale strokes, corners and effects of live shapes and text when applying.	При применении менять толщину обводок, радиусы углов и размеры эффектов фигур и текста.
+Choose transform mode	Режим трансформации
 Transform fields require a raster, shape or text layer. Use layer.moveBy(dx,dy) to move a group.	Поля трансформации работают с растровым, текстовым слоем или фигурой. Для группы используйте layer.moveBy(dx,dy).
 Transformed text cannot fit inside the canvas. Reduce its size or explicitly disable fitToCanvas.	Текст после трансформации не помещается на холсте. Уменьшите его размер или отключите fitToCanvas.
 Transparent	Прозрачный
@@ -3576,6 +3590,7 @@ Toggle painting on the mask	Переключить рисование на ма�
 Clear Channel	Очистить канал
 Clear Selection	Очистить выделение
 Undo Warp Change	Отменить изменение деформации
+Undo point	Отменить сдвиг узла
 Redo Warp Change	Повторить изменение деформации
 Select an editable layer or mask to fill.	Выберите доступный для редактирования слой или маску для заливки.
 Unlock pixels to add a mask.	Снимите блокировку пикселей, чтобы добавить маску.

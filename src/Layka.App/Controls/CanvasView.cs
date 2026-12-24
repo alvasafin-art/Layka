@@ -325,7 +325,8 @@ public sealed partial class CanvasView : Decorator
         brushPreparationRequested = false;
         if (moveGroupScope is { } group && !SelectionInsideMoveGroup(group)) moveGroupScope = null;
         moveHover = null;
-        if (transformSelection != null && session != null && !transformSelection.SetEquals(session.Document.SelectedLayerIds))
+        if (transformSelection != null && session != null && (session.FreeTransform == null ||
+            !transformSelection.SetEquals(session.Document.SelectedLayerIds)))
             transformSelection = null;
         if (session?.IsCompletingCanvasStroke == true) InvalidateCanvasPixels();
         else InvalidateCanvas();

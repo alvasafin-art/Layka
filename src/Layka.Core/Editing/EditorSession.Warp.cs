@@ -64,18 +64,32 @@ public sealed partial class EditorSession
 
     public WarpEdit BeginWarp(int columns = 3, int rows = 3)
     {
-        FinishInteraction();
+        if (FreeTransform == null) FinishInteraction();
+        else if (WarpEdit != null) return WarpEdit;
         if (!CanWarp) throw new InvalidOperationException("Select an unlocked image layer to warp.");
         var layer = ActiveLayer!;
         var mesh = WarpGridFor(layer, columns, rows);
-        ValidateWarp(layer, mesh, currentGrid: layer.Warp == null); var original = layer.Clone(); Begin("Warp");
+        ValidateWarp(layer, mesh, currentGrid: layer.Warp == null); var original = layer.Clone();
+        if (FreeTransform == null) Begin("Warp");
         try
         {
             if (layer.Warp == null) EmbedWarpCoverage(layer);
             ValidateWarp(layer, mesh);
             WarpEdit = new(this, layer, mesh, original); InvalidateAll(); LayersChanged?.Invoke(); return WarpEdit;
         }
-        catch { WarpEdit = null; if (transactionDepth > 0) WarpEdit.RestoreSource(layer, original); else Cancel(); throw; }
+        catch { WarpEdit = null; if (transactionDepth > 0 || FreeTransform != null) WarpEdit.RestoreSource(layer, original); else Cancel(); throw; }
+    }
+
+    public void LeaveTransformWarp()
+    {
+        if (FreeTransform is not { } free || WarpEdit is not { } edit) return;
+        WarpEdit = null;
+        edit.Layer.ReleaseWarpViewport();
+        if (edit.Mesh.IsIdentity) edit.Layer.Warp = null;
+        if (Equals(edit.Layer.Warp, edit.Original)) edit.RestoreSource();
+        else free.WarpChanged = true;
+        EndTransformGesture();
+        LayersChanged?.Invoke();
     }
 
     public static WarpMesh WarpGridFor(Layer layer, int columns = 3, int rows = 3)
@@ -90,6 +104,7 @@ public sealed partial class EditorSession
     public void CommitWarp()
     {
         if (WarpEdit is not { } edit) return;
+        if (FreeTransform != null) { CommitTransform(); return; }
         WarpEdit = null;
         var mesh = edit.Mesh;
         // The committed viewport uses the same immutable source and mesh. Keep its one bounded
@@ -109,6 +124,7 @@ public sealed partial class EditorSession
             try
             {
                 committedWarpFrame = (edit.FrameIdentity, edit.Layer.Id, mesh);
+                lastTransform = new(SKMatrix.Identity, edit.Layer.Transform.Center, false, new(edit.Original, edit.Layer.Warp));
                 Commit(); InvalidateAll(); LayersChanged?.Invoke();
             }
             catch { Cancel(); throw; }
@@ -118,6 +134,7 @@ public sealed partial class EditorSession
     public void CancelWarp()
     {
         if (WarpEdit is not { } edit) return;
+        if (FreeTransform != null) { CancelTransform(); return; }
         WarpEdit = null;
         committedWarpFrame = null;
         edit.Layer.ReleaseWarpViewport();

@@ -12,7 +12,12 @@ public sealed partial class MainWindow
 
     private bool CommitWarp(EditorSession target)
     {
-        try { target.CommitWarp(); return true; }
+        try
+        {
+            if (target.FreeTransform != null) target.CommitTransform();
+            else target.CommitWarp();
+            return true;
+        }
         catch (Exception error) { ShowProblem(error.Message); return false; }
     }
 }

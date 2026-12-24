@@ -275,7 +275,10 @@ public sealed partial class MainWindow
             Item("Edit Adjustment…", () => _ = EditAdjustmentLayer(session!.ActiveLayer!, false), enabled: () => session!.ActiveLayer?.IsAdjustment == true),
             Line(),
             Item("Upscale layer…", () => _ = UpscaleLocal(session!.ActiveLayer), enabled: () => session?.ActiveLayer is { } layer && session.CanUpscaleLayer(layer)),
-            Item("Transform Layer", () => { canvas.ShowTransformControls = true; SelectTool(Tool.Move); canvas.TargetTransformSelection(); }, Key.T, ctrl),
+            Item("Transform Layer", StartFreeTransform, Key.T, ctrl),
+            Item("Transform Again", () => session!.RepeatTransform(), Key.T, ctrl | shift, () => session?.CanRepeatTransform == true),
+            Item("Transform Again with Copy", () => session!.RepeatTransform(duplicate: true), Key.T, ctrl | alt | shift, () => session?.CanRepeatTransform == true),
+            Item("Reset Layer Transform", () => session!.ResetLayerTransform(), enabled: () => session?.CanResetLayerTransform == true),
             Item("Warp…", StartWarp, enabled: () => session!.CanWarp),
             Item("Edit 3D Model…", () => EditSceneModel(), enabled: () => CanOpenModel && session?.ActiveLayer?.SceneModel != null, viewOnly: true),
             Item("Change Viewpoint…", () => StartSceneCamera(), enabled: () => CanStartCamera, viewOnly: true),
@@ -587,6 +590,7 @@ public sealed partial class MainWindow
     {
         if (VisibleMockup is { } mock) return redo ? mock.Draft.CanRedo : mock.Draft.CanUndo;
         if (session?.WarpEdit != null) return canvas.CanUndoWarp(redo);
+        if (session?.FreeTransform != null) return !redo;
         return redo ? session?.CanRedo == true : session?.CanUndo == true;
     }
 
@@ -656,6 +660,7 @@ public sealed partial class MainWindow
             canvas.UndoWarpPoint(command.Title == "Redo");
             return;
         }
+        if (session?.FreeTransform != null && RunFreeTransformCommand(command.Id)) return;
         if (VisibleSceneModel != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the 3D model draft first.");

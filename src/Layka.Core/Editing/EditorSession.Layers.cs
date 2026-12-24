@@ -36,6 +36,7 @@ public sealed partial class EditorSession
 
     public void SelectLayer(Guid id, bool extend = false, bool range = false, IReadOnlyList<Guid>? rangeOrder = null)
     {
+        if (FreeTransform != null) CommitTransform();
         if (WarpEdit != null) CommitWarp();
         if (document.Find(id) == null) return;
         if (channelTransform != null) CommitTransform();
@@ -98,6 +99,7 @@ public sealed partial class EditorSession
     /// <summary>Clears the layer selection after a click on empty canvas space.</summary>
     public void ClearLayerSelection()
     {
+        if (FreeTransform != null) CommitTransform();
         if (WarpEdit != null) CommitWarp();
         if (channelTransform != null) CommitTransform();
         FinishText();
