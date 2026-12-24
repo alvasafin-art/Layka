@@ -33,12 +33,12 @@ public sealed partial class EditorSession
             if(results.Count==1) InsertAiOutput(task,results[0].Layers,group:true);
             else
             {
-                var folder=Layer.Group("AI "+task.DisplayName()+" Variants"); folder.Tags.Add("ai-variants");
+                var folder=Layer.Group("AI "+task.DisplayName()+" Variants");
                 document.InsertAboveActive(folder, height: 2); // Reserve the variant group and its output layers.
                 for(var index=0;index<results.Count;index++)
                 {
                     document.SetActive(folder.Id);
-                    var variant=Layer.Group("Variant "+(index+1)); variant.Visible=index==0; folder.Children.Add(variant);
+                    var variant=Layer.Group("Variant "+(index+1)); variant.Visible=index==0; folder.AddAiVariant(variant);
                     document.SetActive(variant.Id); InsertAiOutput(task,results[index].Layers);
                 }
                 document.SetActive(folder.Id);
@@ -136,9 +136,12 @@ public sealed partial class EditorSession
             if (atTop) document.SetActive(null);
             if (!atTop && variants && appendTo is { } id && AiVariantGroup is { } previous && previous.Id == id)
             {
-                foreach (var sibling in previous.Children) sibling.Visible = false;
-                for (int i = 0; i < layers.Count; i++) layers[i].Visible = i == 0;
-                previous.Children.AddRange(layers);
+                foreach (var sibling in previous.AiVariants()) sibling.Visible = false;
+                for (var i = 0; i < layers.Count; i++)
+                {
+                    layers[i].Visible = i == 0;
+                    previous.AddAiVariant(layers[i]);
+                }
                 previous.Visible = true;
                 document.SetActive(previous.Id);
                 return;
@@ -155,10 +158,13 @@ public sealed partial class EditorSession
                 folder.Tags.Add("ai-generated");
                 if (variants)
                 {
-                    folder.Tags.Add("ai-variants");
-                    for (var i = 0; i < layers.Count; i++) layers[i].Visible = i == 0;
+                    for (var i = 0; i < layers.Count; i++)
+                    {
+                        layers[i].Visible = i == 0;
+                        folder.AddAiVariant(layers[i]);
+                    }
                 }
-                folder.Children.AddRange(layers);
+                else folder.Children.AddRange(layers);
                 document.InsertAboveActive(folder);
             }
             else foreach (var layer in layers) document.InsertAboveActive(layer);
@@ -177,17 +183,26 @@ public sealed partial class EditorSession
     }
 
     public Layer? AiVariantGroup => ActiveLayer is { } active
-        ? active.Tags.Contains("ai-variants") ? active : document.ParentOf(active.Id) is { } parent && parent.Tags.Contains("ai-variants") ? parent : null
+        ? active.HasAiVariants ? active : document.ParentOf(active.Id) is { HasAiVariants: true } parent ? parent : null
         : null;
 
     public void SelectAiVariant(Layer group, int index)
     {
-        if (document.Find(group.Id) != group || !group.Tags.Contains("ai-variants") || index < 0 || index >= group.Children.Count)
+        var variants = group.AiVariants();
+        if (index < 0 || index >= variants.Count)
             throw new ArgumentException("Select a valid AI variant group.");
-        if (group.Children.Select((layer, i) => layer.Visible == (i == index)).All(value => value)) return;
+        SelectAiVariant(group, variants[index].Id);
+    }
+
+    public void SelectAiVariant(Layer group, Guid variantId)
+    {
+        var variants = group.AiVariants();
+        if (document.Find(group.Id) != group || !variants.Any(layer => layer.Id == variantId))
+            throw new ArgumentException("Select a valid AI variant group.");
+        if (variants.All(layer => layer.Visible == (layer.Id == variantId))) return;
         Apply("Choose AI Variant", () =>
         {
-            for (var i = 0; i < group.Children.Count; i++) group.Children[i].Visible = i == index;
+            foreach (var layer in variants) layer.Visible = layer.Id == variantId;
             document.SetActive(group.Id);
         }, group.Id);
         InvalidateAll(); LayersChanged?.Invoke();

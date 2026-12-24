@@ -514,6 +514,40 @@ public sealed partial class Layer
     public LayerColorLabel ColorLabel { get; set; }
     /// <summary>Optional normalized metadata for templates, automation and assistant layer lookup.</summary>
     public HashSet<string> Tags { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<Guid>? aiVariantIds;
+    public bool HasAiVariants => aiVariantIds is { Count: > 0 } && Children.Any(child => ContainsAiVariant(child.Id));
+
+    public bool ContainsAiVariant(Guid id) => aiVariantIds?.Contains(id) == true;
+
+    /// <summary>Registered result layers or groups, in stacking order.</summary>
+    public List<Layer> AiVariants() => aiVariantIds == null ? [] : Children.FindAll(child => ContainsAiVariant(child.Id));
+    internal Guid[]? SavedAiVariantIds() => aiVariantIds == null ? null : AiVariants().Select(child => child.Id).ToArray();
+
+    public void AddAiVariant(Layer variant)
+    {
+        if (!IsGroup) throw new InvalidOperationException("AI variants belong in a group.");
+        Children.Add(variant);
+        (aiVariantIds ??= []).Add(variant.Id);
+        Tags.Add("ai-variants");
+    }
+
+    internal void RestoreAiVariants(IEnumerable<Guid> ids)
+    {
+        aiVariantIds = ids.ToHashSet();
+        PruneAiVariants();
+    }
+
+    internal void PruneAiVariants()
+    {
+        if (aiVariantIds == null) return;
+        aiVariantIds.IntersectWith(Children.Select(child => child.Id));
+        if (aiVariantIds.Count == 0)
+        {
+            aiVariantIds = null;
+            Tags.Remove("ai-variants");
+        }
+    }
+
     public LayerKind Kind { get; init; }
     public bool Visible { get; set; } = true;
     public double Opacity { get; set; } = 1;
@@ -693,7 +727,12 @@ public sealed partial class Layer
             VectorMask = VectorMask, VectorMaskEnabled = VectorMaskEnabled, VectorMaskFollowsWarp = VectorMaskFollowsWarp
         };
         copy.Tags.UnionWith(Tags);
-        foreach (var child in Children) copy.Children.Add(child.Clone(newIds));
+        foreach (var child in Children)
+        {
+            var childCopy = child.Clone(newIds);
+            copy.Children.Add(childCopy);
+            if (ContainsAiVariant(child.Id)) (copy.aiVariantIds ??= []).Add(childCopy.Id);
+        }
         return copy;
     }
 

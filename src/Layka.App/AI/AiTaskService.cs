@@ -646,7 +646,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
     {
         // Document.Clone shares immutable committed pixels. The queued operation owns reference handles.
         var snapshot = new EditorSession(session.Document.Clone());
-        if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { } group && group.Tags.Contains("ai-variants"))
+        if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { HasAiVariants: true } group)
         {
             group.Visible = false;
             snapshot.Document.SetActive(request.VariantSourceLayer);
@@ -1020,12 +1020,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
             {
                 editor.Transaction("AI Background Variants", target =>
                 {
-                    var folder = Layer.Group("AI Background Variants"); folder.Tags.Add("ai-variants");
+                    var folder = Layer.Group("AI Background Variants");
                     target.Document.InsertAboveActive(folder);
                     for (var i = 0; i < images.Count; i++)
                     {
                         var variant = Layer.Group($"Background {i + 1}"); variant.Visible = i == 0;
-                        folder.Children.Add(variant); target.Document.SetActive(variant.Id);
+                        folder.AddAiVariant(variant); target.Document.SetActive(variant.Id);
                         Insert(editor, task, mode, [images[i]], targetBounds, inputs, outputIsComposited);
                     }
                     target.Document.SetActive(folder.Id);

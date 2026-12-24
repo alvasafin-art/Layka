@@ -346,8 +346,8 @@ public sealed partial class EditorSession
             layer.Visible = visible;
             if (changesLayout) ReflowLayoutParents(parent);
         }
-        var variantGroup = changesLayout ? null : layer.Tags.Contains("ai-variants") ? layer
-            : parent?.Tags.Contains("ai-variants") == true ? parent : null;
+        var variantGroup = changesLayout ? null : layer.HasAiVariants ? layer
+            : parent?.ContainsAiVariant(layer.Id) == true ? parent : null;
         if (undoable) Apply(visible ? "Show Layer" : "Hide Layer", Change, variantGroup?.Id);
         else Change();
         InvalidateAll(!changesLayout && ViewportInvalidated != null && CanUseRegularViewport && ReferenceEquals(document.Find(layer.Id), layer)

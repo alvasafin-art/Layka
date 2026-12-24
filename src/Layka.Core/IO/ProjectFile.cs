@@ -37,7 +37,9 @@ public static class ProjectFile
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// Version 25 stores artboards. Version 26 allows artboards inside smart objects and larger or deeper manifests.
     /// </summary>
-    public const int Version = 29; // Pasteboard layers outside exportable artboards.
+    public const int Version = 30; // Explicit AI variant membership.
+    private const int VersionWithAiVariants = 30;
+    private const int VersionWithPasteboard = 29; // Pasteboard layers outside exportable artboards.
     private const int VersionWithExtendedPaint = 28; // Independent paint styles, gradient text and primitive stroke alignment.
     private const int VersionWithEffectStack = 27; // Ordered layer effects and repeated effects.
     private const int VersionWithEmbeddedArtboards = 26;
@@ -116,6 +118,7 @@ public static class ProjectFile
         public Guid Id { get; set; }
         public string Name { get; set; } = "";
         public List<string>? Tags { get; set; }
+        public Guid[]? AiVariantIds { get; set; }
         public LayerColorLabel? ColorLabel { get; set; }
         public LayerKind Kind { get; set; }
         public bool Visible { get; set; } = true;
@@ -231,7 +234,7 @@ public static class ProjectFile
         long mapBytes = 0;
         var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         int layerCount = 0;
-        bool hasEmbeddedArtboards = false, hasPasteboard = false;
+        bool hasEmbeddedArtboards = false, hasPasteboard = false, hasAiVariants = false;
         bool hasDeepGroups = false, hasEffectStack = false, hasExtendedPaint = false;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
@@ -365,6 +368,8 @@ public static class ProjectFile
 
         LayerRecord Record(Layer layer, int groupDepth)
         {
+            var aiVariantIds = layer.SavedAiVariantIds();
+            hasAiVariants |= aiVariantIds != null;
             // Older readers use a 64-level JSON parser, including collection and embedded-object wrappers.
             hasExtendedPaint |= layer.Text?.HasGradients == true ||
                 layer.Shape is { Kind: not (ShapeKind.Path or ShapeKind.Line), StrokeOptions.Position: not StrokePosition.Center };
@@ -375,6 +380,7 @@ public static class ProjectFile
             return new()
             {
                 Id = layer.Id, Name = layer.Name, Tags = layer.Tags.Count > 0 ? layer.Tags.Order().ToList() : null,
+                AiVariantIds = aiVariantIds,
                 ColorLabel = layer.ColorLabel == LayerColorLabel.None ? null : layer.ColorLabel,
                 Kind = layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
                 BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
@@ -463,7 +469,8 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasPasteboard) manifest.Version = Version;
+        if (hasAiVariants) manifest.Version = VersionWithAiVariants;
+        else if (hasPasteboard) manifest.Version = VersionWithPasteboard;
         else if (hasExtendedPaint) manifest.Version = VersionWithExtendedPaint;
         else if (hasEffectStack) manifest.Version = VersionWithEffectStack;
         else if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = VersionWithEmbeddedArtboards;
@@ -512,7 +519,30 @@ public static class ProjectFile
 
     public static Document Read(Stream stream) => Read(stream, DocumentLimits.DocumentPixelBudget);
 
-    internal static Document Read(Stream stream, long rasterBudget)
+    public static Document Read(FileStream stream) => Read(stream, DocumentLimits.DocumentPixelBudget,
+        Path.GetExtension(stream.Name).Equals(Extension, StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<Guid> LegacyAiVariantIds(Layer group)
+    {
+        static bool Numbered(string name, string prefix) => name.StartsWith(prefix, StringComparison.Ordinal) &&
+            int.TryParse(name.AsSpan(prefix.Length), out var number) && number > 0;
+
+        // Early Layka projects recorded only the group tag. Recover recognizable results using the
+        // original generated names and tags. Leave renamed or unrelated objects alone.
+        if (!group.Name.StartsWith("AI ", StringComparison.Ordinal)) yield break;
+        var variantPrefix = group.Name == "AI Background Variants" ? "Background " : "Variant ";
+        var grouped = group.Name.EndsWith(" Variants", StringComparison.Ordinal);
+        foreach (var child in group.Children)
+        {
+            if (grouped
+                ? child.IsGroup && Numbered(child.Name, variantPrefix) && child.Children.Any(layer => layer.Tags.Contains("ai-generated"))
+                : child.Pixels != null && child.Tags.Contains("ai-generated") &&
+                    (child.Name == group.Name || Numbered(child.Name, group.Name + " ")))
+                yield return child.Id;
+        }
+    }
+
+    internal static Document Read(Stream stream, long rasterBudget, bool recoverLegacyAiVariants = false)
     {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -521,7 +551,7 @@ public static class ProjectFile
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("CMPS open ZIP", started);
 #endif
-        return Read(zip, stream, rasterBudget);
+        return Read(zip, stream, rasterBudget, recoverLegacyAiVariants);
     }
 
     internal static bool ContainsArtboards(Stream stream)
@@ -538,7 +568,7 @@ public static class ProjectFile
         return JsonSerializer.Deserialize<Manifest>(manifestStream, Json) ?? throw new InvalidDataException("The project's manifest is empty.");
     }
 
-    internal static Document Read(ZipArchive zip, Stream stream, long? rasterBudget = null)
+    internal static Document Read(ZipArchive zip, Stream stream, long? rasterBudget = null, bool recoverLegacyAiVariants = false)
     {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -806,7 +836,12 @@ public static class ProjectFile
                 if (record.ImageFile != null) layer.Pixels = Fetch(record.ImageFile, mask: false);
             }
             if (record.Kind == LayerKind.Group && record.Children != null)
+            {
                 foreach (var child in record.Children) layer.Children.Add(Build(child, depth + 1, version));
+                if (record.AiVariantIds != null) layer.RestoreAiVariants(record.AiVariantIds);
+                else if (recoverLegacyAiVariants && manifest.Version < VersionWithAiVariants && layer.Tags.Contains("ai-variants"))
+                    layer.RestoreAiVariants(LegacyAiVariantIds(layer));
+            }
             if (record.Warp != null)
             {
                 if (layer.Pixels == null) throw new InvalidDataException("A Warp surface requires a pixel layer.");
@@ -879,7 +914,7 @@ public static class ProjectFile
             var ids = new HashSet<Guid>();
             foreach (var board in boards)
             {
-                if (board?.Contents == null || board.IsPasteboard && (manifest.Version < 29 || board.BackgroundLayerId != null) || board.Contents.Artboards != null || board.Id == Guid.Empty || !ids.Add(board.Id) ||
+                if (board?.Contents == null || board.IsPasteboard && (manifest.Version < VersionWithPasteboard || board.BackgroundLayerId != null) || board.Contents.Artboards != null || board.Id == Guid.Empty || !ids.Add(board.Id) ||
                     board.Name is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(board.Name) ||
                     board.X is < -Artboard.MaxPosition or > Artboard.MaxPosition || board.Y is < -Artboard.MaxPosition or > Artboard.MaxPosition)
                     throw new InvalidDataException("Invalid artboard in project.");
