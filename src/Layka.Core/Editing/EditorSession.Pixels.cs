@@ -1178,7 +1178,14 @@ public sealed partial class EditorSession
     /// <summary>Ctrl+J: the selected pixels on a new layer, or a duplicate of the layer when nothing is selected.</summary>
     public void LayerViaCopy()
     {
-        if (document.Selection == null) { DuplicateSelectedLayers(); return; }
+        if (document.Selection == null)
+        {
+            if (CurrentCopies?.Step is { } step && CanRepeatTransform && ReplayTransform(step, duplicate: true)) return;
+            var before = Revision;
+            DuplicateSelectedLayers();
+            if (before != Revision) RememberCopies(null);
+            return;
+        }
         if (ActiveLayer is not { Pixels: not null } source || GrabLayer(source) is not { } image) return;
         var layer = Layer.Raster(document.UniqueName("Layer"), image.Pixels, image.Origin.X, image.Origin.Y);
         Apply("Layer via Copy", () =>

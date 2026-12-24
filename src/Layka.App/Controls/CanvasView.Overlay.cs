@@ -270,7 +270,7 @@ public sealed partial class CanvasView
                 canvas.DrawLine((corners[0].X + corners[1].X)/2, (corners[0].Y + corners[1].Y)/2, grip.X, grip.Y, line);
                 using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
                 canvas.DrawCircle(grip, 4, fill); canvas.DrawCircle(grip, 4, line);
-                DrawHandles(canvas, corners, hair);
+                DrawHandles(canvas, corners, hair, adaptive: true);
                 if (pivot is { } p)
                 {
                     canvas.DrawCircle(p, 5, fill);
@@ -293,6 +293,7 @@ public sealed partial class CanvasView
             });
         }
 
+        CaptureObjectFeedback(steps, view, hair);
         return steps.Count == 0 ? null : canvas => { foreach (var step in steps) step(canvas); };
     }
 
@@ -361,16 +362,21 @@ public sealed partial class CanvasView
         }
     }
 
-    private static void DrawHandles(SKCanvas canvas, SKPoint[] corners, float hair)
+    private static void DrawHandles(SKCanvas canvas, SKPoint[] corners, float hair, bool adaptive = false)
     {
         using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
         using var stroke = new SKPaint { Color = Accent, StrokeWidth = hair * 1.5f, Style = SKPaintStyle.Stroke, IsAntialias = true };
         for (var i = 0; i < 4; i++)
         {
             var next = corners[(i + 1) % 4];
-            foreach (var p in new[] { corners[i], new SKPoint((corners[i].X + next.X) / 2, (corners[i].Y + next.Y) / 2) })
+            var edge = SKPoint.Distance(corners[i], next);
+            var adjacent = SKPoint.Distance(corners[i], corners[(i + 3) % 4]);
+            var size = adaptive ? Math.Clamp(Math.Min(edge, adjacent) * .45f, 2, 7) : 7;
+            Draw(corners[i]);
+            if (!adaptive || edge >= MidpointHandleThreshold) Draw(new((corners[i].X + next.X) / 2, (corners[i].Y + next.Y) / 2));
+            void Draw(SKPoint p)
             {
-                var rect = SKRect.Create(p.X - 3.5f, p.Y - 3.5f, 7, 7);
+                var rect = SKRect.Create(p.X - size / 2, p.Y - size / 2, size, size);
                 canvas.DrawRect(rect, fill);
                 canvas.DrawRect(rect, stroke);
             }

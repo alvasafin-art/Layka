@@ -64,18 +64,33 @@ public sealed partial class EditorSession
         MoveObjects("Align Objects", moves);
     }
 
-    public void DistributeObjectGaps(bool horizontal)
+    public bool CanSetObjectSpacing => !IsEditingChannel && !IsEditingMask &&
+        SelectedRoots() is { Count: >= 2 } roots && roots.All(l => !AlignmentBounds(l).IsEmpty &&
+            !PositionLocked(l) && !Document.Flatten([l]).Any(c => c.Locks.HasFlag(LayerLocks.Position)) && !InLayout(l));
+
+    private bool InLayout(Layer layer)
+    {
+        for (var parent = document.ParentOf(layer.Id); parent != null; parent = document.ParentOf(parent.Id))
+            if (parent.AutoLayout != null) return true;
+        return false;
+    }
+
+    public void DistributeObjectGaps(bool horizontal, float? spacing = null)
     {
         FinishText();
         if (IndependentMaskTarget != null) return;
         var ordered = SelectedRoots().Select(l => (Layer: l, Bounds: AlignmentBounds(l))).Where(p => !p.Bounds.IsEmpty)
             .OrderBy(p => horizontal ? p.Bounds.Left : p.Bounds.Top).ToList();
-        if (ordered.Count < 3) return;
+        if (ordered.Count < (spacing.HasValue ? 2 : 3)) return;
+        // Exact spacing keeps the first object fixed. Never leave a partly arranged row.
+        if (spacing is { } requested && (!float.IsFinite(requested) || Math.Abs(requested) > DocumentLimits.MaxSide ||
+            !CanSetObjectSpacing)) return;
         var span = horizontal ? ordered[^1].Bounds.Right - ordered[0].Bounds.Left : ordered[^1].Bounds.Bottom - ordered[0].Bounds.Top;
-        var gap = (span - ordered.Sum(p => horizontal ? p.Bounds.Width : p.Bounds.Height)) / (ordered.Count - 1);
+        var gap = spacing ?? (span - ordered.Sum(p => horizontal ? p.Bounds.Width : p.Bounds.Height)) / (ordered.Count - 1);
         var position = horizontal ? ordered[0].Bounds.Right : ordered[0].Bounds.Bottom;
         var moves = new List<(Layer, float, float)>();
-        for (var i = 1; i < ordered.Count - 1; i++)
+        var end = spacing.HasValue ? ordered.Count : ordered.Count - 1;
+        for (var i = 1; i < end; i++)
         {
             position += gap;
             var p = ordered[i];
@@ -95,7 +110,7 @@ public sealed partial class EditorSession
         {
             var all = Document.Flatten([root]).ToList();
             Transform = new TransformEdit(this, all.Where(l => l.Pixels != null).ToList(), all.Where(l => l.Pixels == null && l.Mask != null && l.MaskLinked).ToList());
-            Transform.MoveBy(x, y);
+            Transform.MoveBy(x, y, root);
             Transform = null;
         }
         Commit(); InvalidateAll(); LayersChanged?.Invoke();

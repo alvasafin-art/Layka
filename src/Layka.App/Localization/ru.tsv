@@ -1424,6 +1424,9 @@ Single dab at full pressure	Один отпечаток при полном на
 Something went wrong	Не удалось выполнить действие
 Source contributions (%)	Доли исходных каналов (%)
 Spacing	Интервал
+Select layer	Выбрать слой
+Set horizontal gap from the leftmost object	Задать интервал по горизонтали от крайнего левого объекта
+Set vertical gap from the topmost object	Задать интервал по вертикали от верхнего объекта
 Spot Healing	Точечная коррекция
 Stamp Visible	Создать слой из видимых
 Star	Звезда

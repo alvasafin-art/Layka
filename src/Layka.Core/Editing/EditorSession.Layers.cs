@@ -68,6 +68,7 @@ public sealed partial class EditorSession
             if (document.SelectedLayerIds.Contains(id) && !document.SelectionOrder.Contains(id)) document.SelectionOrder.Add(id);
         }
         else document.SetActive(id);
+        if (CurrentCopies == null) copySequence = null;
         if (!extend && !range || alignmentAnchor is { } anchorId && !document.SelectedLayerIds.Contains(anchorId))
             alignmentAnchor = null;
         document.SelectionOrder.RemoveAll(selected => !document.SelectedLayerIds.Contains(selected));
@@ -76,6 +77,30 @@ public sealed partial class EditorSession
         var expanded = ExpandActiveLayerParents();
         if (ActiveLayer?.Mask == null) EditingMask = false;
         NotifyLayerSelection(selectionOnly: !expanded, reveal: !wasEffect);
+    }
+
+    /// <summary>Commit a canvas marquee in one notification without disturbing the pixel selection.</summary>
+    public void SelectObjects(IEnumerable<Guid> hits, bool extend)
+    {
+        if (IsInteracting || IsEditingMask || IsEditingChannel) return;
+        var ids = hits.Intersect(document.AllLayers().Select(l => l.Id)).ToList();
+        if (ids.Count == 0)
+        {
+            if (!extend) ClearLayerSelection();
+            return;
+        }
+        ClearLayerDetail();
+        if (!extend)
+        {
+            document.SetActive(ids[0]);
+            alignmentAnchor = null;
+        }
+        foreach (var id in ids)
+            if (document.SelectedLayerIds.Add(id)) document.SelectionOrder.Add(id);
+        document.ActiveLayerId = ids[^1];
+        if (CurrentCopies == null) copySequence = null;
+        document.SelectionAnchorId ??= ids[0];
+        NotifyLayerSelection(selectionOnly: !ExpandActiveLayerParents(), reveal: true);
     }
 
     public void RevealActiveLayer()
@@ -104,6 +129,7 @@ public sealed partial class EditorSession
         if (channelTransform != null) CommitTransform();
         FinishText();
         document.SetActive(null);
+        copySequence = null;
         alignmentAnchor = null;
         ClearLayerDetail();
         EditingMask = false;

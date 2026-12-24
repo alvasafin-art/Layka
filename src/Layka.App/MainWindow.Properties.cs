@@ -204,6 +204,9 @@ public sealed partial class MainWindow
             body.Children.Add(mixed);
             refreshOptions?.Invoke();
         }
+        if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingMask && !s.IsEditingChannel &&
+            !s.IsEditingText && s.Document.SelectedLayerIds.Count > 1 && s.AlignableObjectCount >= 2)
+            body.Children.Add(ObjectSpacing(s));
         if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingMask && !s.IsEditingComponent &&
             s.TextEdit == null && s.Document.SelectedLayerIds.Count > 1 && s.SelectedRoots() is { Count: > 1 } selected &&
             (layer?.Shape != null && selected.All(l => l.Shape != null) || layer?.Text != null && selected.All(l => l.Text != null)))

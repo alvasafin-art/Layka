@@ -212,6 +212,24 @@ public sealed partial class EditorSession
         }
     }
     private TransformRecipe? lastTransform;
+
+    // Ctrl+J can continue a run of transformed copies. Keep this separate from
+    // Transform Again, which always uses the last single edit. Revision changes
+    // invalidate the run on undo, redo or any unrelated document change.
+    private sealed record CopySequence(int Revision, HashSet<Guid> Ids, TransformRecipe? Step);
+    private CopySequence? copySequence;
+    private CopySequence? CurrentCopies => copySequence is { } run && run.Revision == Revision &&
+        run.Ids.SetEquals(document.SelectedLayerIds) ? run : null;
+
+    private void RememberCopies(TransformRecipe? step) =>
+        copySequence = new(Revision, document.SelectedLayerIds.ToHashSet(), step);
+
+    private static TransformRecipe CombineSteps(TransformRecipe? previous, TransformRecipe next)
+    {
+        if (previous == null) return next;
+        return new(previous.Change.PostConcat(next.Change), previous.Center,
+            previous.ScaleStyles || next.ScaleStyles, FixedPivot: previous.FixedPivot || next.FixedPivot);
+    }
     public bool CanRepeatTransform => lastTransform != null && !IsInteracting && !IsEditingMask && !IsEditingChannel
         && (lastTransform.Warp is { } warp ? CanWarp && warp.Compatible(ActiveLayer!) : TransformTargets().Count > 0);
 
@@ -296,6 +314,11 @@ public sealed partial class EditorSession
     public bool RepeatTransform(bool duplicate = false)
     {
         if (!CanRepeatTransform || lastTransform is not { } recipe) return false;
+        return ReplayTransform(recipe, duplicate);
+    }
+
+    private bool ReplayTransform(TransformRecipe recipe, bool duplicate)
+    {
         if (BeginTransform("Transform", duplicate) is not { } edit) return false;
         pendingName = duplicate ? "Transform Again with Copy" : "Transform Again";
         try

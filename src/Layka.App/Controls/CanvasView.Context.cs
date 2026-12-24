@@ -33,6 +33,14 @@ public sealed partial class CanvasView
         ? MoveLayerAt(ToDocument(p), pickChild: false)
         : session?.ActiveLayer;
 
+    internal List<Layer> LayersUnderPointer(Point point)
+    {
+        var stack = new List<Layer>();
+        if (session != null && IsCanvasPoint(point))
+            PickLayer(session.Document.Layers, ToDocument(point), (float)zoom, true, [], null, 0, stack);
+        return stack;
+    }
+
     internal void PreviewContextLayer(Layer? layer)
     {
         var id = layer?.Id;
