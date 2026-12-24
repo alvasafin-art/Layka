@@ -59,6 +59,7 @@ public class NanoBananaOperationsTests
         else if (task == AiTaskKind.DecomposeImage)
         {
             Assert.Contains("background first", connection.Graph["gpt"]!["inputs"]!["prompt"]!.ToString());
+            Assert.Contains(request.Prompt, connection.Graph["gpt"]!["inputs"]!["prompt"]!.ToString());
             var group = session.Document.Layers.First(layer => layer.Children.Count > 0);
             Assert.Equal(new[] { "Layer 2", "Layer 1", "Background" }, group.Children.Select(layer => layer.Name));
         }

@@ -236,7 +236,7 @@ public sealed partial class MainWindow
         if (session.Tool == Tool.PromptRegion && !RegionPrompt.Supports(task)) FinishAiRegions();
         if (task == AiTaskKind.Upscale) { _ = ChooseDocumentUpscale(); return; }
         if (task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or
-            AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg)
+            AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg or AiTaskKind.DecomposeImage)
         {
             if (aiComposer.IsVisible && EditorTask == task) HideToolbarPrompt(true);
             else OpenToolbarPrompt(task);

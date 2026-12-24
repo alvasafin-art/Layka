@@ -5,6 +5,7 @@
 - Explore the workspace and AI controls with tips that stay open until dismissed. Flatten an image from the Layers panel.
 - Keep soft brush edges smooth at full flow and present brush strokes as a single viewport in Windows remote sessions.
 - Open Illustrator SVG paths with rectangular clipping and linked gradients. Paste supported Illustrator artwork as editable layers.
+- Name the objects to separate into layers with Nano Banana 3, or leave the prompt empty for automatic separation.
 - Use optional Kandinsky Image SR 2.0 upscaling in ComfyUI with adjustable creativity. Improve BetterToken model selection and layered Gemini SVG responses.
 
 ## [1.2.0] - 2026-12-23

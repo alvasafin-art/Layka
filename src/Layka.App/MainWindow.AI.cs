@@ -696,7 +696,7 @@ public sealed partial class MainWindow
         aiReferenceHost.IsVisible = expanded && acceptsReferences && aiReferences.Count > 0;
         aiFloatingPrompt.SetImages(acceptsReferences ? AiImageMentions(task, aiReferences.Count) : []);
         aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale)
-            && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject or AiTaskKind.DecomposeImage);
+            && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject);
         aiPixelAlignment.IsChecked = practice?.Aligned ?? settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
         if (aiEnhance != null) aiEnhance.IsVisible = practice == null && settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
@@ -1285,7 +1285,7 @@ public sealed partial class MainWindow
             ? localFrame || task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject ? aspect : AiDimensions.OriginalGenerationSize(aspect.Width, aspect.Height)
             : AiDimensions.FromMegapixels(profile.Megapixels, aspect.Width, aspect.Height);
         AiPromptResult? options = null;
-        if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale or AiTaskKind.DecomposeImage)
+        if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale)
             options = new(initialPrompt, fallback.Width, fallback.Height, profile.Seed, Variants: runCount);
         else
         {

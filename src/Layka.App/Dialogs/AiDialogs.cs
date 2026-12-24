@@ -2812,7 +2812,7 @@ public static partial class AiDialogs
         var content = Ui.Column(AiGenerationControls.EditorSpacing, prompt, new AiPromptToolbar(controls, actions));
         content.Width = Math.Clamp(owner.Bounds.Width > 0 ? owner.Bounds.Width - 32 : 532, 285, 532);
         if(task==AiTaskKind.Relight) content.Children.Add(Section("Lighting",CanvasDialogs.Form(("Lighting preset",lighting),("Target",scope))));
-        if(task==AiTaskKind.ChangeBackground) prompt.PlaceholderText=Locale.T("Describe the background, surface and lighting");
+        prompt.SetTaskHint(task, "Describe the result…");
 
         if (references != null) content.Children.Add(references.View);
         if (task == AiTaskKind.GenerativeExpand) content.Children.Add(resolution);

@@ -46,6 +46,58 @@ public class GenerationDockTests
         return window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiComposer" && b.IsEffectivelyVisible);
     }
 
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1280, "машину и собаку")]
+    [InlineData("en", EditorTheme.LightNeutral, 940, "car and the dog")]
+    public void Decomposition_opens_an_optional_prompt_with_a_visible_example(string language, EditorTheme theme, int width, string example)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var old = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = 840 };
+        try
+        {
+            window.ApplyWorkspace(MainWindow.BuiltinLayout(MainWindow.DefaultPreset));
+            window.Settings.Theme = theme;
+            app.ApplyTheme(theme);
+            window.Settings.ShowToolTipsOnFirstUse = false;
+            window.Show();
+            window.AddSession(EditorSession.NewCanvas(500, 350, SKColors.White));
+            window.AiTasks.ApiKey = () => "test-only";
+            window.AiTasks.SetConnectedForTests(new ComfyServerCapabilities
+                { NodeTypes = ["LoadImage", "SaveImage", NanoBanana.Node3, PartnerNodes.NanoBananaSvg, "SaveSVGNode"] });
+            Pump();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiMoreTools");
+            var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+            var split = Assert.Single(menu.Items.OfType<MenuItem>(), i => Equals(i.Header, Locale.T("Decompose into layers")));
+            var point = split.TranslatePoint(new Point(split.Bounds.Width / 2, split.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Pump();
+            Assert.Empty(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+            var field = Assert.Single(window.GetVisualDescendants().OfType<AiPromptField>(), f => f.IsEffectivelyVisible);
+            field.Focus();
+            Pump();
+            var hint = Assert.Single(field.GetVisualDescendants().OfType<TextBlock>(), t => t.Name == "AiPromptPlaceholder");
+            Assert.True(field.IsFocused);
+            Assert.True(hint.IsEffectivelyVisible);
+            Assert.Contains(example, hint.Text);
+            Assert.True(string.IsNullOrEmpty(field.Text));
+            Assert.True(Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiRun" && b.IsEffectivelyVisible).IsEffectivelyEnabled);
+            Assert.True(Screenshots.Save(window, "decompose-example-" + language));
+            field.Text = "One layer for each balloon";
+            Pump();
+            Assert.False(hint.IsVisible);
+            field.Text = "";
+            Pump();
+            Assert.True(hint.IsVisible);
+            Assert.Null(window.AiTasks.Operation);
+        }
+        finally { window.Close(); Locale.Language = old.Language; app.ApplyTheme(old.CurrentTheme); }
+    }
+
     [AvaloniaFact]
     public void The_last_AI_panel_interaction_routes_paste_and_hides_the_empty_prompt_hint()
     {
