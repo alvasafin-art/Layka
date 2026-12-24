@@ -80,6 +80,10 @@ public sealed partial class EditorSession
         // A commit can end the stroke without replacing the Document.
         public bool IsCurrent(EditorSession source) => (update == null || ReferenceEquals(update.Owner, source.strokeFramePixels)) &&
             source.MatchesCanvasPresentation(Snapshot);
+        // A worker that captured the final stroke prefix may still present that
+        // preview after EndStroke released the editable stroke plane.
+        public bool IsFinishedStrokeCurrent(EditorSession source) => update != null && source.IsStroking != true &&
+            source.MatchesCanvasPresentation(Snapshot);
 
         public void Prepare()
         {

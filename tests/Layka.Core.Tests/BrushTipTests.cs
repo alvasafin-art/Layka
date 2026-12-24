@@ -13,7 +13,8 @@ public class BrushTipTests
     {
         Assert.True(BrushPresets.All.Count >= 8);
         Assert.Collection(BrushPresets.All.Take(2),
-            soft => Assert.Equal(new BrushPreset("Soft", BrushSettings.PaintDefaults with { Hardness = 0 }), soft),
+            soft => Assert.Equal(new BrushPreset("Soft", BrushSettings.PaintDefaults with
+                { Hardness = 0, Spacing = BrushSettings.SoftPresetSpacing }), soft),
             hard => Assert.Equal(new BrushPreset("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }), hard));
     }
 
@@ -32,7 +33,9 @@ public class BrushTipTests
         using var painted = stroke.Working;
         stroke.AddPoint(new(side / 2f, side / 2f));
         Assert.Equal(painted.Bytes, preview.Bytes);
-        Assert.InRange(preview.GetPixel(36, 36).Alpha, 99, 102);
+        // The normalised Gaussian profile is about 0.93 of its centre where a
+        // narrow rotated oval projects the pixel-centre sample onto its major axis.
+        Assert.InRange(preview.GetPixel(36, 36).Alpha, 90, 102);
         if (roundness < 1 && angle == 0)
         {
             Assert.Equal(102, preview.GetPixel(51, 36).Alpha);

@@ -8,7 +8,7 @@ public static class BrushPresets
     private static readonly BrushMask Bristles = MakeBristles();
 
     public static IReadOnlyList<BrushPreset> All { get; } = [
-        new("Soft", BrushSettings.PaintDefaults with { Hardness = 0 }),
+        new("Soft", BrushSettings.PaintDefaults with { Hardness = 0, Spacing = BrushSettings.SoftPresetSpacing }),
         new("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }),
         new("Studio ink", BrushSettings.PaintDefaults with
         {

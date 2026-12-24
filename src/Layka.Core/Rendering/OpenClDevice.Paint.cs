@@ -192,7 +192,12 @@ internal sealed unsafe partial class OpenClDevice
             }
             if (amount > 0.0f) {
                 float old = (float)coverage[i];
-                coverage[i] = convert_ushort_sat_rte(old + (65535.0f - old) * amount * flow);
+                float accumulated = old + (65535.0f - old) * amount * flow;
+                float rounded = rint(accumulated);
+                // Mirror the CPU accumulation: a positive deposit below half a 16-bit
+                // step still advances by one unit instead of stalling just short of full.
+                if (accumulated > old && rounded <= old) rounded = old + 1.0f;
+                coverage[i] = convert_ushort_sat_rte(rounded);
             }
         }
 

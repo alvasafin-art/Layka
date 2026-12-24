@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Layka.App.Controls;
 using Layka.Editing;
 using Layka.Filters;
 using Layka.Model;
@@ -498,6 +499,239 @@ public partial class CanvasFrameSchedulerTests
             s.MarkSaved("display-brush.lk", s.History.CurrentId);
             window.Close();
             Pump();
+        }
+    }
+
+    private static T StrokeField<T>(CanvasView canvas, string name) =>
+        (T)typeof(CanvasView).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(canvas)!;
+
+    [AvaloniaFact]
+    public async Task End_stroke_publishes_one_frame_and_keeps_the_finished_preview_reusable()
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var s = StrokeScene();
+        s.Document.Layers.RemoveAt(s.Document.Layers.Count - 1);
+        s.ActiveLayer!.Effects = null;
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show(); window.AddSession(s);
+        var canvas = window.Canvas;
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Brush = new BrushSettings { Size = 18, Hardness = .65, Opacity = .7 };
+            s.Foreground = SKColors.Red;
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.ZoomTo(1);
+            await Ready(canvas);
+            var displayOrigin = canvas.ToScreen(SKPoint.Empty);
+            typeof(CanvasView).GetMethod("PanBy", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(canvas, [new Vector(Math.Floor(displayOrigin.X) + .5 - displayOrigin.X,
+                    Math.Floor(displayOrigin.Y) + .5 - displayOrigin.Y)]);
+            await Ready(canvas);
+            Assert.True(s.BeginStroke(new SKPoint(211, 170), out _, backgroundFrames: true));
+            await Ready(canvas);
+            s.ContinueStroke(new SKPoint(238, 177));
+            await Ready(canvas);
+            s.ContinueStroke(new SKPoint(263, 183));
+            await Ready(canvas);
+
+            var version = canvas.RequestedFrameVersion;
+            var buffer = Cache.GetValue(canvas);
+            var displayed = canvas.DisplayedFrameVersion;
+            var reused = canvas.ReusedStrokeFrames;
+            Assert.True(StrokeField<bool>(canvas, "strokePreviewDisplayed"));
+            Assert.Equal(version, StrokeField<long>(canvas, "strokePreviewVersion"));
+            Assert.False(StrokeField<bool>(canvas, "viewStale"));
+
+            s.EndStroke();
+            // Commit publishes the canvas exactly once, leaving the already finished
+            // tile preview one version behind and marked for exact reuse.
+            Assert.Equal(version + 1, canvas.RequestedFrameVersion);
+            Assert.Equal(version, StrokeField<long>(canvas, "strokePreviewVersion"));
+            Assert.Equal(canvas.RequestedFrameVersion, StrokeField<long>(canvas, "reusableStrokeVersion"));
+            Assert.False(StrokeField<bool>(canvas, "viewStale"));
+            Assert.Same(buffer, Cache.GetValue(canvas));
+            Assert.Equal(displayed, canvas.DisplayedFrameVersion);
+            Assert.True(canvas.FramePending);
+
+            await Ready(canvas);
+            Assert.Equal(canvas.RequestedFrameVersion, canvas.DisplayedFrameVersion);
+            Assert.Equal(reused + 1, canvas.ReusedStrokeFrames);
+            Matches(canvas, s);
+            var region = new SKRect(97, 110, 391, 240);
+            var committed = CanvasRegion(window, region);
+            s.InvalidateAll();
+            await Ready(canvas);
+            Assert.Equal(committed, CanvasRegion(window, region));
+            Matches(canvas, s);
+        }
+        finally
+        {
+            s.CancelStroke(); s.MarkSaved("stroke-end-reuse.lk", s.History.CurrentId); window.Close(); Pump();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task End_stroke_reuses_an_up_to_date_preview_frame_that_is_still_rendering()
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var s = StrokeScene();
+        s.Document.Layers.RemoveAt(s.Document.Layers.Count - 1);
+        s.ActiveLayer!.Effects = null;
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show(); window.AddSession(s);
+        var canvas = window.Canvas;
+        using var gate = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Brush = new BrushSettings { Size = 18, Hardness = .65, Opacity = .7 };
+            s.Foreground = SKColors.Red;
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.ZoomTo(1);
+            await Ready(canvas);
+            var displayOrigin = canvas.ToScreen(SKPoint.Empty);
+            typeof(CanvasView).GetMethod("PanBy", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(canvas, [new Vector(Math.Floor(displayOrigin.X) + .5 - displayOrigin.X,
+                    Math.Floor(displayOrigin.Y) + .5 - displayOrigin.Y)]);
+            await Ready(canvas);
+            Assert.True(s.BeginStroke(new SKPoint(211, 170), out _, backgroundFrames: true));
+            await Ready(canvas);
+            s.ContinueStroke(new SKPoint(238, 177));
+            await Ready(canvas);
+
+            canvas.BeforeFrameRender = () =>
+            {
+                Assert.False(Dispatcher.UIThread.CheckAccess());
+                entered.TrySetResult();
+                if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Stroke preview worker was not released");
+            };
+            s.ContinueStroke(new SKPoint(263, 183));
+            Pump();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var previewVersion = canvas.RequestedFrameVersion;
+            Assert.True(canvas.FrameWorkPending);
+            var tiles = canvas.StrokeTileFrames;
+            var reused = canvas.ReusedStrokeFrames;
+
+            // Release while the worker is presenting the final preview prefix.
+            s.EndStroke();
+            Assert.Equal(previewVersion + 1, canvas.RequestedFrameVersion);
+            Assert.True(canvas.FrameWorkPending);
+            gate.Set();
+            canvas.BeforeFrameRender = null;
+            await Ready(canvas);
+
+            // The in-flight preview was neither cancelled nor rerendered: it became
+            // the committed overlay and the canonical frame only copied it.
+            Assert.Equal(tiles + 1, canvas.StrokeTileFrames);
+            Assert.Equal(reused + 1, canvas.ReusedStrokeFrames);
+            Matches(canvas, s);
+            var region = new SKRect(97, 110, 391, 240);
+            var committed = CanvasRegion(window, region);
+            s.InvalidateAll();
+            await Ready(canvas);
+            Assert.Equal(committed, CanvasRegion(window, region));
+            Matches(canvas, s);
+        }
+        finally
+        {
+            gate.Set(); canvas.BeforeFrameRender = null;
+            s.CancelStroke(); s.MarkSaved("stroke-in-flight.lk", s.History.CurrentId); window.Close(); Pump();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Reduced_zoom_stroke_commit_keeps_the_visible_frame_and_repaints_only_its_damage()
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var s = StrokeScene();
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show(); window.AddSession(s);
+        var canvas = window.Canvas;
+        using var gate = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Foreground = SKColors.Coral;
+            s.Brush = new BrushSettings { Size = 46, Hardness = .55, Opacity = .9, Spacing = .11 };
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.ZoomTo(.85);
+            await Ready(canvas);
+            var start = new SKPoint(210, 175);
+            Assert.True(s.BeginStroke(start, out _, backgroundFrames: true));
+            await Ready(canvas);
+            for (var i = 1; i <= 3; i++)
+            {
+                s.ContinueStroke(new SKPoint(start.X + i * 14, start.Y + 4 * MathF.Sin(i)));
+                await Ready(canvas);
+            }
+
+            Assert.True(StrokeField<bool>(canvas, "paintedReducedSource"));
+            Assert.True(canvas.StrokeTileFrames > 0);
+            var beforeBuffer = Cache.GetValue(canvas);
+            var beforeVersion = canvas.RequestedFrameVersion;
+            var beforeDisplayed = canvas.DisplayedFrameVersion;
+            var beforeRendered = canvas.FrameRenderedPixels;
+            var beforeReused = canvas.ReusedStrokeFrames;
+            var beforePixel = CanvasPixel(window, start);
+            var key = ((float Scale, SKPoint Origin, int Width, int Height))typeof(CanvasView)
+                .GetField("viewKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(canvas)!;
+            var wholePixels = (long)key.Width * key.Height;
+            Assert.Equal(beforeVersion, StrokeField<long>(canvas, "strokePreviewVersion"));
+
+            canvas.BeforeFrameRender = () =>
+            {
+                Assert.False(Dispatcher.UIThread.CheckAccess());
+                entered.TrySetResult();
+                if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Committed stroke worker was not released");
+            };
+            s.EndStroke();
+
+            // The reduced-source commit is one publication, not a full cache drop.
+            Assert.False(s.IsStroking);
+            Assert.Equal(beforeVersion + 1, canvas.RequestedFrameVersion);
+            Assert.False(StrokeField<bool>(canvas, "paintedReducedSource"));
+            Assert.False(StrokeField<bool>(canvas, "viewStale"));
+            Assert.Same(beforeBuffer, Cache.GetValue(canvas));
+            Assert.Equal(beforeDisplayed, canvas.DisplayedFrameVersion);
+            Assert.True(canvas.FramePending);
+            Assert.All(((System.Collections.IEnumerable)StrokeField<object>(canvas, "frameDamage")).Cast<object>(),
+                damage => Assert.NotNull(damage.GetType().GetField("Item2")!.GetValue(damage)));
+
+            Pump();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // While the canonical region renders off the UI thread the last
+            // rendered frame and its pixels stay on screen untouched.
+            Assert.Same(beforeBuffer, Cache.GetValue(canvas));
+            Assert.Equal(beforeDisplayed, canvas.DisplayedFrameVersion);
+            Assert.Equal(beforePixel, CanvasPixel(window, start));
+            Assert.False(StrokeField<bool>(canvas, "viewStale"));
+            gate.Set();
+            canvas.BeforeFrameRender = null;
+            await Ready(canvas);
+
+            Assert.Equal(canvas.RequestedFrameVersion, canvas.DisplayedFrameVersion);
+            Assert.NotSame(beforeBuffer, Cache.GetValue(canvas));
+            Assert.InRange(canvas.FrameRenderedPixels - beforeRendered, 1, wholePixels / 2);
+            Assert.Equal(beforeReused, canvas.ReusedStrokeFrames);
+            Matches(canvas, s);
+            var region = new SKRect(140, 110, 390, 260);
+            var committed = CanvasRegion(window, region);
+            s.InvalidateAll();
+            await Ready(canvas);
+            Assert.Equal(committed, CanvasRegion(window, region));
+            Matches(canvas, s);
+        }
+        finally
+        {
+            gate.Set(); canvas.BeforeFrameRender = null;
+            s.CancelStroke(); s.MarkSaved("reduced-stroke-end.lk", s.History.CurrentId); window.Close(); Pump();
         }
     }
 

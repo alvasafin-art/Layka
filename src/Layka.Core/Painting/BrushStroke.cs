@@ -38,6 +38,8 @@ public sealed partial record BrushSettings
         (FullCursor || Tip != null ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
     public const double DefaultStampSpacing = 0.08;
     public const double DefaultPaintSpacing = 0.01;
+    /// <summary>Spacing of the factory Soft preset: dense enough to be smooth, sparse enough to stay soft.</summary>
+    public const double SoftPresetSpacing = 0.12;
     /// <summary>Distance between dabs as a fraction of the diameter.</summary>
     public double Spacing { get; init; } = DefaultStampSpacing;
 
@@ -84,6 +86,18 @@ public sealed unsafe partial class BrushStroke : IDisposable
     // One small radial table per stroke, not a diameter-sized stamp per pressure change.
     // Squared-radius lookup removes sqrt/cos from the soft brush's hot inner loop.
     private const int FalloffSteps = 2048;
+    // A normalised truncated Gaussian: 1 at the centre, about 0.25 at half radius
+    // and 0 at the rim. Hardness narrows the same curve into the hard edge.
+    private const float SoftProfileK = 5.5f;
+    private static readonly float SoftEdge = MathF.Exp(-SoftProfileK);
+    private static readonly float SoftNorm = 1f - SoftEdge;
+    // Optical dose per ReferenceSpacing interval. The classic -ln(1 - flow)
+    // is capped here: Flow 1.0 would otherwise be an infinite dose that hardens
+    // the edge at dense spacing. Flows at and above 99% share the cap, so
+    // 1.0 -> 0.99 is continuous, while the cap is still high enough for a
+    // full-flow stroke to reach opaque coverage within a few dabs.
+    private const float MaxFlowDose = 3.5f;
+    private const double ReferenceSpacing = 0.25;
     private readonly float[] falloff = new float[FalloffSteps + 1];
     private readonly int flatFalloffIndex;
     private List<Stamp>? strokeStamps;
@@ -93,10 +107,6 @@ public sealed unsafe partial class BrushStroke : IDisposable
     // damage notification. Component edits need their channel constraints after each sample.
     private bool CanBatchStamps => !mixing && mode is (BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing);
     internal bool CanGroupSamples(bool componentEdit) => CanBatchStamps || mixing && !componentEdit;
-    // With a continuous, full-flow round brush the footprint is the envelope of the
-    // dabs. Repeated source-over would harden the edge as spacing decreases.
-    private bool ContinuousSoftTip => !material && hardness < 1 && settings.Flow == 1
-        && !settings.PressureFlow && settings.SpeedFlow == 0 && mode is BrushMode.Paint or BrushMode.Erase;
     private bool BuildsCoverage => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Healing;
 
     /// <summary>The bitmap being painted; becomes the layer's new pixels when the stroke commits.</summary>
@@ -176,8 +186,8 @@ public sealed unsafe partial class BrushStroke : IDisposable
         {
             var distance = MathF.Sqrt(i / (float)FalloffSteps);
             var t = Math.Clamp((distance - hardness) / Math.Max(1e-3f, 1 - hardness), 0, 1);
-            falloff[i] = 0.5f * (1 + MathF.Cos(MathF.PI * t));
-            if (falloff[i] == 1) flatFalloffIndex = i;
+            falloff[i] = SoftProfile(t);
+            if (falloff[i] == 1f) flatFalloffIndex = i;
         }
         var alpha = color.Alpha / 255f;
         premulColor[0] = color.Red * alpha; premulColor[1] = color.Green * alpha; premulColor[2] = color.Blue * alpha; premulColor[3] = color.Alpha;
@@ -251,13 +261,16 @@ public sealed unsafe partial class BrushStroke : IDisposable
                 var t = travelled / length;
                 dabPressure = lastPressure + (pressure - lastPressure) * t;
                 radius = Math.Max(.5f, RadiusFor(dabPressure) * speedSize);
+                var flow = DabFlow();
+                if (BuildsCoverage)
+                    flow = SpacingNormalizedFlow(flow, spacing / Math.Max(1e-4f, (float)ReferenceSpacing * span));
                 var center = new SKPoint(from.X + dx * t, from.Y + dy * t);
                 if (dynamics) center = ConfigureDab(center, sample, t, dx, dy);
-                if (batch == null) dirty = Geometry.Union(dirty, Dab(center, deferColor));
+                if (batch == null) dirty = Geometry.Union(dirty, Dab(center, deferColor, flow));
                 else
                 {
                     var bounds = StampBounds(center);
-                    if (!bounds.IsEmpty) batch.Add(new(center, radius, DabFlow(), bounds, ellipse));
+                    if (!bounds.IsEmpty) batch.Add(new(center, radius, flow, bounds, ellipse));
                     if (batch.Count == StampsPerBatch) dirty = Geometry.Union(dirty, FlushStamps(batch));
                 }
                 travelled += spacing;
@@ -296,7 +309,14 @@ public sealed unsafe partial class BrushStroke : IDisposable
         var inner = radius * hardness;
         if (distance <= inner) return edge;
         var t = Math.Clamp((distance - inner) / Math.Max(1e-3f, radius - inner), 0, 1);
-        return 0.5f * (1 + MathF.Cos(MathF.PI * t)) * edge;
+        return SoftProfile(t) * edge;
+    }
+
+    private static float SoftProfile(float t)
+    {
+        if (t <= 0) return 1f;
+        if (t >= 1) return 0f;
+        return (MathF.Exp(-SoftProfileK * t * t) - SoftEdge) / SoftNorm;
     }
 
     private float CoverageAt(float dx, float dy, float radius)
@@ -344,6 +364,17 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
     private float DabFlow() => speedFlow * (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? (float)(settings.FlowResponse?.Evaluate(dabPressure) ?? BrushSettings.Response(dabPressure, settings.FlowCurve)) : 1);
 
+    // Classic spacing normalisation: each dab deposits the optical dose that
+    // raw Flow would deposit over ReferenceSpacing. The dose is capped near 1
+    // so Flow 1 stays continuous with .99 instead of hardening at tiny spacing.
+    private static float SpacingNormalizedFlow(float flow, float spacingRatio)
+    {
+        if (flow <= 0 || spacingRatio <= 0) return 0;
+        var ratio = MathF.Min(1, spacingRatio);
+        var dose = flow >= 1 ? MaxFlowDose : MathF.Min(-MathF.Log(1 - flow), MaxFlowDose);
+        return 1 - MathF.Exp(-dose * ratio);
+    }
+
     // At these sizes the vectorized local work takes less time than moving brush
     // coverage and pixels between the editor and a separate OpenCL buffer.
     // The vectorized CPU pass shares the coverage tiles with immediate color blending.
@@ -351,7 +382,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     private bool PreferCpuCoverage => ellipse == null && CanVectorizeCoverage(buildsUp: true, radius);
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    private SKRectI Dab(SKPoint center, bool deferColor = false)
+    private SKRectI Dab(SKPoint center, bool deferColor = false, float? flowOverride = null)
     {
         var rect = StampBounds(center);
         if (rect.IsEmpty) return rect;
@@ -362,7 +393,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
         if (mode == BrushMode.Liquify) return Push(center, rect);
 
         var changed = false;
-        var flow = DabFlow();
+        var flow = flowOverride ?? DabFlow();
         if (mixing) return PaintWet(center, rect, flow) ? rect : SKRectI.Empty;
         var painting = mode is BrushMode.Paint or BrushMode.Erase;
         var useCpuCoverage = PreferCpuCoverage;
@@ -380,7 +411,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             });
             return any != 0 ? rect : SKRectI.Empty;
         }
-        if (!ContinuousSoftTip && ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
+        if (ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
             && (painting || mode is BrushMode.Clone or BrushMode.Healing))
         {
             GpuBrushPixels? gpuPixels = !deferColor && painting && selectionPixels == null && !LockTransparency
@@ -421,11 +452,10 @@ public sealed unsafe partial class BrushStroke : IDisposable
         if (material) return AccumulateMaterial(rect, center, radius, flow, tip!.Value);
         var changed = false;
         var outer = radius + .5f;
-        // Even the strongest part of the dab cannot change coverage once the
-        // maximum possible increment rounds to zero. Leave room for float rounding.
-        var saturated = buildsUp && flow >= 0 ? ushort.MaxValue - Math.Min(ushort.MaxValue, (int)(.49f / Math.Max(flow, 1e-8f)))
-            : ushort.MaxValue;
-        if (saturated == 0) return false;
+        if (buildsUp && flow <= 0) return false;
+        // A positive source-over deposit always advances by at least one 16-bit unit
+        // (see the rounding nudge below), so only full coverage is saturated.
+        var saturated = ushort.MaxValue;
         var vectorize = tip == null && CanVectorizeCoverage(buildsUp, radius);
         var hardInterior = tip == null && hardness >= .995f && radius > 2 ? (radius - 1) * (radius - 1) : 0;
         for (var y = rect.Top; y < rect.Bottom; y++)
@@ -463,10 +493,14 @@ public sealed unsafe partial class BrushStroke : IDisposable
                     var dx = left + offset + .5f - center.X;
                     var amount = tip is { } shaped ? OvalCoverage(shaped, dx, dy, radius) : CoverageAt(dx, dy, radius);
                     if (amount <= 0) continue;
-                    var accumulated = buildsUp && !ContinuousSoftTip
+                    var accumulated = buildsUp
                         ? old + (ushort.MaxValue - old) * amount * flow
                         : Math.Max(old, amount * ushort.MaxValue);
                     var next = (ushort)Math.Clamp((int)MathF.Round(accumulated), 0, ushort.MaxValue);
+                    // Rounding to nearest can leave a tiny positive deposit below half a
+                    // 16-bit step. Without this nudge dense, spacing-normalized dabs stall
+                    // just short of full opacity (for example at 65534 of 65535).
+                    if (buildsUp && accumulated > old && next == old && old < ushort.MaxValue) next = (ushort)(old + 1);
                     if (next == old) continue;
                     row[offset] = next;
                     changed = true;

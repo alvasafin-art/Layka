@@ -11,6 +11,7 @@ public sealed unsafe partial class BrushStroke
 
     private static bool AccumulateHardInterior(Span<ushort> row, float flow, bool buildsUp, int saturated)
     {
+        if (flow <= 0) return false;
         if (!buildsUp || flow == 1)
         {
             if (!row.ContainsAnyExcept(ushort.MaxValue)) return false;
@@ -33,6 +34,9 @@ public sealed unsafe partial class BrushStroke
                 var old = Avx.ConvertToVector256Single(previous);
                 var next = Avx.ConvertToVector256Int32(Avx.RoundToNearestInteger(old + (full - old) * flowVector));
                 next = Vector256.ConditionalSelect(acts, next, previous);
+                // Any positive deposit must make progress even when its float value lies
+                // below half a 16-bit step, or a nearly full row would stick forever.
+                next = Avx2.Subtract(next, Avx2.And(Avx2.CompareEqual(previous, next), acts));
                 if (Avx.MoveMask(Avx2.CompareEqual(previous, next).AsSingle()) == 255) continue;
                 Sse41.PackUnsignedSaturate(next.GetLower(), next.GetUpper()).StoreUnsafe(ref start, (nuint)offset);
                 changed = true;
@@ -42,7 +46,9 @@ public sealed unsafe partial class BrushStroke
         {
             var old = row[offset];
             if (old >= saturated) continue;
-            var next = (ushort)MathF.Round(old + (ushort.MaxValue - old) * flow);
+            var accumulated = old + (ushort.MaxValue - old) * flow;
+            var next = (ushort)MathF.Round(accumulated);
+            if (accumulated > old && next == old) next = (ushort)(old + 1);
             if (next == old) continue;
             row[offset] = next;
             changed = true;
@@ -100,8 +106,12 @@ public sealed unsafe partial class BrushStroke
             }
 
             var old = Avx.ConvertToVector256Single(previous);
-            var coverage = ContinuousSoftTip ? Avx.Max(old, full * amount) : old + (full - old) * amount * flowVector;
+            var coverage = old + (full - old) * amount * flowVector;
             var next = Avx.ConvertToVector256Int32(Avx.RoundToNearestInteger(coverage));
+            // Keep a positive source-over deposit moving near full coverage where the
+            // exact increment is smaller than half a 16-bit step and would round back.
+            var advancing = Avx.CompareGreaterThan(coverage, old).AsInt32();
+            next = Avx2.Subtract(next, Avx2.And(Avx2.CompareEqual(previous, next), advancing));
             if (Avx.MoveMask(Avx2.CompareEqual(previous, next).AsSingle()) == 255) continue;
 
             Sse41.PackUnsignedSaturate(next.GetLower(), next.GetUpper()).StoreUnsafe(ref start, (nuint)offset);
