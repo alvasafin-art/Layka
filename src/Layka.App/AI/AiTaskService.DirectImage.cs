@@ -172,6 +172,11 @@ public sealed partial class AiTaskService
             {
                 files = new([await Task.Run(() =>
                 {
+                    if (!generator.IsGemini)
+                    {
+                        decompositionFrame = prepared!.SourceImage.Info.Size;
+                        return DirectImageEdit.EncodePng(prepared.SourceImage);
+                    }
                     using var padded = NanoBanana.Pad(prepared!.SourceImage, out decompositionContent);
                     decompositionFrame = new(padded.Width, padded.Height);
                     return DirectImageEdit.EncodePng(padded);
@@ -181,7 +186,7 @@ public sealed partial class AiTaskService
             if (svg)
             {
                 var images = files?.Images.ToList() ?? [];
-                if (prepared!.SourceImage.GetPixelSpan().IndexOfAnyExcept((byte)0) >= 0)
+                if (generator.Contract(request.Task)?.Edit == true && Pixels.HasVisiblePixel(prepared!.SourceImage))
                     images.Insert(0, await Task.Run(() => DirectImageEdit.EncodePng(prepared.SourceImage), linked.Token));
                 files = new(images);
                 prompt = request.Prompt;
@@ -220,22 +225,24 @@ public sealed partial class AiTaskService
                     Operation = new() { Status = AiOperationStatus.Running, Stage = variants == 1 ? stage : $"{i + 1}/{variants} · {stage}" };
                     StateChanged?.Invoke();
                     if (trackSeries) receipts.Add(null);
-                    if (generator.IsGemini && (decompose || svg || upscale))
+                    if (decompose || svg || generator.IsGemini && upscale)
                     {
                         if (upscale) files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
                         var width = upscale ? prepared!.SourceImage.Width :
-                            editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
+                            editInputs?.Width ?? (decompose ? decompositionFrame.Width : svg && files?.Images.Count > 0 ? prepared!.SourceImage.Width : request.Settings.Width);
                         var height = upscale ? prepared!.SourceImage.Height :
-                            editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
-                        using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                            width, height, files, generationSettings, linked.Token, progress,
-                            draftKey: nanoRoute?.Credential, transport: nanoRoute?.Transport ?? NanoBananaTransport, onCharge: ReportCharge));
+                            editInputs?.Height ?? (decompose ? decompositionFrame.Height : svg && files?.Images.Count > 0 ? prepared!.SourceImage.Height : request.Settings.Height);
+                        using var output = await TrackTransfer(linked, progress => upscale
+                            ? generator.RunGeminiAsync(request.Task, prompt, width, height, files, generationSettings,
+                                linked.Token, progress, nanoRoute?.Credential, nanoRoute?.Transport ?? NanoBananaTransport, ReportCharge)
+                            : generator.RunArtworkAsync(request.Task, prompt, width, height, files, generationSettings,
+                                linked.Token, progress, nanoRoute?.Credential, nanoRoute?.Transport ?? NanoBananaTransport, ReportCharge));
                         svgSource = output.Svg;
-                        if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
+                        if (svg) continue; // The transport disposes any optional bitmap preview.
                         while (output.Images.Count != 0)
                         {
                             var generated = output.TakeFirst();
-                            if (decompose) generated = NanoBanana.Unpad(generated, decompositionContent, decompositionFrame);
+                            if (decompose && !decompositionContent.IsEmpty) generated = NanoBanana.Unpad(generated, decompositionContent, decompositionFrame);
                             if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated, linked.Token));
                             if (remove && prepared!.SelectionMask is { } geminiRemoval)
                             {
@@ -355,8 +362,6 @@ public sealed partial class AiTaskService
                 partialFailure = error;
             }
             var mode = selectionTask ? AiOutputMode.Selection : outputMask != null ? AiOutputMode.NewLayerWithMask : AiOutputMode.NewLayer;
-            if (decompose && remaining.Count < 2)
-                throw new InvalidDataException("Gemini returned a single image instead of separate layers.");
             Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
             var applicable = pixelPerfect && recover ? alignedOutputs.Count : remaining.Count;
@@ -379,7 +384,7 @@ public sealed partial class AiTaskService
                 }
             }
             var unapplied = partialFailure != null ? rawResults.Skip(applicable).ToArray() : [];
-            var placement = svg ? bounds : upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
+            var placement = svg || decompose ? bounds : upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
             if (!recover && !pixelPerfect) await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard, allowTransaction);
             EnsureCurrentDocument();
 
@@ -388,10 +393,9 @@ public sealed partial class AiTaskService
             var layerOnly = ResultNeedsSeparateLayer(target, initialState, initialLayer, mode);
             var hasExpansionFrame = expand && prepared?.ExpansionBounds != null;
             layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
-            if (svg)
-                await ApplyNanoBananaSvg(target, svgSource!, remaining, () => targetAvailable() && DocumentUnchanged(), artboard, linked.Token);
-            else if (decompose)
-                InsertNanoBananaLayers(target, remaining, bounds);
+            if (svg || decompose)
+                await ApplyArtworkAsync(target, request.Task, svgSource, remaining, prepared!.TargetBounds,
+                    () => targetAvailable() && DocumentUnchanged(), artboard, linked.Token, allowTransaction);
             else if (pixelPerfect)
             {
                 if (recover)

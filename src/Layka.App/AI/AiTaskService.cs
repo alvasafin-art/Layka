@@ -287,8 +287,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var qwen = saved == null && engine.Id == QwenImageWorkflow.EngineId;
         var nanoUtility = saved == null && PartnerNodes.IsNanoBananaUtility(engine, request.Task);
         var nanoUpscale = nanoUtility && request.Task == AiTaskKind.Upscale;
-        var svg = nanoUtility && request.Task == AiTaskKind.GenerateSvg;
-        var decompose = nanoUtility && request.Task == AiTaskKind.DecomposeImage;
+        var svg = request.Task == AiTaskKind.GenerateSvg;
+        var decompose = request.Task == AiTaskKind.DecomposeImage;
         var paid = saved == null && engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel) && !nanoUpscale;
         var referenceCount = request.ReferenceImages.Count > 0 ? request.ReferenceImages.Count : request.ReferenceImage == null ? 0 : 1;
         if (paid && NanoBanana.IsModel(engine.ApiModel) && referenceCount + NanoBanana.ImageSlots(engine.ApiModel, request.Task) > 14)
@@ -302,6 +302,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             ? 1 : request.Settings.Variants;
         if (variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
         var initialState = editor.Session.History.CurrentId;
+        var artworkRevision = editor.Session.Revision;
         var initialLayer = editor.Session.Document.ActiveLayerId;
         var initialBounds = editor.Session.Document.Bounds;
         var initialRasterPixels = request.Task == AiTaskKind.Upscale ? editor.Session.Document.RasterPixels() : 0;
@@ -496,14 +497,14 @@ public sealed partial class AiTaskService : IAiTaskRunner
                         var references = workflow.OutputNodes.Count == 0 ? result.Images : result.Images.Where(image => image.NodeId != null && workflow.OutputNodes.Contains(image.NodeId)).ToList();
                         if (svg)
                         {
-                            var svgResult = references.FirstOrDefault(reference => reference.NodeId == "saveSvg" &&
-                                Path.GetExtension(reference.Filename).Equals(".svg", StringComparison.OrdinalIgnoreCase))
-                                ?? throw new InvalidDataException("ComfyUI returned no editable SVG.");
-                            svgSource = await client.DownloadSvgAsync(svgResult, linked.Token);
-                            references = references.Where(reference => reference.NodeId == "save").Take(1).ToArray();
+                            var sources = references.Where(reference =>
+                                Path.GetExtension(reference.Filename).Equals(".svg", StringComparison.OrdinalIgnoreCase)).ToArray();
+                            if (sources.Length != 1) throw new InvalidDataException(Locale.T("Expected one SVG source from the provider."));
+                            svgSource = await client.DownloadSvgAsync(sources[0], linked.Token);
+                            continue;
                         }
                         var expected = runs == 1 ? variants : 1;
-                        if ((!svg && references.Count == 0) || variants > 1 && references.Count != expected)
+                        if (references.Count == 0 || variants > 1 && references.Count != expected)
                             throw new InvalidDataException($"ComfyUI returned {references.Count} images; expected {expected}. No result was applied. Try List mode if this workflow does not support Batch.");
                         foreach (var reference in references)
                         {
@@ -518,7 +519,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                             if (editFrame is { } frame)
                                 image = await Task.Run(() => frame.Restore(image, inputs.ContextImage, inputs.ContextImage.Info.Rect, linked.Token));
                             else if (apiInputs != null && !svg && !decompose) image = await Task.Run(() => apiInputs.FinishUnmasked(image, linked.Token));
-                            else if (decompose) image = apiInputs!.UnpadNanoBanana(image);
+                            else if (decompose && apiInputs != null && NanoBanana.IsModel(engine.ApiModel)) image = apiInputs.UnpadNanoBanana(image);
                             else if (qwenInputs != null) image = await Task.Run(() => qwenInputs.Finish(image, linked.Token));
                             else if (editable != null) image = await Task.Run(() => editable.Finish(image, linked.Token));
                             else if (request.Task == AiTaskKind.GenerativeExpand)
@@ -565,10 +566,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var hasExpansionFrame = request.Task == AiTaskKind.GenerativeExpand && inputs.ExpansionBounds != null;
                 layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
                 var collectVariants = variants > 1 || request.CollectVariants;
-                if (svg)
-                    await ApplyNanoBananaSvg(editor.Session, svgSource!, images, targetAvailable, artboard, linked.Token);
-                else if (decompose)
-                    InsertNanoBananaLayers(editor.Session, images, inputs.TargetBounds);
+                if (svg || decompose)
+                    await ApplyArtworkAsync(editor.Session, request.Task, svgSource, images, inputs.TargetBounds,
+                        () => (targetAvailable?.Invoke() ?? true) && editor.Session.Revision == artworkRevision &&
+                            editor.Session.History.CurrentId == initialState && editor.Session.Document.ActiveLayerId == initialLayer,
+                        artboard, linked.Token, allowTransaction || targetAvailable == null);
                 else if (pixelPerfect)
                     await ApplyPixelPerfectLayersAsync(editor.Session, request.Task, binding.OutputMode, images, inputs,
                         binding.OutputIsComposited, collectVariants, layerOnly ? null : request.AppendToVariants,

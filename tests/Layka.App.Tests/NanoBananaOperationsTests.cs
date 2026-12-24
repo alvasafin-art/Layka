@@ -66,14 +66,20 @@ public class NanoBananaOperationsTests
         if (task == AiTaskKind.GenerateSvg)
         {
             Assert.Equal("SaveSVGNode", connection.Graph["saveSvg"]!["class_type"]!.ToString());
-            Assert.Equal(Svg, Encoding.UTF8.GetString(session.ActiveLayer!.SmartObject!.OriginalSvg.Span));
+            Assert.True(session.ActiveLayer!.IsGroup);
+            Assert.NotNull(Assert.Single(session.ActiveLayer.Children).Shape?.Path);
+            Assert.Equal(Svg, Encoding.UTF8.GetString(session.ActiveLayer.OriginalSvg.Span));
         }
         else if (task == AiTaskKind.DecomposeImage)
         {
             Assert.Contains("background first", connection.Graph["gpt"]!["inputs"]!["prompt"]!.ToString());
             Assert.Contains(request.Prompt, connection.Graph["gpt"]!["inputs"]!["prompt"]!.ToString());
             var group = session.Document.Layers.First(layer => layer.Children.Count > 0);
-            Assert.Equal(new[] { "Layer 2", "Layer 1", "Background" }, group.Children.Select(layer => layer.Name));
+            Assert.Equal(new[] { "Background", "Layer 1", "Layer 2" }, group.Children.Select(layer => layer.Name));
+            using var result = DocumentRenderer.Flatten(session.Document);
+            Assert.Equal(SKColors.Blue, result.GetPixel(2, 2));
+            Assert.Equal(SKColors.Red, result.GetPixel(14, 14));
+            Assert.Equal(SKColors.Green, result.GetPixel(23, 15));
         }
         else
         {
@@ -353,8 +359,61 @@ public class NanoBananaOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData(AiTaskKind.GenerateSvg)]
+    [InlineData(AiTaskKind.DecomposeImage)]
+    public async Task Assigned_workflow_delivers_artwork_without_a_partner_node(AiTaskKind task)
+    {
+        var connection = new ComfyConnection(task) { Custom = true };
+        var settings = new WorkflowPreferences();
+        var graph = JsonNode.Parse("""
+            {"in":{"class_type":"LoadImage","inputs":{"image":"test.png"}},
+             "custom":{"class_type":"AnyModel","inputs":{"text":"test","source":["in",0]}},
+             "out":{"class_type":"SaveImage","inputs":{"images":["custom",0]}}}
+            """)!.AsObject();
+        if (task == AiTaskKind.GenerateSvg)
+            graph["out"] = JsonNode.Parse("""{"class_type":"SaveSVGNode","inputs":{"svg":["custom",0]}}""");
+        connection.Nodes.Add("AnyModel");
+        settings.Assignments[task] = "mine";
+        settings.Workflows["mine"] = new("Other model", graph, new()
+        {
+            ["prompt"] = new() { NodeId = "custom", Input = "text" },
+            ["sourceImage"] = new() { NodeId = "in", Input = "image" }
+        });
+        var service = new AiTaskService(() => "http://localhost:8188",
+            Path.Combine(AppContext.BaseDirectory, "ai", "engines"), _ => connection) { WorkflowSettings = () => settings };
+        var session = EditorSession.NewCanvas(48, 32, SKColors.White);
+        await service.RunAsync(new EditorCommandService(session), new() { Task = task, Prompt = "A red square" },
+            TestContext.Current.CancellationToken);
+        Assert.True(session.ActiveLayer!.IsGroup);
+        Assert.Equal(task == AiTaskKind.GenerateSvg ? 1 : 3, session.ActiveLayer.Children.Count);
+        Assert.Single(session.Document.Layers.Where(l => l.IsGroup));
+        Assert.Equal(1, session.History.Count);
+    }
+
+    [Fact]
+    public async Task Invalid_artwork_and_stale_results_leave_the_document_alone()
+    {
+        var session = EditorSession.NewCanvas(48, 32);
+        var token = TestContext.Current.CancellationToken;
+        using var flat = Pixels.NewColor(48, 32);
+        flat.Erase(SKColors.White);
+        var png = Convert.ToBase64String(DirectImageEdit.EncodePng(flat));
+        var raster = Encoding.UTF8.GetBytes($"<svg><image width='48' height='32' href='data:image/png;base64,{png}'/></svg>");
+        Task Apply(byte[]? svg, bool fresh) => AiTaskService.ApplyArtworkAsync(session, AiTaskKind.GenerateSvg, svg,
+            [flat], session.Document.Bounds, () => fresh, null, token);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Apply(raster, true));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Apply(null, true));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Apply(Encoding.UTF8.GetBytes(Svg), false));
+        await Assert.ThrowsAsync<InvalidDataException>(() => AiTaskService.ApplyArtworkAsync(session, AiTaskKind.DecomposeImage,
+            null, [flat, flat], session.Document.Bounds, null, null, token));
+        Assert.Equal(0, session.History.Count);
+        Assert.Single(session.Document.Layers);
+    }
+
     private sealed class ComfyConnection(AiTaskKind task) : IComfyConnection
     {
+        internal bool Custom { get; init; }
         internal readonly HashSet<string> Nodes = ["LoadImage", "SaveImage", "SaveSVGNode",
             PartnerNodes.NanoBananaSvg, NanoBanana.Node3, PartnerNodes.NanoBananaUpscale];
         internal JsonObject? Graph { get; private set; }
@@ -391,7 +450,7 @@ public class NanoBananaOperationsTests
             Graph = workflow;
             IReadOnlyList<ComfyImageReference> files = task switch
             {
-                AiTaskKind.GenerateSvg => [new("output.svg", "", "output", "saveSvg"), Image(0)],
+                AiTaskKind.GenerateSvg => [new("output.SVG", "", "output", Custom ? "out" : "saveSvg"), Image(0)],
                 AiTaskKind.DecomposeImage => [Image(0), Image(1), Image(2)],
                 _ => [Image(0)]
             };
@@ -400,8 +459,16 @@ public class NanoBananaOperationsTests
 
         private static ComfyImageReference Image(int index) => new($"image-{index}.png", "", "output", "save");
 
-        public Task<SKBitmap> DownloadAsync(ComfyImageReference image, CancellationToken cancellationToken) =>
-            Task.FromResult(Pixels.NewColor(96, 64));
+        public Task<SKBitmap> DownloadAsync(ComfyImageReference image, CancellationToken cancellationToken)
+        {
+            Assert.NotEqual(AiTaskKind.GenerateSvg, task);
+            var bitmap = Pixels.NewColor(96, 64);
+            using var canvas = new SKCanvas(bitmap);
+            canvas.Clear(image.Filename == "image-0.png" ? SKColors.Blue : SKColors.Transparent);
+            using var paint = new SKPaint { Color = image.Filename == "image-1.png" ? SKColors.Red : SKColors.Green };
+            if (image.Filename != "image-0.png") canvas.DrawRect(image.Filename == "image-1.png" ? 18 : 38, 16, 40, 32, paint);
+            return Task.FromResult(bitmap);
+        }
 
         public Task<byte[]> DownloadSvgAsync(ComfyImageReference image, CancellationToken cancellationToken) =>
             Task.FromResult(Encoding.UTF8.GetBytes(Svg));

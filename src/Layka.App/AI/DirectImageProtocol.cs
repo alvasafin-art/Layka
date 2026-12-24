@@ -15,7 +15,7 @@ internal sealed record DirectImageContract(DirectImageProtocol Protocol, bool Ed
         AiTaskKind.Upscale => Edit && Upscale,
         AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection => Edit && (Transparent || MaskOutput != null),
         AiTaskKind.DecomposeImage => Edit && Layers,
-        AiTaskKind.GenerateSvg => Svg && (!hasReferences || Edit && References),
+        AiTaskKind.GenerateSvg => Svg && (hasReferences ? Edit && References : Generate || Edit),
         AiTaskKind.GenerateImage => Generate && (!hasReferences || Edit && References),
         _ => Edit && (!hasReferences || References) && (!masked || Mask || References)
     };
@@ -109,6 +109,10 @@ internal static class DirectImageProtocols
                 Generate: ImagesMethod("generations") || ImagesMethod("edits") && hasInputs,
                 Mask: !betterNano && Mask(DirectImageProtocol.Images, Offered(advertised, "mask") || knownMask),
                 Transparent: !betterNano && Transparency(DirectImageProtocol.Images, rgba || background == null && knownAlpha),
+                Layers: Feature("layers_protocols", DirectImageProtocol.Images, false),
+                Svg: Feature("svg_protocols", DirectImageProtocol.Images, false) ||
+                    !Denied(advertised, "svg_protocols") && !Offered(advertised, "svg_protocols") &&
+                    Offered(advertised, "output_format") && advertised!["output_format"].Contains("svg"),
                 Upscale: Offered(advertised, "upscale_factor"), MaskOutput: separateMask));
         }
 
@@ -142,7 +146,9 @@ internal static class DirectImageProtocols
 
         bool AllowsOperation(string field) => !Denied(advertised, field) &&
             (advertised?.GetValueOrDefault(field) is not { } values ||
-                values.Select(Normalize).Select(OperationAlias).Contains(Operation(task)));
+                values.Select(Normalize).Select(OperationAlias).Any(value => value == Operation(task) ||
+                    task == AiTaskKind.GenerateSvg && (value is "svg" or "generate-svg" || value == "generate" && !hasInputs) ||
+                    task == AiTaskKind.DecomposeImage && value is "layers" or "decompose-image"));
         bool Permits(DirectImageProtocol protocol, bool fallback) =>
             (api.RequiredProtocol is not { } required || required == protocol) &&
             !Denied(advertised, AdvertisedEndpoints) && (declared == null ? fallback : declared.Contains(protocol));

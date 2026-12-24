@@ -115,6 +115,8 @@ public sealed record TextFontRun(int Start, int Length, string FontFamily, bool 
 /// <summary>Live text: kept as characters and redrawn sharp whenever it is edited or its layer is scaled.</summary>
 public sealed partial record TextStyle
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SvgSource? FontSource { get; internal init; }
     public const int MaxFamilyName = 200;
     public const string DefaultFontFamily = "Inter";
     public const int MaxLength = 100_000;
@@ -417,7 +419,7 @@ public sealed partial record TextStyle
     }
 
     /// <summary>The style the next text takes: the same look, without this text's wording, box and per-letter colors and faces.</summary>
-    public TextStyle AsDefaults() => this with { Text = "", BoxWidth = null, BoxHeight = null, Path = null, IsVertical = false, AutoBoxHeight = false, ColorRuns = null, FontRuns = null, SizeRuns = null, FormatRuns = null };
+    public TextStyle AsDefaults() => this with { Text = "", FontSource = null, BoxWidth = null, BoxHeight = null, Path = null, IsVertical = false, AutoBoxHeight = false, ColorRuns = null, FontRuns = null, SizeRuns = null, FormatRuns = null };
 
     private List<TextFace> UnitFaces()
     {
@@ -462,7 +464,7 @@ public sealed partial record TextStyle
     // The runs are a list, which a record compares by reference; styles are compared everywhere to tell a real change
     // from none, so equality is spelled out. A new property belongs in both members.
     public bool Equals(TextStyle? other) =>
-        other is not null && Text == other.Text && FontFamily == other.FontFamily && Size == other.Size && Color == other.Color && FillGradient == other.FillGradient
+        other is not null && FontSource == other.FontSource && Text == other.Text && FontFamily == other.FontFamily && Size == other.Size && Color == other.Color && FillGradient == other.FillGradient
         && Bold == other.Bold && Italic == other.Italic && FontStyle == other.FontStyle && Alignment == other.Alignment && Tracking == other.Tracking && Leading == other.Leading
         && Type == other.Type && BoxWidth == other.BoxWidth && BoxHeight == other.BoxHeight && Path == other.Path && IsVertical == other.IsVertical && AutoBoxHeight == other.AutoBoxHeight && CompactFrame == other.CompactFrame
         && (ColorRuns == null ? other.ColorRuns == null : other.ColorRuns != null && ColorRuns.SequenceEqual(other.ColorRuns))
@@ -471,7 +473,7 @@ public sealed partial record TextStyle
         && (SizeRuns == null ? other.SizeRuns == null : other.SizeRuns != null && SizeRuns.SequenceEqual(other.SizeRuns));
 
     public override int GetHashCode() =>
-        HashCode.Combine(HashCode.Combine(Text, Type, AutoBoxHeight, Path, IsVertical, CompactFrame, FillGradient), FontFamily, Size, Color, Bold, Italic, Alignment, HashCode.Combine(Tracking, Leading, BoxWidth, BoxHeight, ColorRuns?.Count ?? 0, FontRuns?.Count ?? 0, FontStyle, SizeRuns?.Count ?? 0));
+        HashCode.Combine(HashCode.Combine(FontSource, Text, Type, AutoBoxHeight, Path, IsVertical, CompactFrame, FillGradient), FontFamily, Size, Color, Bold, Italic, Alignment, HashCode.Combine(Tracking, Leading, BoxWidth, BoxHeight, ColorRuns?.Count ?? 0, FontRuns?.Count ?? 0, FontStyle, SizeRuns?.Count ?? 0));
 
     /// <summary>The same text drawn <paramref name="factor"/> times as large: size, spacing and box together.</summary>
     public TextStyle Scaled(double factor) => Scaled(factor, factor);
@@ -577,6 +579,8 @@ public sealed partial class Layer
     public TextStyle? Text { get; set; }
     /// <summary>Embedded editable content; Pixels is its shared immutable render cache.</summary>
     public SmartObjectSource? SmartObject { get; set; }
+    public SvgSource? ArtworkSource { get; internal set; }
+    public ReadOnlyMemory<byte> OriginalSvg => ArtworkSource?.Bytes ?? SmartObject?.OriginalSvg ?? default;
     public SmartMockupSettings? SmartMockup { get; set; }
     public SceneDepthEffect? SceneDepth { get; set; }
     public GeometryHarmonizeSettings? GeometryHarmonize { get; set; }
@@ -715,7 +719,7 @@ public sealed partial class Layer
         {
             Id = newIds ? Guid.NewGuid() : Id, Name = Name, ColorLabel = ColorLabel, Kind = Kind, Visible = Visible, Opacity = Opacity, FillOpacity = FillOpacity, Blend = Blend,
             Pixels = Pixels, Transform = Transform, Warp = Warp, warpCache = warpCache, warpGeometry = warpGeometry, Mask = Mask, MaskLinked = MaskLinked, MaskFollowsWarp = MaskFollowsWarp, MaskTransform = MaskTransform, MaskDefault = MaskDefault, MaskEnabled = MaskEnabled, MaskDensity = MaskDensity, MaskFeather = MaskFeather, Clipped = Clipped, BlendIf = BlendIf,
-            Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
+            Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, ArtworkSource = ArtworkSource, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
             AutoLayout = AutoLayout, AutoLayoutItem = AutoLayoutItem, LayoutFrame = LayoutFrame,
             SharedTextStyle = SharedTextStyle, SharedAppearanceStyle = SharedAppearanceStyle,
             SharedFillStyle = SharedFillStyle, SharedStrokeStyle = SharedStrokeStyle,

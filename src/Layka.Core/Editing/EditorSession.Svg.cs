@@ -6,11 +6,12 @@ namespace Layka.Editing;
 public sealed partial class EditorSession
 {
     /// <summary>Adopts a freshly decoded SVG. Position its viewport, including transparent margins, as one undo step.</summary>
-    public Layer PlaceSvg(Document artwork, string name, SKPoint? center = null)
+    public Layer PlaceSvg(Document artwork, string name, SKPoint? center = null, SvgSource? generated = null)
     {
         FinishText();
+        var group = generated != null || artwork.Layers.Count > 1;
         if (artwork.Layers.Count == 0 || document.AllLayers().Count() + artwork.AllLayers().Count()
-            + (artwork.Layers.Count > 1 ? 1 : 0) > MaxLayers)
+            + (group ? 1 : 0) > MaxLayers)
             throw new InvalidDataException("The SVG is empty or exceeds the document layer limit.");
         if (document.RasterPixels() + artwork.RasterPixels() > DocumentLimits.DocumentPixelBudget)
             throw new InvalidDataException("The SVG exceeds the document memory limit.");
@@ -26,10 +27,15 @@ public sealed partial class EditorSession
         var dy = Math.Round(point.Y - artwork.Height / 2d);
         foreach (var layer in artwork.AllLayers())
             if (layer.Pixels != null) layer.TranslateContent(dx, dy);
-        var root = artwork.Layers.Count == 1 ? artwork.Layers[0] : Layer.Group(name);
-        if (artwork.Layers.Count > 1) root.Children.AddRange(artwork.Layers);
+        var root = group ? Layer.Group(name) : artwork.Layers[0];
+        if (group) root.Children.AddRange(artwork.Layers);
         else root.Name = name;
-        Apply("Import SVG", () => document.InsertAboveActive(root));
+        if (generated != null)
+        {
+            root.ArtworkSource = generated;
+            root.Tags.Add("ai-generated");
+        }
+        Apply(generated == null ? "Import SVG" : "AI Generate editable SVG", () => document.InsertAboveActive(root));
         EditingMask = false;
         InvalidateAll();
         LayersChanged?.Invoke();

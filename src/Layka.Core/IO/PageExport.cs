@@ -9,6 +9,8 @@ public static class PageExport
     public static byte[] Encode(SKBitmap bitmap, ExportFormat format, double resolution,
         Document? document = null, RasterExportOptions options = default)
     {
+        if (format == ExportFormat.Svg && document != null &&
+            SvgExport.TryEncode(document, bitmap.Width, bitmap.Height, options) is { } editable) return editable;
         using var output = new MemoryStream();
         void Draw(SKCanvas canvas)
         {

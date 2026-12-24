@@ -4010,3 +4010,10 @@ Remove from favorites	Убрать из избранного
 Replace with current brush…	Заменить текущей кистью…
 Replace with current brush?	Заменить текущей кистью?
 Static tip	Статичный отпечаток
+The provider returned no SVG source.	Поставщик не вернул исходный SVG.
+Expected one SVG source from the provider.	Поставщик должен вернуть один исходный SVG.
+This SVG uses unsupported artwork. No preview was substituted.	Этот SVG содержит неподдерживаемые элементы. Растровое превью не добавлено.
+This SVG contains no editable shapes or text.	В этом SVG нет редактируемых фигур или текста.
+Expected separate layers with the same canvas size.	Нужны отдельные слои с одинаковым размером холста.
+The generated layers exceed the document limits.	Полученные слои превышают ограничения документа.
+The foreground layers must contain both artwork and transparency.	Слои переднего плана должны содержать изображение и прозрачные области.

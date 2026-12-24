@@ -223,6 +223,14 @@ internal static class DirectImageHttp
             return CompleteImage(DecodeBase64(value.AsSpan(comma + 1), maximumBytes), token);
         }
 
+        using var downloaded = await DownloadResultAsync(value, configuredEndpoint, maximumBytes, progress, token, transport, proxy, resolve);
+        return CompleteImage(DirectImageGenerator.Decode(downloaded, pngOnly: false, maximumBytes: maximumBytes), token);
+    }
+
+    internal static async Task<MemoryStream> DownloadResultAsync(string value, Uri configuredEndpoint, int maximumBytes,
+        IProgress<TransferProgress>? progress, CancellationToken token, HttpClient? transport = null,
+        IWebProxy? proxy = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
+    {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || !AllowsResultAddress(uri, configuredEndpoint))
             throw new InvalidDataException("The image API returned an unsafe image download address.");
 
@@ -288,9 +296,7 @@ internal static class DirectImageHttp
                     };
                     throw new InvalidDataException($"{Locale.T(reason)} (HTTP {(int)result.StatusCode})");
                 }
-                using var stream = await ReadBoundedAsync(result.Content, progress, maximumBytes, token);
-                token.ThrowIfCancellationRequested();
-                return CompleteImage(DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes), token);
+                return await ReadBoundedAsync(result.Content, progress, maximumBytes, token);
             }
             catch (Exception error) when (error is HttpRequestException or IOException or SocketException)
             {

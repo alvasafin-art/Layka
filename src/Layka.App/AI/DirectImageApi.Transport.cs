@@ -151,7 +151,13 @@ internal sealed partial class DirectImageApi
             advertised == null && profile.Parameters?.Contains("size") != false) input["size"] = size;
         if (!DirectImageProtocols.Denied(advertised, "response_format") &&
             (profile.InlineResult || requestProvider == ImageApiProvider.Polza)) input["response_format"] = "b64_json";
-        if (!betterNano && !input.ContainsKey("output_format") && DirectImageProtocols.Offered(advertised, "output_format"))
+        if (task == AiTaskKind.GenerateSvg)
+        {
+            if (DirectImageProtocols.Offered(advertised, "output_format") && advertised!["output_format"].Contains("svg"))
+                input["output_format"] = "svg";
+            else input.Remove("output_format");
+        }
+        else if (!betterNano && !input.ContainsKey("output_format") && DirectImageProtocols.Offered(advertised, "output_format"))
         {
             var formats = advertised!["output_format"];
             var selected = new[] { "png", "webp", "jpeg" }.FirstOrDefault(format => formats.Length == 0 || formats.Contains(format));
@@ -381,6 +387,12 @@ internal sealed partial class DirectImageApi
                     : DirectImageHttp.DecodeBase64(maskData, maximumBytes);
             entry = mask;
         }
+        return await ReadPlaneAsync(entry, maximumBytes, progress, token);
+    }
+
+    private async Task<SKBitmap> ReadPlaneAsync(JsonElement entry, int maximumBytes,
+        IProgress<TransferProgress>? progress, CancellationToken token)
+    {
         if (TryProperty(entry, "b64_json", out var encoded) && encoded.ValueKind == JsonValueKind.String && encoded.GetString() is { Length: > 0 } base64)
             return base64.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
                 ? await DirectImageHttp.ReadImageAsync(base64, baseAddress, maximumBytes, progress, token)

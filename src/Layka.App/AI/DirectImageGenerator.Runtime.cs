@@ -140,7 +140,22 @@ internal sealed partial record DirectImageGenerator
         }
     }
 
-    internal Task<GeminiImageResult> RunGeminiAsync(AiTaskKind task, string prompt, int width, int height,
+    internal Task<ImageGenerationResult> RunArtworkAsync(AiTaskKind task, string prompt, int width, int height,
+        DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings, CancellationToken token,
+        IProgress<Layka.IO.TransferProgress>? progress, string? draftKey, HttpClient? transport, Action<ImageApiRate> onCharge)
+    {
+        var contract = Contract(task, HasReferences(task, files), false)
+            ?? throw new AiOperationUnavailableException("The connection does not support this artwork request.");
+        if (contract.IsGemini)
+            return RunGeminiAsync(task, prompt, width, height, files, settings, token, progress, draftKey, transport, onCharge, contract);
+        var api = Api;
+        var key = draftKey ?? ConnectionKey(api.CredentialEndpoint);
+        if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
+        return api.GenerateArtworkAsync(key, Model, task, prompt, width, height, files, settings, AdvertisedParameters,
+            contract, token, progress, transport, onCharge);
+    }
+
+    internal Task<ImageGenerationResult> RunGeminiAsync(AiTaskKind task, string prompt, int width, int height,
         DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings, CancellationToken token,
         IProgress<Layka.IO.TransferProgress>? progress = null, string? draftKey = null, HttpClient? transport = null,
         Action<ImageApiRate>? onCharge = null, DirectImageContract? contract = null, TimeSpan? requestTimeout = null)
