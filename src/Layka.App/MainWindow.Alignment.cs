@@ -1,12 +1,37 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Layka.Editing;
+using Layka.Model;
 
 namespace Layka.App;
 
 public sealed partial class MainWindow
 {
     private AlignmentReference alignmentReference = AlignmentReference.Selection;
+    private double objectGap = 16;
+
+    private Control ObjectSpacing(EditorSession s)
+    {
+        var number = Ui.Number(objectGap, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, value => objectGap = value,
+            format: "0.##", width: double.NaN);
+        number.Name = "ObjectGap";
+        var input = PropertyNumber(number, Icons.Ruler, Locale.T("Gap (px)"), Ui.Label(Locale.T("px"), Palette.Secondary, 12));
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 4 };
+        row.Children.Add(input);
+        foreach (var horizontal in new[] { true, false })
+        {
+            var button = Ui.IconButton(Icons.Packed(horizontal ? "distribute-x" : "distribute-y"),
+                horizontal ? "Set horizontal gap from the leftmost object" : "Set vertical gap from the topmost object",
+                () => { if (session == s) s.DistributeObjectGaps(horizontal, (float)objectGap); }, 16);
+            button.Name = horizontal ? "SetHorizontalGap" : "SetVerticalGap";
+            button.Width = button.Height = 30;
+            button.MinWidth = 0;
+            button.Padding = default;
+            AddAt(row, button, horizontal ? 1 : 2);
+        }
+        row.IsEnabled = s.CanSetObjectSpacing;
+        return Ui.Column(6, InspectorHeading("Spacing"), row, InspectorRule());
+    }
 
     private void BuildAlignmentFields(StackPanel row)
     {

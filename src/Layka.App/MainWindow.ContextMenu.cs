@@ -63,7 +63,7 @@ public sealed partial class MainWindow
                 ? current.ActiveLayer : canvas.ContextLayer(point);
             if (onCanvas && target != null && !current.Document.SelectedLayerIds.Contains(target.Id))
                 highlight = target;
-            flyout = CanvasCommandFlyout(CanvasCommands(current, target, transform, onCanvas));
+            flyout = CanvasCommandFlyout(CanvasCommands(current, target, transform, onCanvas, point));
         }
         if (flyout != null) ShowCanvasFlyout(current, flyout, point, highlight);
     }
@@ -137,7 +137,7 @@ public sealed partial class MainWindow
         return menu.Items.Count > 0 ? menu : null;
     }
 
-    private IEnumerable<object> CanvasCommands(EditorSession current, Layer? target, bool transform, bool onCanvas)
+    private IEnumerable<object> CanvasCommands(EditorSession current, Layer? target, bool transform, bool onCanvas, Point? point = null)
     {
         var selected = target != null && current.Document.SelectedLayerIds.Contains(target.Id);
         var several = selected && current.Document.SelectedLayerIds.Count > 1;
@@ -220,6 +220,31 @@ public sealed partial class MainWindow
         }
 
         if (target == null) yield break;
+        if (current.Tool == Tool.Move && point is { } location && canvas.LayersUnderPointer(location) is { Count: > 1 } stack)
+        {
+            var pick = new MenuItem { Header = Locale.T("Select layer"), Name = "PickLayer" };
+            var revision = current.Revision;
+            foreach (var layer in stack)
+            {
+                bool Valid() => StillCurrent() && current.Revision == revision && current.FreeTransform == null &&
+                    current.Document.Find(layer.Id) == layer;
+                var entry = new MenuItem { Header = layer.Name };
+                entry.PointerEntered += (_, _) => { if (Valid()) canvas.PreviewContextLayer(layer); };
+                entry.PointerExited += (_, _) =>
+                {
+                    if (editorContextFlyout?.IsOpen == true && Valid()) canvas.PreviewContextLayer(selected ? null : target);
+                };
+                entry.Click += (_, _) =>
+                {
+                    if (!Valid()) return;
+                    current.SelectLayer(layer.Id);
+                    canvas.EnterSelectedLayerGroup(layer.Id);
+                };
+                pick.Items.Add(entry);
+            }
+            yield return pick;
+            yield return new Separator();
+        }
         if (several)
         {
             yield return Item("Transform Layer", enabled: CanTransform);

@@ -30,6 +30,7 @@ public sealed partial class TransformEdit
 
     /// <summary>The frame being manipulated: an unrotated rectangle plus a rotation about its center.</summary>
     public SKRect StartFrame { get; }
+    internal bool CreatedCopies { get; init; }
     public double StartRotation { get; }
     public SKRect Frame { get; private set; }
     public double Rotation { get; private set; }
@@ -79,12 +80,25 @@ public sealed partial class TransformEdit
     /// The frame's document-space corners, top-left first. A distorted layer's frame is the distorted shape itself, so
     /// the handles sit where the corners were dragged to rather than on the rectangle they started from.
     /// </summary>
-    public SKPoint[] Corners()
+    public SKPoint[] Corners() => DistortedCorners() ?? FrameCorners(Frame, Rotation);
+
+    /// <summary>Rotation preserves the local size. Distortion changes the visible
+    /// extents without necessarily changing the underlying scale rectangle.</summary>
+    public SKSize DisplaySize
+    {
+        get
+        {
+            if (DistortedCorners() is not { } points) return Frame.Standardized.Size;
+            return new(points.Max(p => p.X) - points.Min(p => p.X), points.Max(p => p.Y) - points.Min(p => p.Y));
+        }
+    }
+
+    private SKPoint[]? DistortedCorners()
     {
         if (overrideCorners != null) return overrideCorners;
         if (!hasFrameOverride && layers.Count == 1 && layers[0].Layer is { Transform.Distort: not null } distorted)
             return (maskTarget != null ? distorted.Transform : distorted.ControlTransform).FrameCorners();
-        return FrameCorners(Frame, Rotation);
+        return null;
     }
 
     private static SKPoint[] FrameCorners(SKRect frame, double rotation) =>
@@ -114,11 +128,13 @@ public sealed partial class TransformEdit
         session.Invalidate(Geometry.Union(before, Area()));
     }
 
-    public void MoveBy(float dx, float dy)
+    public void MoveBy(float dx, float dy) => MoveBy(dx, dy, null);
+
+    internal void MoveBy(float dx, float dy, Layer? individualRoot)
     {
         layoutPlacements ??= maskTarget != null || hasFrameOverride || session.IsEditingMask || session.IsEditingChannel
             ? []
-            : session.LayoutMovePlacementTargets().Select(layer => new LayoutPlacement(layer, layer.AutoLayout, layer.LayoutFrame,
+            : session.LayoutMovePlacementTargets(individualRoot).Select(layer => new LayoutPlacement(layer, layer.AutoLayout, layer.LayoutFrame,
                 layer.MaskTransform, layer.Mask != null && !layer.MaskLinked ? layer.MaskMatrix : null)).ToArray();
         var frame = SKRect.Create(StartFrame.Left + dx, StartFrame.Top + dy, StartFrame.Width, StartFrame.Height);
         if (frame == Frame && overrideCorners == null && (IsMovingAutoLayout || layoutPlacements.Length == 0)) return;
@@ -837,7 +853,7 @@ public sealed partial class EditorSession
             maskOwners.Clear();
             targets = CollectTransformTargets(maskOwners);
         }
-        Transform = new TransformEdit(this, targets, maskTarget == null ? maskOwners : [], maskTarget);
+        Transform = new TransformEdit(this, targets, maskTarget == null ? maskOwners : [], maskTarget) { CreatedCopies = duplicate };
         if (duplicate) { InvalidateAll(); LayersChanged?.Invoke(); }
         return Transform;
     }
@@ -898,8 +914,14 @@ public sealed partial class EditorSession
         if (changed)
         {
             var before = History.CurrentId;
+            var run = original.CreatedCopies ? null : CurrentCopies;
             Commit();
-            if (History.CurrentId != before) lastTransform = recipe;
+            if (History.CurrentId != before)
+            {
+                lastTransform = recipe;
+                if ((original.CreatedCopies || run != null) && recipe is { Warp: null } && !layoutMove)
+                    RememberCopies(CombineSteps(run?.Step, recipe));
+            }
         }
         else if (free != null) pendingBefore = null;
         else Cancel();

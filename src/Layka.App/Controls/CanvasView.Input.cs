@@ -11,7 +11,7 @@ namespace Layka.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, Shadow, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy, ArtboardMove, ArtboardResize }
+    private enum Drag { None, Pan, Marquee, ObjectMarquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, Shadow, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy, ArtboardMove, ArtboardResize }
     private bool brushPreparationRequested;
     public event Action<Point>? PaintShapeRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
@@ -275,7 +275,8 @@ public sealed partial class CanvasView
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
             else if (!controlHover && HitShapeFrame(cursorScreen) is var shapeHandle &&
-                shapeHandle is not (TransformHandle.None or TransformHandle.Move)) type = TransformCursor(shapeHandle);
+                shapeHandle is not (TransformHandle.None or TransformHandle.Move) && CurrentFrame() is { } shapeFrame)
+                type = FrameCursor(shapeHandle, shapeFrame);
             else if (temporaryMove || (controlHover && drag == Drag.None && session.Tool != Tool.Pen && !CanTransformShape()))
                 type = StandardCursorType.SizeAll;
             else if (session.ColorRange != null) type = StandardCursorType.Cross; // Every click picks a color while the panel is open.
@@ -341,6 +342,8 @@ public sealed partial class CanvasView
         pressScreen = cursorScreen = point.Position;
         pressTopLevel = e.GetPosition(TopLevel.GetTopLevel(this));
         horizontalDrag = null;
+        gapGuides = [];
+        measuring = false;
         pendingMoveDoubleClick = false;
         dragSnaps = null;
         pressDocument = currentDocument = ToDocument(point.Position);
@@ -804,6 +807,7 @@ public sealed partial class CanvasView
             case Drag.Transform:
                 ShowLibraryCopyCue(session.FreeTransform == null && IsOverLibraryCopyTarget(position));
                 if (!libraryCopyOver) DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+                else TransformPreviewChanged?.Invoke();
                 break;
             case Drag.WarpNode: DragWarpPoint(shift); break;
             case Drag.SmartMockup: UpdateMockupPointer(currentDocument, shift); break;
@@ -985,6 +989,11 @@ public sealed partial class CanvasView
 
         switch (finished)
         {
+            case Drag.ObjectMarquee:
+                if (moved) session.SelectObjects(MarqueeObjects(ToDocument(releasePosition)), extendMarquee);
+                else if (marqueeBackground is { } background) session.SelectLayer(background, extendMarquee);
+                else if (!extendMarquee) session.ClearLayerSelection();
+                break;
             case Drag.Artboard:
                 FinishArtboardDraw(ToDocument(releasePosition));
                 if (session.Tool == Tool.Crop) ToolStateChanged?.Invoke();
@@ -1481,6 +1490,11 @@ public sealed partial class CanvasView
         double radius = Distance(closest.P, screen);
         foreach (var candidate in handles)
         {
+            if (allowRotate && candidate.H is TransformHandle.Top or TransformHandle.Right or TransformHandle.Bottom or TransformHandle.Left)
+            {
+                var edge = candidate.H switch { TransformHandle.Top => 0, TransformHandle.Right => 1, TransformHandle.Bottom => 2, _ => 3 };
+                if (Distance(points[edge], points[(edge + 1) % 4]) < MidpointHandleThreshold) continue;
+            }
             var distance = Distance(candidate.P, screen);
             if (distance < radius) (closest, radius) = (candidate, distance);
         }
@@ -1517,14 +1531,15 @@ public sealed partial class CanvasView
         if (RulerAt(position) is { } axis) type = axis == GuideAxis.Vertical ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth;
         else
         {
-            var hit = ShowTransformControls && CurrentFrame() is { } frame
+            var frame = ShowTransformControls ? CurrentFrame() : null;
+            var hit = frame != null
                 ? HitFrame(frame, position, allowRotate: true) : TransformHandle.None;
             if (session?.FreeTransform is { } free && Distance(position, ToScreen(free.Pivot)) <= 6)
                 type = StandardCursorType.Cross;
             else if (session?.FreeTransform != null && (hit == TransformHandle.None || FreeMode == TransformMode.Rotate && hit != TransformHandle.Move))
                 type = TransformCursor(TransformHandle.Rotate);
             else if (hit is not (TransformHandle.None or TransformHandle.Move))
-                type = TransformCursor(hit);
+                type = FrameCursor(hit, frame!);
             else if (HitGuide(position) is { } guide)
                 type = guide.Axis == GuideAxis.Vertical ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth;
             else if (hit == TransformHandle.Move) type = StandardCursorType.SizeAll;
@@ -1575,7 +1590,7 @@ public sealed partial class CanvasView
     }
 
     private static Layer? PickLayer(List<Layer> layers, SKPoint point, float scale, bool pickChild,
-        List<Layer> parents, Layer? scope, int scopeDepth)
+        List<Layer> parents, Layer? scope, int scopeDepth, List<Layer>? stack = null)
     {
         for (var i = layers.Count - 1; i >= 0; i--)
         {
@@ -1584,14 +1599,17 @@ public sealed partial class CanvasView
             // Live text is picked by its editable box, including spaces and thin glyphs. Keep stack order:
             // an opaque layer above the text still wins, and layer/group masks still constrain the hit.
             if (layer.Pixels != null && layer.Bounds.Contains(point) && PickCoverage(layer, point, scale, parents) > 12)
-                return pickChild || parents.Count == scopeDepth ? layer : parents[scopeDepth];
+            {
+                if (stack == null) return pickChild || parents.Count == scopeDepth ? layer : parents[scopeDepth];
+                stack.Add(layer);
+            }
             if (!pickChild && layer != scope && layer.AutoLayout != null && layer.Opacity > 0 &&
                 EditorSession.LayoutBounds(layer).Contains(point))
                 return parents.Count == scopeDepth ? layer : parents[scopeDepth];
             if (layer.Children.Count == 0) continue;
             parents.Add(layer);
             var child = PickLayer(layer.Children, point, scale, pickChild, parents, scope,
-                layer == scope ? parents.Count : scopeDepth);
+                layer == scope ? parents.Count : scopeDepth, stack);
             parents.RemoveAt(parents.Count - 1);
             if (child != null) return child;
         }
@@ -1652,8 +1670,12 @@ public sealed partial class CanvasView
             !(frame == TransformHandle.Move && transformSelection != null && !direct && !extend) &&
             !(session.CanMovePixels && InsideSelection(currentDocument))
             ? (AutoSelect || direct || MoveGroupScope != null ? MoveTarget(ToDocument(position), frame, direct, extend) : session.ActiveLayer) : null;
+        var measure = modifiers.HasFlag(KeyModifiers.Alt) && !spaceDown && !OverRuler(position) &&
+            !session.IsEditingMask && !session.IsEditingChannel && session.Selection == null;
+        if (measure) target = MoveLayerAt(ToDocument(position), direct);
         var id = target?.Id;
-        if (id == moveHover) return;
+        if (id == moveHover && measuring == measure) return;
+        measuring = measure;
         moveHover = id;
         InvalidateCanvas();
     }
@@ -1726,9 +1748,11 @@ public sealed partial class CanvasView
             InvalidateCanvas();
         }
         var alt = key is Key.LeftAlt or Key.RightAlt ? down : modifiers.HasFlag(KeyModifiers.Alt);
-        if (cursorInside && session?.Tool == Tool.Move && key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift)
+        if (cursorInside && session?.Tool == Tool.Move && key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt)
         {
-            var flag = key is Key.LeftCtrl or Key.RightCtrl ? KeyModifiers.Control : KeyModifiers.Shift;
+            var flag = key is Key.LeftCtrl or Key.RightCtrl ? KeyModifiers.Control :
+                key is Key.LeftAlt or Key.RightAlt ? KeyModifiers.Alt : KeyModifiers.Shift;
+            lastMoveHover = null;
             UpdateMoveHover(cursorScreen, down ? modifiers | flag : modifiers & ~flag);
         }
         SetModifierHover(control, alt);
@@ -1791,6 +1815,15 @@ public sealed partial class CanvasView
             bool extend = dragModifiers.HasFlag(KeyModifiers.Shift);
             var hit = MoveTarget(pressDocument, handle, control, extend);
             var pick = AutoSelect || control || clicks >= 2 || MoveGroupScope != null;
+            if (session.Tool == Tool.Move && pick && !session.IsEditingMask && clicks == 1 &&
+                (hit == null || session.PositionLocked(hit) && hit.ControlBounds == (SKRect)session.Document.Bounds))
+            {
+                marqueeBackground = hit?.Id;
+                extendMarquee = extend;
+                directMarquee = control || PickIndividualLayers;
+                drag = Drag.ObjectMarquee;
+                return;
+            }
             if (hit == null && (outsideCanvas || pick))
             {
                 session.ClearLayerSelection();
@@ -1840,6 +1873,7 @@ public sealed partial class CanvasView
     {
         if (session?.Transform is not { } edit) return;
         guides.Clear();
+        gapGuides = [];
         var free = session.FreeTransform;
         if (free != null && draggingPivot)
         {
@@ -1899,10 +1933,9 @@ public sealed partial class CanvasView
     {
         if (session == null || !session.View.Snap) return;
         var threshold = (float)(6 / UnitsPerPixel);
-        var (snappedX, snappedY, snapX, snapY) = edit.SnapMove(dx, dy, threshold);
-        if (horizontal != false) dx = snappedX;
-        if (horizontal != true) dy = snappedY;
-        DrawSnapLines(horizontal == false ? null : snapX, horizontal == true ? null : snapY);
+        var result = edit.SnapObjectMove(dx, dy, threshold, horizontal);
+        (dx, dy, gapGuides) = (result.Dx, result.Dy, result.Gaps);
+        DrawSnapLines(result.X, result.Y);
     }
 
     // ---- Keyboard -----------------------------------------------------------------------------------------------
@@ -1980,7 +2013,7 @@ public sealed partial class CanvasView
         }
         // Mid-drag only Escape (cancel) and Space (pan) mean anything; everything else waits for the drag to end.
         if (IsDragging && e.Key is not (Key.Escape or Key.Space)) return true;
-        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
+        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.ObjectMarquee or Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
         {
             CancelInteraction();
             UpdateCursor();

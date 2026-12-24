@@ -204,6 +204,9 @@ public sealed partial class MainWindow
             body.Children.Add(mixed);
             refreshOptions?.Invoke();
         }
+        if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingMask && !s.IsEditingChannel &&
+            !s.IsEditingText && s.Document.SelectedLayerIds.Count > 1 && s.AlignableObjectCount >= 2)
+            body.Children.Add(ObjectSpacing(s));
         if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingMask && !s.IsEditingComponent &&
             s.TextEdit == null && s.Document.SelectedLayerIds.Count > 1 && s.SelectedRoots() is { Count: > 1 } selected &&
             (layer?.Shape != null && selected.All(l => l.Shape != null) || layer?.Text != null && selected.All(l => l.Text != null)))
@@ -403,6 +406,7 @@ public sealed partial class MainWindow
             var y = $"{100 * item.Transform.Height / pixels.Height:0.##}%";
             scale.Text = x == y ? x : $"{x} × {y}";
         }
+        refreshTransformSummary = UpdateSummary;
         refreshOptions += UpdateSummary;
         UpdateSummary();
         var geometry = Ui.Column(8, heading, coordinates.Body, InspectorRule());
@@ -496,7 +500,30 @@ public sealed partial class MainWindow
         return Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), input);
     }
 
-    private static Border GeometryCell(Control caption, NumericUpDown value)
+    private static TextBlock OffsetLabel(string axis)
+    {
+        var label = Ui.Label("", Palette.Secondary, 12);
+        label.Name = "TransformDelta" + axis;
+        label.IsHitTestVisible = label.IsVisible = false;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        return label;
+    }
+
+    private void RefreshOffsets(TextBlock x, TextBlock y)
+    {
+        var offset = canvas.DragOffset;
+        Update(x, offset.X);
+        Update(y, offset.Y);
+
+        static void Update(TextBlock label, float amount)
+        {
+            var text = amount.ToString("+0.##;-0.##;''");
+            label.Text = text;
+            label.IsVisible = text.Length != 0;
+        }
+    }
+
+    private static Border GeometryCell(Control caption, NumericUpDown value, TextBlock? offset = null)
     {
         caption.Width = 18;
         caption.VerticalAlignment = VerticalAlignment.Center;
@@ -521,11 +548,19 @@ public sealed partial class MainWindow
         var unit = Ui.Label(rotation ? "°" : percent ? "%" : "", Palette.Secondary, 12);
         unit.VerticalAlignment = VerticalAlignment.Center;
         unit.IsVisible = rotation || percent;
+        if (offset != null)
+        {
+            // Keep the scrub label and its numeric input in the same row. The
+            // offset column collapses completely between gestures.
+            caption.Margin = new Thickness(0, 0, 4, 0);
+            value.Margin = new Thickness(0, 0, 4, 0);
+        }
         return Ui.EditableSurface(new Border
         {
             Height = 30, CornerRadius = Palette.FieldRadius, ClipToBounds = true,
             Padding = new Thickness(5, 0, 7, 0),
-            Child = PaintLayout.Columns("Auto,*,Auto", 4, caption, value, unit)
+            Child = offset == null ? PaintLayout.Columns("Auto,*,Auto", 4, caption, value, unit)
+                : PaintLayout.Columns("Auto,Auto,*", 0, caption, offset, value)
         }, value);
     }
 
@@ -534,13 +569,18 @@ public sealed partial class MainWindow
         // The toolbar also uses the original transform controls for channel edits.
         // Only the object inspector needs inset labels and a shared centre column.
         var cells = new List<Border>();
+        var dx = OffsetLabel("X");
+        var dy = OffsetLabel("Y");
         foreach (var row in fields.Children.Cast<StackPanel>())
         {
             var caption = row.Children[0];
             var value = (NumericUpDown)row.Children[1];
             row.Children.Clear();
-            cells.Add(GeometryCell(caption, value));
+            cells.Add(GeometryCell(caption, value, cells.Count switch { 0 => dx, 1 => dy, _ => null }));
         }
+        void UpdateOffsets() => RefreshOffsets(dx, dy);
+        refreshTransformFields += UpdateOffsets;
+        refreshOptions += UpdateOffsets;
         fields.Children.Clear();
         var link = Ui.ProportionsLink("LinkObjectSize", constrainObjectSize);
         link.Width = 28;
@@ -602,6 +642,7 @@ public sealed partial class MainWindow
             scale.Text = width == height ? width : $"{width} × {height}";
         }
 
+        refreshTransformSummary = Update;
         refreshOptions += Update;
         Update();
     }

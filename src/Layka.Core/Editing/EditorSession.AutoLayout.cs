@@ -319,10 +319,10 @@ public sealed partial class EditorSession
         ReflowLayoutAncestors(layer);
     }
 
-    internal Layer[] LayoutMovePlacementTargets()
+    internal Layer[] LayoutMovePlacementTargets(Layer? individualRoot = null)
     {
-        if (document.SelectedLayerIds.Count == 1 && ActiveLayer?.IsGroup != true) return [];
-        var roots = SelectedRoots();
+        if (individualRoot == null && document.SelectedLayerIds.Count == 1 && ActiveLayer?.IsGroup != true) return [];
+        var roots = individualRoot == null ? SelectedRoots() : [individualRoot];
         if (!roots.Any(layer => layer.IsGroup)) return [];
         foreach (var root in roots)
             for (var parent = document.ParentOf(root.Id); parent != null; parent = document.ParentOf(parent.Id))
