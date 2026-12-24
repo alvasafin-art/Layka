@@ -434,15 +434,15 @@ internal sealed partial class AiSetupWizard
                 var alreadyAssigned = s.ImageOperationApiConnections.TryGetValue(task, out var assigned);
                 if (alreadyAssigned && assigned != connection.Id) continue;
                 var entry = entries.Where(e => (!alreadyAssigned || e.Id == prior) &&
-                    ImageModelCapabilities.Supports(discoveredImages.GetValueOrDefault(e.Id)?.Parameters,
-                        connection.Api.Provider, ImageModelCapabilities.ForTask(task)) != false).Where(e => task switch
+                    (GeminiImageProfile.IsLayered(task) || ImageModelCapabilities.Supports(discoveredImages.GetValueOrDefault(e.Id)?.Parameters,
+                        connection.Api.Provider, ImageModelCapabilities.ForTask(task)) != false)).Where(e => task switch
                     {
                         AiTaskKind.ObjectSelection => e.RemovesBackground,
                         AiTaskKind.Upscale => e.Scales,
                         AiTaskKind.GenerateImage => e.Generates,
-                        _ when GeminiImageProfile.IsLayered(task) => e.Edits &&
+                        _ when GeminiImageProfile.IsLayered(task) => (e.Edits || task == AiTaskKind.GenerateSvg && e.Generates) &&
                             (DirectImageGenerator.From(s).OnConnection(connection) with
-                                { Route = ImageGenerationRoute.DirectApi, ApiModel = e.Id }).HasGeminiProfile,
+                                { Route = ImageGenerationRoute.DirectApi, ApiModel = e.Id, Task = task }).Contract(task) != null,
                         _ => e.Edits
                     }).OrderByDescending(e => e.Id == prior)
                     .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();

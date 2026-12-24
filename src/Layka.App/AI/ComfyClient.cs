@@ -572,12 +572,15 @@ public sealed partial class ComfyClient : IComfyConnection
         if (!root.TryGetProperty("outputs", out var outputs) || outputs.ValueKind != JsonValueKind.Object) return [];
         var result = new List<ComfyImageReference>();
         foreach (var node in outputs.EnumerateObject())
+        foreach (var field in new[] { "images", "svg", "files" })
         {
-            if (!node.Value.TryGetProperty("images", out var images) || images.ValueKind != JsonValueKind.Array) continue;
+            if (node.Value.ValueKind != JsonValueKind.Object || !node.Value.TryGetProperty(field, out var images)
+                || images.ValueKind != JsonValueKind.Array) continue;
             foreach (var image in images.EnumerateArray())
             {
-                var filename = image.TryGetProperty("filename", out var f) ? f.GetString() : null;
-                if (filename == null) continue;
+                if (image.ValueKind != JsonValueKind.Object || !image.TryGetProperty("filename", out var f) ||
+                    f.ValueKind != JsonValueKind.String || f.GetString() is not { Length: > 0 } filename) continue;
+                if (field != "images" && !filename.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) continue;
                 result.Add(new(filename,
                     image.TryGetProperty("subfolder", out var s) ? s.GetString() ?? "" : "",
                     image.TryGetProperty("type", out var t) ? t.GetString() ?? "output" : "output",

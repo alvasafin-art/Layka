@@ -35,7 +35,11 @@ public sealed partial class EditorSession
             root.ArtworkSource = generated;
             root.Tags.Add("ai-generated");
         }
-        Apply(generated == null ? "Import SVG" : "AI Generate editable SVG", () => document.InsertAboveActive(root));
+        Apply(generated == null ? "Import SVG" : "AI Generate editable SVG", () =>
+        {
+            if (generated != null) document.SetActive(null);
+            document.InsertAboveActive(root);
+        });
         EditingMask = false;
         InvalidateAll();
         LayersChanged?.Invoke();

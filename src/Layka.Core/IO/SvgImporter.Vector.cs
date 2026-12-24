@@ -53,13 +53,15 @@ public static partial class SvgImporter
             var ratio = (string?)root.Attribute("preserveAspectRatio");
             float sx = widthValue / box[2], sy = heightValue / box[3];
             if (ratio == "none") matrix = new(sx, 0, -box[0] * sx, 0, sy, -box[1] * sy, 0, 0, 1);
-            else if (ratio is null or "xMidYMid" or "xMidYMid meet")
+            else
             {
-                var meet = Math.Min(sx, sy);
-                matrix = new(meet, 0, (widthValue - box[2] * meet) / 2 - box[0] * meet,
-                    0, meet, (heightValue - box[3] * meet) / 2 - box[1] * meet, 0, 0, 1);
+                var match = Regex.Match(ratio?.Trim() ?? "xMidYMid", @"^x(Min|Mid|Max)Y(Min|Mid|Max)(?:\s+(meet|slice))?$");
+                if (!match.Success) return null;
+                static float Align(string alignment) => alignment switch { "Min" => 0, "Max" => 1, _ => .5f };
+                var factor = match.Groups[3].Value == "slice" ? Math.Max(sx, sy) : Math.Min(sx, sy);
+                matrix = new(factor, 0, (widthValue - box[2] * factor) * Align(match.Groups[1].Value) - box[0] * factor,
+                    0, factor, (heightValue - box[3] * factor) * Align(match.Groups[2].Value) - box[1] * factor, 0, 0, 1);
             }
-            else return null;
         }
 
         // Resolve geometry in the initial user coordinate system, before fitting or group transforms.
@@ -248,7 +250,8 @@ public static partial class SvgImporter
         if (element.Elements().Any() || style.Stroke != "none" ||
             element.Attributes().Any(a => a.Name.LocalName is "rotate" or "textLength" or "dominant-baseline" or "alignment-baseline"))
             return false;
-        var value = Regex.Replace(element.Value, @"\s+", " ").Trim();
+        var preserve = element.AncestorsAndSelf().Attributes(XNamespace.Xml + "space").FirstOrDefault()?.Value == "preserve";
+        var value = preserve ? Regex.Replace(element.Value, @"[\r\n\t]", " ") : Regex.Replace(element.Value, @"\s+", " ").Trim();
         if (value.Length == 0) return true;
         var size = Length(style.FontSize);
         var spacing = style.LetterSpacing.Trim();

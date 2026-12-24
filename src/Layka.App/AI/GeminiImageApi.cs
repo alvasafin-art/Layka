@@ -280,6 +280,8 @@ internal static class GeminiImageApi
             if (response.TryGetProperty("candidates", out var candidates) && candidates.ValueKind == JsonValueKind.Array)
                 foreach (var candidate in candidates.EnumerateArray())
                 {
+                    if (task == AiTaskKind.DecomposeImage && candidates.GetArrayLength() > 1)
+                        throw new InvalidDataException(Locale.T("Expected separate layers with the same canvas size."));
                     if (candidate.TryGetProperty("finishReason", out var reason) && reason.GetString() is "SAFETY" or "IMAGE_SAFETY")
                         throw new InvalidOperationException("The image provider blocked this request with its content filter.");
                     if (!candidate.TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts)) continue;
@@ -293,7 +295,7 @@ internal static class GeminiImageApi
                         {
                             if (System.Text.Encoding.UTF8.GetByteCount(xml) > Layka.Model.SmartObjectSource.MaxOriginalSvgBytes)
                                 throw new InvalidDataException("Gemini returned an SVG that exceeds the response size limit.");
-                            result.Svg = System.Text.Encoding.UTF8.GetBytes(xml);
+                            SetSource(System.Text.Encoding.UTF8.GetBytes(xml));
                         }
                         if ((!part.TryGetProperty("inlineData", out var blob) && !part.TryGetProperty("inline_data", out blob)) ||
                             !blob.TryGetProperty("data", out var data)) continue;
@@ -313,6 +315,13 @@ internal static class GeminiImageApi
         }
         catch { result.Dispose(); throw; }
 
+        void SetSource(byte[] source)
+        {
+            if (result.Svg != null && !source.AsSpan().SequenceEqual(result.Svg))
+                throw new InvalidDataException(Locale.T("Expected one SVG source from the provider."));
+            result.Svg = source;
+        }
+
         void Add(JsonElement data, JsonElement mime)
         {
             var type = mime.GetString()?.Split(';', 2)[0].Trim().ToLowerInvariant();
@@ -321,8 +330,7 @@ internal static class GeminiImageApi
                 const int maximumSvgBase64Characters = 16 * 1024 * 1024;
                 if (data.GetString()?.Length > maximumSvgBase64Characters)
                     throw new InvalidDataException("Gemini returned an SVG that exceeds the response size limit.");
-                if (result.Svg != null) throw new InvalidDataException(Locale.T("Expected one SVG source from the provider."));
-                result.Svg = data.GetBytesFromBase64();
+                SetSource(data.GetBytesFromBase64());
             }
             else if (task != AiTaskKind.GenerateSvg && type is "image/png" or "image/jpeg" or "image/webp")
             {

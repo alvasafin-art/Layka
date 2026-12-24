@@ -9,8 +9,14 @@ public static class PageExport
     public static byte[] Encode(SKBitmap bitmap, ExportFormat format, double resolution,
         Document? document = null, RasterExportOptions options = default)
     {
-        if (format == ExportFormat.Svg && document != null &&
-            SvgExport.TryEncode(document, bitmap.Width, bitmap.Height, options) is { } editable) return editable;
+        if (format == ExportFormat.Svg && document != null)
+        {
+            if (SvgExport.TryEncode(document, bitmap.Width, bitmap.Height, options) is { } editable) return editable;
+            if (document.AllLayers().Any(layer => layer.Visible && (layer.Shape != null || layer.Text != null)) &&
+                (!InterchangeVectors.CanWrite(document.Layers) || document.SceneCamera != null ||
+                 document.AllLayers().Any(layer => layer.Opacity < 1)))
+                throw new InvalidDataException("These layers cannot be exported as editable SVG. Save the project or simplify the effects and text formatting.");
+        }
         using var output = new MemoryStream();
         void Draw(SKCanvas canvas)
         {

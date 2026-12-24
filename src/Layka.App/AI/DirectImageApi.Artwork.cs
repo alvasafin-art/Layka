@@ -21,6 +21,9 @@ internal sealed partial class DirectImageApi
         if (contract.Protocol != DirectImageProtocol.Images || !(svg ? contract.Svg : contract.Layers) ||
             !(edit ? contract.Edit : contract.Generate))
             throw new AiOperationUnavailableException("The image endpoint cannot perform this operation with these inputs.");
+        if (svg)
+            prompt = "Return one self-contained editable SVG with named groups, vector paths and live text. " +
+                "Use embedded images only for photographic content. " + prompt;
         var endpoint = new Uri(baseAddress.AbsoluteUri.TrimEnd('/') + (edit ? EditPath : GenerationPath));
         using var deadline = DirectImageHttp.StartDeadline(token);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -93,7 +96,10 @@ internal sealed partial class DirectImageApi
         }
         if (TryProperty(entry, "url", out var url) && url.ValueKind == JsonValueKind.String)
         {
-            using var stream = await DirectImageHttp.DownloadResultAsync(url.GetString()!, baseAddress,
+            var value = url.GetString()!;
+            if (value.StartsWith("data:image/svg+xml;base64,", StringComparison.OrdinalIgnoreCase))
+                return Convert.FromBase64String(value[(value.IndexOf(',') + 1)..]);
+            using var stream = await DirectImageHttp.DownloadResultAsync(value, baseAddress,
                 SmartObjectSource.MaxOriginalSvgBytes, progress, token);
             return stream.ToArray();
         }

@@ -17,7 +17,7 @@ internal sealed record NanoBananaCapabilities(DateTimeOffset CheckedAt, bool Ava
 
     private static string[] RequiredNodes(AiTaskKind task) => task switch
     {
-        AiTaskKind.GenerateSvg => [PartnerNodes.NanoBananaSvg, "SaveSVGNode", "SaveImage"],
+        AiTaskKind.GenerateSvg => [PartnerNodes.NanoBananaSvg, "SaveSVGNode"],
         AiTaskKind.DecomposeImage => [NanoBanana.Node3, "LoadImage", "SaveImage"],
         AiTaskKind.Upscale => [PartnerNodes.NanoBananaUpscale, "LoadImage", "SaveImage"],
         _ => throw new ArgumentOutOfRangeException(nameof(task))

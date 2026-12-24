@@ -59,7 +59,7 @@ internal sealed class SvgExport
             var id = $"clip{++sequence}";
             using var clip = mask.Build(pixels.Width, pixels.Height);
             definitions.Add(new XElement(Svg + "clipPath", new XAttribute("id", id),
-                new XElement(Svg + "path", new XAttribute("d", clip.ToSvgPathData()),
+                new XElement(Svg + "path", new XAttribute("d", PathData(clip)),
                     new XAttribute("clip-rule", mask.EvenOdd ? "evenodd" : "nonzero"))));
             node.SetAttributeValue("clip-path", $"url(#{id})");
         }
@@ -67,7 +67,7 @@ internal sealed class SvgExport
         {
             node.Name = Svg + "path";
             using var outline = path.Build(pixels.Width, pixels.Height);
-            node.SetAttributeValue("d", outline.ToSvgPathData());
+            node.SetAttributeValue("d", PathData(outline));
             if (path.EvenOdd) node.SetAttributeValue("fill-rule", "evenodd");
             if (!style.FillEnabled) node.SetAttributeValue("fill", "none");
             else if (!Paint(node, "fill", style.Fill, style.FillGradient, pixels)) return false;
@@ -96,7 +96,7 @@ internal sealed class SvgExport
         {
             if (text.Path != null || text.IsVertical || text.HasGradients || text.ColorRuns?.Count > 0 ||
                 text.FontRuns?.Count > 0 || text.FormatRuns?.Count > 0 || text.SizeRuns?.Count > 0 ||
-                text.Type != Typography.Default || text.BoxWidth != null || text.Text.Contains('\n')) return false;
+                text.Type != Typography.Default) return false;
             var layout = new TextLayout(text);
             var line = layout.Lines[0];
             node.Name = Svg + "text";
@@ -109,7 +109,12 @@ internal sealed class SvgExport
             if (text.Tracking != 0) node.SetAttributeValue("letter-spacing", text.Tracking);
             Solid(node, "fill", new SKColor(text.Color));
             if (text.FontSource is { } source) fonts.UnionWith(source.FontDefinitions(text.FontFamily));
-            node.Value = text.Text;
+            node.SetAttributeValue(XNamespace.Xml + "space", "preserve");
+            if (layout.Lines.Count == 1) node.Value = text.Text;
+            else
+                foreach (var row in layout.Lines)
+                    node.Add(new XElement(Svg + "tspan", new XAttribute("x", row.X), new XAttribute("y", row.Baseline),
+                        layout.Text[row.Start..row.End]));
         }
         else if (layer.Shape == null)
         {
@@ -121,6 +126,28 @@ internal sealed class SvgExport
         }
         else return false;
         return true;
+    }
+
+    // Skia's compact SVG formatter rounds coordinates. Preserve every float on editable paths.
+    private static string PathData(SKPath path)
+    {
+        using var iterator = path.CreateRawIterator();
+        var points = new SKPoint[4];
+        var data = new StringBuilder();
+        void Point(SKPoint p) => data.Append(CultureInfo.InvariantCulture, $" {p.X:R} {p.Y:R}");
+        while (true)
+        {
+            switch (iterator.Next(points))
+            {
+                case SKPathVerb.Move: data.Append('M'); Point(points[0]); break;
+                case SKPathVerb.Line: data.Append('L'); Point(points[1]); break;
+                case SKPathVerb.Quad: data.Append('Q'); Point(points[1]); Point(points[2]); break;
+                case SKPathVerb.Cubic: data.Append('C'); Point(points[1]); Point(points[2]); Point(points[3]); break;
+                case SKPathVerb.Close: data.Append('Z'); break;
+                case SKPathVerb.Done: return data.ToString();
+                default: return path.ToSvgPathData();
+            }
+        }
     }
 
     private static void Solid(XElement element, string key, SKColor color)

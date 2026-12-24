@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Open, place and generate editable SVG layers with CSS styling, embedded fonts, reusable symbols and clipping paths. Export edited paths, text and images together, or save the original generated SVG separately.
+- Use compatible ComfyUI workflows and image APIs for SVG and layer separation. Preserve bottom-to-top order and reject missing sources, flattened previews and invalid foreground layers.
+
 ## [1.2.1] - 2026-12-24
 
 - Combine transformations in one Ctrl+T session, move the pivot and repeat a transform. Check dimensions and move offsets in Properties.

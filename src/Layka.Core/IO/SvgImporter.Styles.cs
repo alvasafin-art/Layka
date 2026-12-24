@@ -66,12 +66,15 @@ public static partial class SvgImporter
         }
 
         var remaining = MaxSvgCharacters;
+        var variables = new Dictionary<XElement, Dictionary<string, string>>();
         foreach (var element in elements)
         {
             if (element.Name == SvgNamespace + "style") { element.Remove(); continue; }
             var winners = new Dictionary<string, (bool Important, Priority Priority, string Value)>();
             foreach (var (selector, style) in rules)
-                if (selector.Match(mirror[element], mirror[root])) Cascade(style, selector.Specificity);
+                // HtmlDocument only recognizes an HTML root. The mirror's scope is the XML root.
+                if (selector.Text == ":root" ? element == root : selector.Match(mirror[element], mirror[root]))
+                    Cascade(style, selector.Specificity);
             if (element.Attribute("style") is { } inline)
             {
                 if (parser.ParseDeclaration(PreserveSvgUnits(inline.Value)) is not { } declarations) return false;
@@ -79,9 +82,41 @@ public static partial class SvgImporter
                 inline.Remove();
             }
 
+            // A custom property is computed where it is declared. Descendant overrides must
+            // not change references already resolved on a parent.
+            var local = new Dictionary<string, string>();
+            foreach (var (name, declaration) in winners)
+                if (name.StartsWith("--", StringComparison.Ordinal)) local[name] = declaration.Value;
+            string? Lookup(string key)
+            {
+                for (var scope = element.Parent; scope != null; scope = scope.Parent)
+                    if (variables.TryGetValue(scope, out var values) && values.TryGetValue(key, out var value)) return value;
+                return null;
+            }
+            if (local.Count != 0)
+            {
+                var computed = variables[element] = new();
+                foreach (var (key, raw) in local)
+                {
+                    if ((remaining -= raw.Length) < 0 ||
+                        Substitute(raw, k => local.GetValueOrDefault(k) ?? Lookup(k), ref remaining) is not { } value)
+                        return false;
+                    computed[key] = value;
+                }
+            }
+            string? Resolve(string key) => variables.GetValueOrDefault(element)?.GetValueOrDefault(key) ?? Lookup(key);
+            foreach (var attr in element.Attributes())
+            {
+                if (attr.Name.LocalName is not ("fill" or "stroke" or "stop-color" or "color" or "opacity" or
+                    "fill-opacity" or "stroke-opacity" or "stroke-width" or "font-size" or "font-family") ||
+                    winners.ContainsKey(attr.Name.LocalName)) continue;
+                if (Substitute(attr.Value, Resolve, ref remaining) is not { } value) return false;
+                attr.Value = value;
+            }
             foreach (var (name, declaration) in winners)
             {
-                var value = declaration.Value;
+                if (name.StartsWith("--", StringComparison.Ordinal)) continue;
+                if (Substitute(declaration.Value, Resolve, ref remaining) is not { } value) return false;
                 if ((remaining -= name.Length + value.Length) < 0) return false;
                 switch (name)
                 {
@@ -117,6 +152,31 @@ public static partial class SvgImporter
             }
         }
         return true;
+    }
+
+    // Accept nested fallback values (including rgb functions), but bound both reference
+    // chains and the total expanded length of untrusted input.
+    private static string? Substitute(string value, Func<string, string?> lookup, ref int remaining)
+    {
+        for (int step = 0; ; step++)
+        {
+            var start = value.IndexOf("var(", StringComparison.Ordinal);
+            if (start < 0) return value;
+            if (step >= 32) return null;
+            int end = start + 4, comma = -1, depth = 1;
+            for (; end < value.Length; end++)
+            {
+                if (value[end] == '(') depth++;
+                if (value[end] == ')' && --depth == 0) break;
+                if (value[end] == ',' && depth == 1 && comma < 0) comma = end;
+            }
+            if (end == value.Length) return null;
+            var key = value[(start + 4)..(comma < 0 ? end : comma)].Trim();
+            if (!key.StartsWith("--", StringComparison.Ordinal)) return null;
+            var replacement = lookup(key) ?? (comma < 0 ? null : value[(comma + 1)..end].Trim());
+            if (replacement == null || (remaining -= value.Length + replacement.Length) < 0) return null;
+            value = string.Concat(value.AsSpan(0, start), replacement, value.AsSpan(end + 1));
+        }
     }
 
     // Expand local instances only. Bound the entire expanded tree, including copied data URLs.

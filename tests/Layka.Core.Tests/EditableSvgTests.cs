@@ -40,6 +40,25 @@ public class EditableSvgTests
     }
 
     [Fact]
+    public void Scoped_variables_and_design_tool_fallbacks_resolve_to_editable_paints()
+    {
+        var doc = Assert.IsType<Document>(Read("""
+            <style>:root { --ink:#ff0000; --accent:var(--ink) } .icon { fill:var(--ink) }</style>
+            <g style="--ink:#0000ff">
+              <rect class="icon" width="20" height="20"/>
+              <rect x="20" fill="var(--accent)" width="20" height="20"/>
+              <rect x="40" fill="var(--fill-0, var(--missing, #008000))" width="20" height="20"/>
+              <text x="20" y="65" xml:space="preserve">A   B</text>
+            </g>
+            """));
+        var children = Assert.Single(doc.Layers).Children;
+        Assert.Equal((uint)SKColors.Blue, children[0].Shape!.Fill);
+        Assert.Equal((uint)SKColors.Red, children[1].Shape!.Fill);
+        Assert.Equal((uint)SKColors.Green, children[2].Shape!.Fill);
+        Assert.Equal("A   B", children[3].Text!.Text);
+    }
+
+    [Fact]
     public void Mixed_artwork_survives_project_and_edited_svg_export()
     {
         using var pixel = Pixels.NewColor(2, 2);
@@ -98,6 +117,15 @@ public class EditableSvgTests
     }
 
     [Fact]
+    public void Export_never_silently_flattens_live_artwork_with_unsupported_effects()
+    {
+        var doc = Assert.IsType<Document>(Read("<rect width='40' height='30'/>"));
+        using var frame = DocumentRenderer.Flatten(doc);
+        doc.Layers[0].FillOpacity = 0.5f;
+        Assert.Throws<InvalidDataException>(() => PageExport.Encode(frame, ExportFormat.Svg, 72, doc));
+    }
+
+    [Fact]
     public void Clipping_gradient_and_dashed_stroke_round_trip_as_live_properties()
     {
         var doc = Assert.IsType<Document>(Read("""
@@ -123,6 +151,7 @@ public class EditableSvgTests
     }
 
     [Theory]
+    [InlineData("<g style='--a:var(--b);--b:var(--a)'><rect width='3' height='3' fill='var(--a)'/></g>")]
     [InlineData("<use href='file:///not-a-file.svg'/>")]
     [InlineData("<defs><g id='a'><use href='#a'/></g></defs><use href='#a'/>")]
     [InlineData("<rect width='10' height='10' style='filter:url(#unsupported)'/>")]

@@ -192,20 +192,27 @@ public class PsdImportUiTests
             window.Show();
             File.WriteAllText(path, """
                 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 320 200">
+                  <style>
+                    :root { --land: #302e56 }
+                    .valley { fill: var(--land); shape-rendering: geometricPrecision }
+                    #Солнце { fill: #fff0bd }
+                  </style>
                   <defs><linearGradient id="sky" x2="0" y2="100%">
                     <stop stop-color="#918fc2"/><stop offset=".65" stop-color="#ffb287"/><stop offset="1" stop-color="#ffe6af"/>
                   </linearGradient></defs>
                   <rect id="Небо" width="320" height="200" fill="url(#sky)"/>
-                  <circle id="Солнце" cx="205" cy="91" r="46" fill="#fff0bd"/>
+                  <circle id="Солнце" cx="205" cy="91" r="46"/>
                   <path id="Горы" d="M0 95L53 57L78 82L96 69L158 120L192 101L206 110L268 62L320 83V200H0Z" fill="#8b587e"/>
                   <path id="Холмы" d="M0 116Q45 93 94 122T190 128T320 98V200H0Z" fill="#594975"/>
-                  <path id="Долина" d="M0 124C60 114 86 164 153 154S241 101 320 130V200H0Z" fill="#302e56"/>
+                  <path id="Долина" d="M0 124C60 114 86 164 153 154S241 101 320 130V200H0Z" class="valley"/>
                 </svg>
                 """);
             await window.OpenPaths([path]);
             var session = window.Session!;
             Assert.Equal(5, session.Document.Layers.Count);
             Assert.All(session.Document.Layers, l => Assert.NotNull(l.Shape?.Path));
+            Assert.Equal(0xfffff0bdu, session.Document.Layers[1].Shape!.Fill);
+            Assert.Equal(0xff302e56u, session.Document.Layers[4].Shape!.Fill);
             window.SelectTool(Tool.Pen);
             Dispatcher.UIThread.RunJobs();
             var move = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PenModeMove");

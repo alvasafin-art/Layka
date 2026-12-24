@@ -4010,10 +4010,12 @@ Remove from favorites	Убрать из избранного
 Replace with current brush…	Заменить текущей кистью…
 Replace with current brush?	Заменить текущей кистью?
 Static tip	Статичный отпечаток
+These layers cannot be exported as editable SVG. Save the project or simplify the effects and text formatting.	Эти слои нельзя экспортировать в редактируемый SVG. Сохраните проект или упростите эффекты и оформление текста.
 The provider returned no SVG source.	Поставщик не вернул исходный SVG.
 Expected one SVG source from the provider.	Поставщик должен вернуть один исходный SVG.
 This SVG uses unsupported artwork. No preview was substituted.	Этот SVG содержит неподдерживаемые элементы. Растровое превью не добавлено.
 This SVG contains no editable shapes or text.	В этом SVG нет редактируемых фигур или текста.
 Expected separate layers with the same canvas size.	Нужны отдельные слои с одинаковым размером холста.
 The generated layers exceed the document limits.	Полученные слои превышают ограничения документа.
+The provider returned an empty background layer.	Провайдер вернул пустой фоновый слой.
 The foreground layers must contain both artwork and transparency.	Слои переднего плана должны содержать изображение и прозрачные области.

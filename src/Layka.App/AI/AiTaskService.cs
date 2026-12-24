@@ -495,12 +495,18 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     {
                         if (result.CreditsUsed is { } cost) reportedCredits = (reportedCredits ?? 0) + cost;
                         var references = workflow.OutputNodes.Count == 0 ? result.Images : result.Images.Where(image => image.NodeId != null && workflow.OutputNodes.Contains(image.NodeId)).ToList();
+                        if (svg || decompose)
+                        {
+                            var outputs = references.Where(r => r.Filename.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == svg)
+                                .DistinctBy(r => (r.Filename, r.Subfolder, r.Type)).ToList();
+                            if (outputs.Any(r => r.Type == "output")) outputs.RemoveAll(r => r.Type != "output");
+                            // Node completion order is arbitrary. Keep batch order within each declared output.
+                            references = outputs.OrderBy(r => r.NodeId == null ? -1 : workflow.OutputNodes.IndexOf(r.NodeId)).ToList();
+                        }
                         if (svg)
                         {
-                            var sources = references.Where(reference =>
-                                Path.GetExtension(reference.Filename).Equals(".svg", StringComparison.OrdinalIgnoreCase)).ToArray();
-                            if (sources.Length != 1) throw new InvalidDataException(Locale.T("Expected one SVG source from the provider."));
-                            svgSource = await client.DownloadSvgAsync(sources[0], linked.Token);
+                            if (references.Count != 1) throw new InvalidDataException(Locale.T("Expected one SVG source from the provider."));
+                            svgSource = await client.DownloadSvgAsync(references[0], linked.Token);
                             continue;
                         }
                         var expected = runs == 1 ? variants : 1;

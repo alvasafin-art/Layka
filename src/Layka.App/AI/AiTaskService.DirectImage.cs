@@ -186,7 +186,7 @@ public sealed partial class AiTaskService
             if (svg)
             {
                 var images = files?.Images.ToList() ?? [];
-                if (generator.Contract(request.Task)?.Edit == true && Pixels.HasVisiblePixel(prepared!.SourceImage))
+                if (generator.Contract(request.Task, true)?.Edit == true && Pixels.HasVisiblePixel(prepared!.SourceImage))
                     images.Insert(0, await Task.Run(() => DirectImageEdit.EncodePng(prepared.SourceImage), linked.Token));
                 files = new(images);
                 prompt = request.Prompt;

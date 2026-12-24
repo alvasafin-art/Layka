@@ -45,6 +45,8 @@ public sealed partial class AiTaskService
             throw new InvalidOperationException(Locale.T("The generated layers exceed the document limits."));
         await Task.Run(() =>
         {
+            if (!Pixels.HasVisiblePixel(images[0]))
+                throw new InvalidDataException(Locale.T("The provider returned an empty background layer."));
             foreach (var plane in images.Skip(1))
             {
                 token.ThrowIfCancellationRequested();
@@ -58,7 +60,7 @@ public sealed partial class AiTaskService
         var placement = new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom);
         var layers = images.Select((image, index) =>
             new AiOutput(index == 0 ? "Background" : $"Layer {index}", image, Bounds: placement)).ToList();
-        target.InsertAiOutput(task, layers, group: true);
+        target.InsertAiOutput(task, layers, group: true, atTop: true);
         images.Clear();
     }
 }

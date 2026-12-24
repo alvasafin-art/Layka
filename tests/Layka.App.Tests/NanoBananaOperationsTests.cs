@@ -65,6 +65,7 @@ public class NanoBananaOperationsTests
         Assert.Equal(1, session.History.Count);
         if (task == AiTaskKind.GenerateSvg)
         {
+            Assert.Null(connection.Graph["save"]);
             Assert.Equal("SaveSVGNode", connection.Graph["saveSvg"]!["class_type"]!.ToString());
             Assert.True(session.ActiveLayer!.IsGroup);
             Assert.NotNull(Assert.Single(session.ActiveLayer.Children).Shape?.Path);
@@ -392,6 +393,53 @@ public class NanoBananaOperationsTests
     }
 
     [Fact]
+    public void Output_discovery_includes_svg_files_and_ignores_unrelated_downloads()
+    {
+        using var response = JsonDocument.Parse("""
+            {"outputs":{"custom":{"files":[{"filename":"graph.json"},{"filename":"vector.svg","subfolder":"art"}]},
+                        "next":{"svg":[{"filename":"layer.SVG"}]}}}
+            """);
+        var images = ComfyClient.FindImages(response.RootElement, "prompt");
+        Assert.Equal(["vector.svg", "layer.SVG"], images.Select(i => i.Filename));
+        Assert.Equal("art", images[0].Subfolder);
+    }
+
+    [Fact]
+    public void Gemini_distinguishes_duplicate_sources_from_alternatives()
+    {
+        var code = new { toolCall = new { args = new { svg_code = Svg } } };
+        var image = new { inlineData = new { mimeType = "image/svg+xml", data = Encoding.UTF8.GetBytes(Svg) } };
+        JsonElement Response(params object[] parts) => JsonSerializer.SerializeToElement(new
+            { candidates = new[] { new { content = new { parts } } } });
+        using var result = GeminiImageApi.ReadResult(Response(code, image), AiTaskKind.GenerateSvg);
+        Assert.Equal(Encoding.UTF8.GetBytes(Svg), result.Svg);
+        Assert.Throws<InvalidDataException>(() => GeminiImageApi.ReadResult(
+            Response(code, new { toolCall = new { args = new { svg_code = "<svg/>" } } }), AiTaskKind.GenerateSvg));
+        using var variants = JsonDocument.Parse("""{"candidates":[{},{}]}""");
+        Assert.Throws<InvalidDataException>(() => GeminiImageApi.ReadResult(variants.RootElement, AiTaskKind.DecomposeImage));
+    }
+
+    [Fact]
+    public async Task Repeated_artwork_operations_create_independent_groups()
+    {
+        var session = EditorSession.NewCanvas(48, 32);
+        var token = TestContext.Current.CancellationToken;
+        var bounds = session.Document.Bounds;
+        for (int i = 0; i < 2; i++)
+            await AiTaskService.ApplyArtworkAsync(session, AiTaskKind.GenerateSvg, Encoding.UTF8.GetBytes(Svg), [], bounds, null, null, token);
+        var plane = Pixels.NewColor(48, 32);
+        var background = Pixels.NewColor(48, 32);
+        background.Erase(SKColors.White);
+        plane.Erase(SKColors.Transparent);
+        plane.SetPixel(2, 2, SKColors.Green);
+        await AiTaskService.ApplyArtworkAsync(session, AiTaskKind.DecomposeImage, null, [background, plane], bounds, null, null, token);
+        Assert.Equal(3, session.Document.Layers.Count(l => l.IsGroup));
+        Assert.Same(session.ActiveLayer, session.Document.Layers.Last());
+        session.Undo();
+        Assert.Equal(2, session.Document.Layers.Count(l => l.IsGroup));
+    }
+
+    [Fact]
     public async Task Invalid_artwork_and_stale_results_leave_the_document_alone()
     {
         var session = EditorSession.NewCanvas(48, 32);
@@ -451,7 +499,7 @@ public class NanoBananaOperationsTests
             IReadOnlyList<ComfyImageReference> files = task switch
             {
                 AiTaskKind.GenerateSvg => [new("output.SVG", "", "output", Custom ? "out" : "saveSvg"), Image(0)],
-                AiTaskKind.DecomposeImage => [Image(0), Image(1), Image(2)],
+                AiTaskKind.DecomposeImage => [new("preview.png", "", "temp", "save"), Image(0), Image(1), Image(2)],
                 _ => [Image(0)]
             };
             return Task.FromResult(new ComfyExecutionResult("prompt", JsonDocument.Parse("{}"), files));

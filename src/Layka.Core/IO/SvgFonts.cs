@@ -11,7 +11,7 @@ namespace Layka.IO;
 /// <summary>Only embedded font data is eligible. No font installation, file access or URL loader.</summary>
 internal sealed class SvgFonts
 {
-    private sealed record Face(string Family, int Weight, bool Italic, SKTypeface Typeface, string Data);
+    private sealed record Face(string Family, int Weight, bool Italic, SKTypeface Typeface, string Data, string Mime, string? Range);
     private readonly List<Face> faces = [];
 
     public SKTypeface? Match(TextFace requested, int code)
@@ -34,10 +34,8 @@ internal sealed class SvgFonts
             if (!face.Family.Equals(family, StringComparison.OrdinalIgnoreCase)) continue;
             var escaped = face.Family.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", " ").Replace("\r", " ");
             var style = face.Italic ? "italic" : "normal";
-            var mime = face.Data.StartsWith("d09GMg", StringComparison.Ordinal) ? "woff2" :
-                face.Data.StartsWith("d09GRg", StringComparison.Ordinal) ? "woff" :
-                face.Data.StartsWith("T1RU", StringComparison.Ordinal) ? "otf" : "ttf";
-            yield return $"@font-face {{ font-family:'{escaped}'; font-weight:{face.Weight}; font-style:{style}; src:url(data:font/{mime};base64,{face.Data}) }}";
+            var range = string.IsNullOrWhiteSpace(face.Range) ? "" : $"unicode-range:{face.Range}; ";
+            yield return $"@font-face {{ font-family:'{escaped}'; font-weight:{face.Weight}; font-style:{style}; {range}src:url(data:font/{face.Mime};base64,{face.Data}) }}";
         }
     }
 
@@ -66,8 +64,11 @@ internal sealed class SvgFonts
                 if (remaining < 0) break;
                 using var data = SKData.CreateCopy(sfnt.Span);
                 if (SKTypeface.FromData(data) is not { } typeface) continue;
+                var mime = encoded.AsSpan().StartsWith("wOF2"u8) ? "woff2" :
+                    encoded.AsSpan().StartsWith("wOFF"u8) ? "woff" :
+                    encoded.AsSpan().StartsWith("OTTO"u8) ? "otf" : "ttf";
                 result.faces.Add(new(rule.Family.Trim(' ', '"', '\''), int.TryParse(rule.Weight, out var w) ? w :
-                    rule.Weight == "bold" ? 700 : 400, rule.Style is "italic" or "oblique", typeface, match.Groups[1].Value));
+                    rule.Weight == "bold" ? 700 : 400, rule.Style is "italic" or "oblique", typeface, match.Groups[1].Value, mime, rule.Range));
             }
             catch (Exception e) when (e is FormatException or FontException or InvalidDataException or InvalidOperationException)
             {

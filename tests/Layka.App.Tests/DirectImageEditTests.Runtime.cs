@@ -354,10 +354,20 @@ public sealed partial class DirectImageEditTests
             }) };
         }));
         var token = TestContext.Current.CancellationToken;
-        var session = EditorSession.NewCanvas(60, 40);
-        using var result = await generator.RunArtworkAsync(task, "Gold", 60, 40,
-            svg ? null : new([DirectImageEdit.EncodePng(background)]), null, token, null, "test", http, _ => { });
-        await AiTaskService.ApplyArtworkAsync(session, task, result.Svg, result.Images, session.Document.Bounds, null, null, token);
+        var session = EditorSession.NewCanvas(60, 40, svg ? SKColors.Transparent : SKColors.Navy);
+        var previous = Environment.GetEnvironmentVariable("LAYKA_IMAGE_API_KEY");
+        Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", "fixture-key");
+        try
+        {
+            Assert.Contains(ImageOperationModels.DirectChoices(generator, [(draft.Model, "Art")], "Test", true),
+                model => model.Direct?.Model == draft.Model);
+            var service = new AiTaskService(() => "http://127.0.0.1:1", Path.Combine(AppContext.BaseDirectory, "ai", "engines"))
+                { NanoBananaTransport = http };
+            await service.RunDirectImageAsync(new EditorCommandService(session), generator,
+                new AiTaskRequest { Task = task, Prompt = "Gold" }, () => true, token);
+            Assert.Equal(AiOperationStatus.Completed, service.OperationFor(session)?.Status);
+        }
+        finally { Environment.SetEnvironmentVariable("LAYKA_IMAGE_API_KEY", previous); }
         using var frame = DocumentRenderer.Flatten(session.Document);
         Assert.Equal(SKColors.Gold, frame.GetPixel(20, 20));
         Assert.Equal(svg ? 1 : 2, session.ActiveLayer!.Children.Count);

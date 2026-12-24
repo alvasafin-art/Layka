@@ -19,7 +19,7 @@
         "save"
       ]
     },
-    { "id": "svg", "file": "workflows/svg.json", "outputNodes": ["save", "saveSvg"] },
+    { "id": "svg", "file": "workflows/svg.json", "outputNodes": ["saveSvg"] },
     { "id": "upscale", "file": "workflows/upscale.json", "outputNodes": ["save"] }
   ],
   "tasks": [
