@@ -18,6 +18,29 @@ public class PasteboardTests
     }
 
     [Fact]
+    public void Hidden_pages_remain_in_the_project_but_do_not_receive_dropped_objects()
+    {
+        var s = Pages();
+        var first = s.Artboards[0];
+        var second = s.Artboards[1];
+        var history = s.History.CurrentId;
+        s.HideOtherArtboards = true;
+        Assert.Empty(s.ArtboardsIn(second.Bounds));
+        s.FocusArtboard(second.Id);
+        Assert.Equal(second.Id, Assert.Single(s.VisibleArtboards).Id);
+        Assert.Empty(s.ArtboardsIn(first.Bounds));
+        s.FocusArtboard(first.Id);
+        Assert.Equal(history, s.History.CurrentId);
+        Assert.Equal(2, s.CaptureProject().Artboards.Count);
+        var item = s.AddShape(new SKRect(20, 25, 80, 105))!;
+        s.Nudge(340, 0);
+        Assert.True(s.ActiveArtboard!.IsPasteboard);
+        Assert.Null(s.Artboards[1].Contents.Find(item.Id));
+        s.HideOtherArtboards = false;
+        Assert.Equal(second.Id, Assert.Single(s.ArtboardsIn(second.Bounds)).Id);
+    }
+
+    [Fact]
     public void Moving_off_a_page_keeps_world_coordinates_and_returns_to_another_board_in_one_undo()
     {
         var s = Pages();

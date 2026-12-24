@@ -3543,6 +3543,8 @@ Delete “{0}” and all its layers?	Удалить «{0}» и все её сл�
 Move Layers to Artboard	Переместить слои в монтажную область
 Fit Active Artboard	Показать активную область
 Fit All Artboards	Показать все области
+Hide Other Artboards	Скрыть другие области
+Show All Artboards	Показать все области
 Export Artboards	Экспорт монтажных областей
 Exporting artboards…	Экспорт монтажных областей…
 Exported {0} artboards.	Экспортировано областей: {0}.
@@ -3740,7 +3742,7 @@ Fill styles	Стили заливки
 Stroke styles	Стили обводки
 Remove artboard background	Убрать фон монтажной области
 Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
-Drag outside an artboard to draw · Drag inside to move · Shift locks direction or proportions · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · Shift фиксирует направление или пропорции · С Alt для копирования
+Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping	Тяните снаружи для создания · Внутри для перемещения · Alt копирует · Shift фиксирует направление или пропорции · Ctrl отключает привязку
 Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
 Combine Shapes	Объединение контуров
 Vector Mask	Векторная маска
@@ -3769,6 +3771,7 @@ Custom size	Свой размер
 New Artboard	Новая монтажная область
 Create Artboard	Создать монтажную область
 Create Artboard from Selection	Создать монтажную область по выделению
+Create from Selection	Создать по выделению
 Android · Large	Android · Большой экран
 40 mm	40 мм
 44 mm	44 мм

@@ -21,6 +21,15 @@ public sealed partial class LayersPanel
     private bool IsActiveBoard(Guid? id) => session?.ActiveArtboard?.Id == id;
 
     private sealed record ArtboardHeader(Border Row, Grid Grid, Button Toggle, TextBlock Name);
+    private Guid? artboardCopySource;
+
+    internal void ShowArtboardCopySource(Guid? id)
+    {
+        var previous = artboardCopySource;
+        artboardCopySource = id;
+        if ((id ?? previous) is { } board && artboardEntries.TryGetValue(board, out var entry) && entry.Host is { } host)
+            RefreshArtboardHeader(entry, host);
+    }
 
     private void ArtboardTargetChanged(SKPointI _)
     {
@@ -50,10 +59,10 @@ public sealed partial class LayersPanel
     {
         var board = entry.Board;
         if (board.IsPasteboard) board = board with { Name = Locale.T("Workspace") };
-        var active = IsActiveBoard(board.Id);
-        var selected = active && session?.ActiveLayer == null;
+        var copying = board.Id == artboardCopySource;
+        var selected = IsActiveBoard(board.Id) && session?.ActiveLayer == null;
         var expanded = ArtboardIsExpanded(board.Id);
-        var state = (board.Name, expanded, active, selected);
+        var state = (board.Name, expanded, copying, selected);
         if (host.Header is { } existing && host.ArtboardState is { } old)
         {
             existing.Row.Tag = board;
@@ -65,8 +74,8 @@ public sealed partial class LayersPanel
             }
             if (old.Expanded != expanded) ConfigureToggle(existing.Toggle, expanded);
             existing.Toggle.IsEnabled = !IsFiltering;
-            if (old.Active != active) existing.Grid.Children[1] = ArtboardIcon(active);
-            if (old.Active != active || old.Selected != selected)
+            if (old.Copying != copying) existing.Grid.Children[1] = ArtboardIcon(copying);
+            if (old.Selected != selected)
                 existing.Row.Background = selected ? Palette.Selected : Palette.ArtboardHeader;
             host.ArtboardState = state;
             return;
@@ -82,7 +91,7 @@ public sealed partial class LayersPanel
         ConfigureToggle(toggle, expanded);
         toggle.Click += (_, _) => { var id = entry.Board.Id; ArtboardExpansion[id] = !ArtboardIsExpanded(id); Rebuild(); };
 
-        var icon = ArtboardIcon(active);
+        var icon = ArtboardIcon(copying);
         var name = Ui.Label(board.Name, size: 13);
         name.FontWeight = FontWeight.SemiBold;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -139,9 +148,9 @@ public sealed partial class LayersPanel
         ToolTip.SetTip(toggle, label);
     }
 
-    private static Control ArtboardIcon(bool active)
+    private static Control ArtboardIcon(bool copying)
     {
-        var icon = Icons.Create(Icons.Artboard, 15, active ? Palette.Accent : Palette.Secondary);
+        var icon = Icons.Create(Icons.Artboard, 15, copying ? Palette.Accent : Palette.Secondary);
         icon.Margin = new Thickness(2, 0, 8, 0);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(icon, 1);

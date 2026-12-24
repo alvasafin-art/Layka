@@ -116,7 +116,7 @@ public sealed partial class EditorSession
                 (previous.Find(l.Id) is not { } old || old.Transform != l.Transform))) continue;
             var frame = WorldFrame([root], false);
             if (frame.IsEmpty || !source.IsPasteboard && source.Bounds.IntersectsWith(frame)) continue;
-            var target = resized ? null : Artboards.LastOrDefault(b => b.Bounds.IntersectsWith(frame) && Compatible(b));
+            var target = resized ? null : VisibleArtboards.LastOrDefault(b => b.Bounds.IntersectsWith(frame) && Compatible(b));
             moves.Add((root, target));
         }
         if (moves.Count == 0) return;

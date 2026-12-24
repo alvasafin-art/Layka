@@ -559,6 +559,12 @@ public static class Palette
                 new Setter(Avalonia.Controls.Presenters.ContentPresenter.ForegroundProperty, Secondary)
             }
         });
+        // Keep the action distinct from the tool title even before a layer is selected.
+        styles.Add(new Style(x => x.OfType<Button>().Name("ArtboardFromSelection").Class(":disabled")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Name("PART_ContentPresenter"))
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Field) }
+        });
         styles.Add(new Style(x => x.OfType<ToggleButton>().Class("tool"))
         {
             Setters = { new Setter(TemplatedControl.ForegroundProperty, IconForeground) }
