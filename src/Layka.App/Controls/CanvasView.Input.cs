@@ -807,6 +807,7 @@ public sealed partial class CanvasView
             case Drag.Transform:
                 ShowLibraryCopyCue(session.FreeTransform == null && IsOverLibraryCopyTarget(position));
                 if (!libraryCopyOver) DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+                else TransformPreviewChanged?.Invoke();
                 break;
             case Drag.WarpNode: DragWarpPoint(shift); break;
             case Drag.SmartMockup: UpdateMockupPointer(currentDocument, shift); break;

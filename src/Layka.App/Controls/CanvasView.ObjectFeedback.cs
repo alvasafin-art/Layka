@@ -104,36 +104,12 @@ public sealed partial class CanvasView
         }
     }
 
-    private string DragReadout(TransformEdit edit)
-    {
-        var unit = Locale.T("px");
-        var frame = edit.Frame;
-        if (draggingPivot && session?.FreeTransform is { } free)
-            return $"X {free.Pivot.X:0.##}   Y {free.Pivot.Y:0.##} {unit}";
-        if (handle == TransformHandle.Move)
-        {
-            var x = frame.Left - edit.StartFrame.Left;
-            var y = frame.Top - edit.StartFrame.Top;
-            return horizontalDrag switch
-            {
-                true => $"↔  ΔX {x:0.##} {unit}",
-                false => $"↕  ΔY {y:0.##} {unit}",
-                _ => $"ΔX {x:0.##}   ΔY {y:0.##} {unit}"
-            };
-        }
-        if (handle == TransformHandle.Rotate) return $"{edit.Rotation:0.##}°";
-        if (distortEdge || distortCorner >= 0)
-        {
-            var points = edit.Corners();
-            return $"{points.Max(p => p.X) - points.Min(p => p.X):0.##} × {points.Max(p => p.Y) - points.Min(p => p.Y):0.##} {unit}";
-        }
-        var w = Math.Abs(frame.Width);
-        var h = Math.Abs(frame.Height);
-        var initial = session?.FreeTransform?.OriginalFrame ?? edit.StartFrame;
-        var size = $"{w:0.##} × {h:0.##} {unit}";
-        if (initial.Width <= 0 || initial.Height <= 0) return size;
-        return $"{size}   {100 * w / initial.Width:0.#}% × {100 * h / initial.Height:0.#}%";
-    }
+    private bool PreviewingTransform => drag == Drag.Transform && !libraryCopyOver && Distance(pressScreen, cursorScreen) > 2;
+
+    // Use the actual translation after snapping and Shift constraints. Each
+    // Ctrl+T gesture gets a new StartFrame, even before the session is committed.
+    internal SKPoint DragOffset => PreviewingTransform && handle == TransformHandle.Move && !draggingPivot &&
+        session?.Transform is { } edit ? edit.Frame.Location - edit.StartFrame.Location : SKPoint.Empty;
 
     private void CaptureObjectFeedback(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
     {
@@ -151,11 +127,8 @@ public sealed partial class CanvasView
             });
             return;
         }
-        var moving = drag == Drag.Transform && !libraryCopyOver && Distance(pressScreen, cursorScreen) > 2;
-        var gaps = moving ? gapGuides : drag == Drag.None ? HoverDistances() : [];
-        var readout = moving && session?.Transform is { } edit ? DragReadout(edit) : null;
-        if (gaps.Length == 0 && readout == null) return;
-        var cursor = new SKPoint((float)cursorScreen.X, (float)cursorScreen.Y);
+        var gaps = PreviewingTransform ? gapGuides : drag == Drag.None ? HoverDistances() : [];
+        if (gaps.Length == 0) return;
         var width = (float)Bounds.Width;
         var height = (float)Bounds.Height;
         steps.Add(canvas =>
@@ -163,18 +136,12 @@ public sealed partial class CanvasView
             using var font = new SKFont(SKTypeface.Default, 12);
             using var text = new SKPaint { Color = SKColors.White, IsAntialias = true };
             using var paint = new SKPaint { IsAntialias = true, StrokeWidth = 1.5f * hair };
-            void Badge(string label, float x, float y, SKColor color, bool pointer)
+            void Badge(string label, float x, float y)
             {
                 var w = font.MeasureText(label) + 14;
-                if (!pointer) x -= w / 2;
-                else
-                {
-                    x += x + 18 + w > width ? -w - 16 : 16;
-                    y += y + 44 > height ? -38 : 18;
-                }
-                x = Math.Clamp(x, 3, Math.Max(3, width - w - 3));
+                x = Math.Clamp(x - w / 2, 3, Math.Max(3, width - w - 3));
                 y = Math.Clamp(y, 3, Math.Max(3, height - 25));
-                paint.Color = color;
+                paint.Color = new SKColor(177, 23, 127);
                 canvas.DrawRoundRect(SKRect.Create(x, y, w, 22), 5, 5, paint);
                 canvas.DrawText(label, x + 7, y + 15, SKTextAlign.Left, font, text);
             }
@@ -188,10 +155,8 @@ public sealed partial class CanvasView
                 canvas.DrawLine(a, b, paint);
                 canvas.DrawLine(a - tick, a + tick, paint);
                 canvas.DrawLine(b - tick, b + tick, paint);
-                Badge($"{SKPoint.Distance(gap.From, gap.To):0.##}", (a.X + b.X) / 2, (a.Y + b.Y) / 2 - (horizontal ? 28 : 11),
-                    new SKColor(177, 23, 127), false);
+                Badge($"{SKPoint.Distance(gap.From, gap.To):0.##}", (a.X + b.X) / 2, (a.Y + b.Y) / 2 - (horizontal ? 28 : 11));
             }
-            if (readout != null) Badge(readout, cursor.X, cursor.Y, new SKColor(31, 34, 40, 241), true);
         });
     }
 }

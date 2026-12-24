@@ -61,6 +61,24 @@ public class ObjectInteractionTests
     }
 
     [Fact]
+    public void Display_size_tracks_a_distorted_corner_and_preserves_the_size_of_a_rotated_box()
+    {
+        var s = EditorSession.NewCanvas(800, 600);
+        Box(s, 300, 200);
+        Assert.True(s.BeginFreeTransform());
+        s.RotateFreeTransform(30);
+        Assert.Equal(new SKSize(40, 40), s.Transform!.DisplaySize);
+        s.CancelTransform();
+        Assert.True(s.BeginFreeTransform());
+        var edit = s.Transform!;
+        edit.DistortCorner(2, edit.Corners()[2] + new SKPoint(15, 20));
+        Assert.Equal(new SKSize(55, 60), edit.DisplaySize);
+        s.EndTransformGesture();
+        Assert.Equal(new SKSize(55, 60), s.Transform!.DisplaySize);
+        s.CancelTransform();
+    }
+
+    [Fact]
     public void Exact_spacing_is_atomic_preserves_first_object_and_respects_position_locks()
     {
         var s = EditorSession.NewCanvas(800, 600);

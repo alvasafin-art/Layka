@@ -80,12 +80,25 @@ public sealed partial class TransformEdit
     /// The frame's document-space corners, top-left first. A distorted layer's frame is the distorted shape itself, so
     /// the handles sit where the corners were dragged to rather than on the rectangle they started from.
     /// </summary>
-    public SKPoint[] Corners()
+    public SKPoint[] Corners() => DistortedCorners() ?? FrameCorners(Frame, Rotation);
+
+    /// <summary>Rotation preserves the local size. Distortion changes the visible
+    /// extents without necessarily changing the underlying scale rectangle.</summary>
+    public SKSize DisplaySize
+    {
+        get
+        {
+            if (DistortedCorners() is not { } points) return Frame.Standardized.Size;
+            return new(points.Max(p => p.X) - points.Min(p => p.X), points.Max(p => p.Y) - points.Min(p => p.Y));
+        }
+    }
+
+    private SKPoint[]? DistortedCorners()
     {
         if (overrideCorners != null) return overrideCorners;
         if (!hasFrameOverride && layers.Count == 1 && layers[0].Layer is { Transform.Distort: not null } distorted)
             return (maskTarget != null ? distorted.Transform : distorted.ControlTransform).FrameCorners();
-        return FrameCorners(Frame, Rotation);
+        return null;
     }
 
     private static SKPoint[] FrameCorners(SKRect frame, double rotation) =>

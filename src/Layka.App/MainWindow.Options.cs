@@ -32,6 +32,7 @@ public sealed partial class MainWindow
 
     private static ShapeKind? InspectorShapeKind(ShapeStyle? style) => style?.IsRectangle() == true ? ShapeKind.Rectangle : style?.Kind;
     private Action? refreshTransformFields;
+    private Action? refreshTransformSummary;
     private ObjectGeometry? moveCoordinates;
     private bool constrainObjectSize { get => canvas.ConstrainObjectSize; set => canvas.ConstrainObjectSize = value; }
     private bool transformTogether;
@@ -181,12 +182,14 @@ public sealed partial class MainWindow
 
     private void QueueTransformFields()
     {
-        if (transformRefreshPending || refreshTransformFields == null) return;
+        if (transformRefreshPending || refreshTransformFields == null && refreshTransformSummary == null) return;
         transformRefreshPending = true;
         RequestAnimationFrame(_ =>
         {
             transformRefreshPending = false;
-            if (session?.Transform != null) refreshTransformFields?.Invoke();
+            if (session?.Transform == null) return;
+            refreshTransformFields?.Invoke();
+            refreshTransformSummary?.Invoke();
         });
     }
     private Button? generativeExpandButton;
@@ -200,6 +203,7 @@ public sealed partial class MainWindow
         syncModel = null;
         syncCameraProperties = null;
         refreshOptions = null;
+        refreshTransformSummary = null;
         var propertiesPanel = dock.Section("Properties");
         if (session == null || !propertiesPanel.State.Visible) propertiesView.Content = null;
         BuildObjectProperties();
@@ -1659,7 +1663,7 @@ public sealed partial class MainWindow
             angle.Value = (decimal)control.Rotation;
             updating = false;
         }
-        if (s.Tool == Tool.Move) refreshTransformFields = UpdateGeometry;
+        if (s.Tool == Tool.Move || properties) refreshTransformFields = UpdateGeometry;
         refreshOptions += UpdateGeometry;
     }
 }

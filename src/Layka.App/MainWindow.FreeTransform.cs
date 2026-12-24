@@ -162,8 +162,10 @@ public sealed partial class MainWindow
         }
         var x = Number("PivotX", -100000, 100000, value => free.SetPivot(new((float)value, free.Pivot.Y)));
         var y = Number("PivotY", -100000, 100000, value => free.SetPivot(new(free.Pivot.X, (float)value)));
-        Border Cell(string label, NumericUpDown field) => GeometryCell(Ui.Label(Locale.T(label)), field);
-        body.Children.Add(PaintLayout.Columns("*,*", 6, Cell("X", x), Cell("Y", y)));
+        var dx = OffsetLabel("X");
+        var dy = OffsetLabel("Y");
+        Border Cell(string label, NumericUpDown field, TextBlock? delta = null) => GeometryCell(Ui.Label(Locale.T(label)), field, delta);
+        body.Children.Add(PaintLayout.Columns("*,*", 6, Cell("X", x, dx), Cell("Y", y, dy)));
         body.Children.Add(InspectorRule());
         body.Children.Add(InspectorHeading("Scale"));
         double WidthPercent() => 100d * Math.Abs(s.Transform!.Frame.Width) / free.OriginalFrame.Width;
@@ -175,6 +177,10 @@ public sealed partial class MainWindow
         var link = Ui.ProportionsLink("LinkObjectSize", constrainObjectSize);
         link.Click += (_, _) => constrainObjectSize = link.IsChecked == true;
         body.Children.Add(PaintLayout.Columns("*,*,Auto", 6, Cell("W", width), Cell("H", height), link));
+        var size = Ui.Label("");
+        size.Name = "FreeTransformSize";
+        size.HorizontalAlignment = HorizontalAlignment.Right;
+        body.Children.Add(PaintLayout.Columns("Auto,*", 8, Ui.Label(Locale.T("Size"), Palette.Secondary), size));
         var angle = Number("FreeRotation", -360, 360, v => s.RotateFreeTransform(v - s.Transform!.Rotation));
         AutomationProperties.SetName(angle, Locale.T("Angle"));
         body.Children.Add(PaintLayout.Columns("*,*", 6, Ui.Label(Locale.T("Angle"), Palette.Secondary), GeometryCell(Icons.Create(Icons.Angle, 16), angle)));
@@ -199,6 +205,9 @@ public sealed partial class MainWindow
                 var pivot = free.PreviewPivot(s.Transform);
                 x.Value = (decimal)Math.Clamp(pivot.X, -100000, 100000);
                 y.Value = (decimal)Math.Clamp(pivot.Y, -100000, 100000);
+                RefreshOffsets(dx, dy);
+                var frame = s.Transform.DisplaySize;
+                size.Text = $"{frame.Width:0.##} × {frame.Height:0.##}{Locale.Unit(" px")}";
                 width.Value = (decimal)WidthPercent();
                 height.Value = (decimal)HeightPercent();
                 angle.Value = (decimal)s.Transform.Rotation;

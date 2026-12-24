@@ -18,6 +18,9 @@ public class ObjectInteractionTests
     private const RawInputModifiers Left = RawInputModifiers.LeftMouseButton;
     private const RawInputModifiers Shift = RawInputModifiers.Shift;
 
+    private static T Field<T>(MainWindow w, string name) where T : Control =>
+        w.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+
     private static Point At(MainWindow window, float x, float y) =>
         window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
 
@@ -88,8 +91,12 @@ public class ObjectInteractionTests
             Pump(w);
             Assert.Equal(330, b.ControlBounds.Left, 1);
             Assert.Equal(185, b.ControlBounds.Top, 1);
+            Assert.Equal("+30", Field<TextBlock>(w, "TransformDeltaX").Text);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaY").IsVisible);
             Assert.True(Screenshots.Save(w, $"object-guides-{language}-{theme}"));
             w.MouseUp(At(w, 428, 290), MouseButton.Left, Shift);
+            Pump(w);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaX").IsVisible);
             s.SelectObjects([a.Id, b.Id, c.Id], false);
             Pump(w);
             var gap = w.GetVisualDescendants().OfType<NumericUpDown>().Single(n => n.Name == "ObjectGap");
@@ -102,6 +109,87 @@ public class ObjectInteractionTests
             Assert.True(Screenshots.Save(w, $"object-gap-{language}-{theme}"));
             s.Undo();
             Assert.Equal(330, s.Document.Find(b.Id)!.ControlBounds.Left, 1);
+        }
+        finally
+        {
+            Close(w);
+            Locale.Language = before.Language;
+            app.ApplyTheme(before.CurrentTheme);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Signed_offsets_follow_actual_coordinates_and_disappear_on_cancel()
+    {
+        var language = Locale.Language;
+        Locale.Language = "ru";
+        var w = new MainWindow { Width = 1360, Height = 850 };
+        try
+        {
+            var (s, _, b, _) = Arrange(w);
+            s.View = s.View with { Snap = false };
+            w.Canvas.ZoomTo(1);
+            Pump(w);
+            var original = b.Transform;
+            var history = s.History.CurrentId;
+            w.MouseDown(At(w, 400, 285), MouseButton.Left);
+            w.MouseMove(At(w, 430, 270), Left);
+            Pump(w);
+            Assert.Equal("+30", Field<TextBlock>(w, "TransformDeltaX").Text);
+            Assert.Equal("-15", Field<TextBlock>(w, "TransformDeltaY").Text);
+            Assert.Equal(330m, Field<NumericUpDown>(w, "TransformX").Value);
+            Assert.Equal(170m, Field<NumericUpDown>(w, "TransformY").Value);
+            Assert.True(Screenshots.Save(w, "object-offset-ru"));
+            w.KeyPressQwerty(PhysicalKey.Escape, 0);
+            w.MouseUp(At(w, 430, 270), MouseButton.Left);
+            Pump(w);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaX").IsVisible);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaY").IsVisible);
+            Assert.Equal(original, s.ActiveLayer!.Transform);
+            Assert.Equal(history, s.History.CurrentId);
+        }
+        finally { Close(w); Locale.Language = language; }
+    }
+
+    [AvaloniaFact]
+    public void Free_transform_offsets_restart_at_each_press_and_do_not_follow_pivot_edits()
+    {
+        var app = (App)Application.Current!;
+        var before = (Locale.Language, app.CurrentTheme);
+        Locale.Language = "en";
+        var w = new MainWindow { Width = 1050, Height = 840 };
+        try
+        {
+            app.ApplyTheme(EditorTheme.LightNeutral);
+            var (s, _, b, _) = Arrange(w);
+            var original = b.Transform;
+            s.View = s.View with { Snap = false };
+            w.Canvas.Focus();
+            w.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.Control);
+            Pump(w);
+            w.Canvas.ZoomTo(1);
+            Pump(w);
+            foreach (var (from, to, delta) in new[] { (355, 395, "+40"), (395, 382, "-13") })
+            {
+                w.MouseDown(At(w, from, 285), MouseButton.Left);
+                w.MouseMove(At(w, to, 285), Left);
+                Pump(w);
+                Assert.Equal(delta, Field<TextBlock>(w, "TransformDeltaX").Text);
+                Assert.False(Field<TextBlock>(w, "TransformDeltaY").IsVisible);
+                Assert.Equal(to + 45m, Field<NumericUpDown>(w, "PivotX").Value);
+                if (to == 382) Assert.True(Screenshots.Save(w, "object-free-offset-en"));
+                w.MouseUp(At(w, to, 285), MouseButton.Left);
+                Pump(w);
+                Assert.False(Field<TextBlock>(w, "TransformDeltaX").IsVisible);
+            }
+            w.MouseDown(At(w, 427, 285), MouseButton.Left);
+            w.MouseMove(At(w, 445, 290), Left);
+            Pump(w);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaX").IsVisible);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaY").IsVisible);
+            w.MouseUp(At(w, 445, 290), MouseButton.Left);
+            w.KeyPressQwerty(PhysicalKey.Escape, 0);
+            Assert.Equal(original, s.ActiveLayer!.Transform);
         }
         finally
         {
@@ -155,6 +243,9 @@ public class ObjectInteractionTests
             w.MouseMove(At(w, 540, 425), Left);
             Pump(w);
             Assert.InRange(b.ControlBounds.Width, 238, 242);
+            Assert.StartsWith("240 × 240", Field<TextBlock>(w, "FreeTransformSize").Text);
+            Assert.Equal(120m, Field<NumericUpDown>(w, "FreeWidth").Value);
+            Assert.False(Field<TextBlock>(w, "TransformDeltaX").IsVisible);
             Assert.True(Screenshots.Save(w, "object-size-ru"));
             w.MouseUp(At(w, 540, 425), MouseButton.Left);
             w.MouseDown(At(w, 420, 120), MouseButton.Left);
