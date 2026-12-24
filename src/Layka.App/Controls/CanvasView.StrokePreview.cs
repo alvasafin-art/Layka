@@ -150,11 +150,15 @@ public sealed partial class CanvasView
         strokePreviewVersion = frameVersion;
     }
 
+    internal Func<bool> IsRemoteDisplay { get; set; } = static () =>
+        Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime &&
+        Program.IsRemoteSession;
+
     private FramePlan PlanStrokeTiles(FramePlan plan)
     {
         // A remote desktop can present the independent tile overlay and the
         // baseline in different frames. Publish one composed viewport instead.
-        if (Program.IsRemoteSession) return plan;
+        if (IsRemoteDisplay()) return plan;
         if (strokePreviewFrame is not { } frame || !strokePreview.Ready || session is not { IsStroking: true }
             || drag is not (Drag.None or Drag.Stroke) || session.Selection != null || viewStale
             || session.IsEditingAlphaChannel || session.VisibleRgbChannels != RgbChannels.All

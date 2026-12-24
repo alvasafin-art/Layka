@@ -19,6 +19,15 @@ namespace Layka.App.Tests;
 
 public class AdviceTests
 {
+    private static void UseDefaultWorkspace(MainWindow w)
+    {
+        w.ApplyWorkspace(MainWindow.BuiltinLayout(MainWindow.DefaultPreset));
+        var layout = w.CaptureWorkspace();
+        Assert.True(layout.Panels["Layers"].Left);
+        Assert.False(layout.Panels["Properties"].Left);
+        Assert.Equal("Bottom", layout.ToolsPosition);
+    }
+
     private static void Pump()
     {
         Dispatcher.UIThread.RunJobs();
@@ -36,6 +45,7 @@ public class AdviceTests
         Locale.Language = language;
         app.ApplyTheme(theme);
         var w = new MainWindow { Width = width, Height = 840 };
+        UseDefaultWorkspace(w);
         w.Settings.Theme = theme;
         app.ApplyTheme(theme);
         w.Show();
@@ -253,6 +263,7 @@ public class AdviceTests
         app.ApplyTheme(theme);
         var w = new MainWindow { Width = width, Height = 800 };
         app.ApplyTheme(theme,accent);
+        UseDefaultWorkspace(w);
         w.Settings.Theme = theme;
         w.Settings.InterfaceAccent = accent;
         w.Settings.ShowToolTipsOnFirstUse = available;

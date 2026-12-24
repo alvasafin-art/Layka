@@ -4,7 +4,7 @@
   "vae": {"class_type":"VAELoader","inputs":{"vae_name":"ae.safetensors"}},
   "upscale": {"class_type":"KandinskyImageSRUpscale","inputs":{
     "model":["model",0],"vae":["vae",0],"image":["source",0],"upscale_factor":"x2",
-    "creativity":4,"tile_size":1024,"overlap":256,"tile_batch_size":1
+    "creativity":4,"tile_size":1024,"overlap":0.25,"tile_batch_size":1
   }},
   "save": {"class_type":"SaveImage","inputs":{"images":["upscale",0],"filename_prefix":"Layka/kandinsky-imagesr"}}
 }

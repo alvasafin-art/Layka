@@ -95,7 +95,9 @@ public sealed unsafe partial class BrushStroke : IDisposable
     internal bool CanGroupSamples(bool componentEdit) => CanBatchStamps || mixing && !componentEdit;
     // With a continuous, full-flow round brush the footprint is the envelope of the
     // dabs. Repeated source-over would harden the edge as spacing decreases.
+    // Preserve the buildup of deliberately spaced stamps and retouch tools.
     private bool ContinuousSoftTip => !material && hardness < 1 && settings.Flow == 1
+        && settings.Spacing < BrushSettings.DefaultStampSpacing
         && !settings.PressureFlow && settings.SpeedFlow == 0 && mode is BrushMode.Paint or BrushMode.Erase;
     private bool BuildsCoverage => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Healing;
 

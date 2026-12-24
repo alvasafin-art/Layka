@@ -83,7 +83,12 @@ public sealed partial class ImageConnectionTests
             Assert.Equal((int)ImageApiProvider.Automatic, FormatPicker(dialog).SelectedIndex);
             Assert.Single(dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
                 control => control.Name == "ImageApiAdvanced").IsChecked = true;
+            var hint = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), field => field.Name == "BetterTokenRoute");
+            Assert.True(hint.IsVisible);
+            Assert.Contains("OpenAI", hint.Text);
             FormatPicker(dialog).SelectedIndex = (int)ImageApiProvider.Gemini;
+            Assert.Contains("Gemini", hint.Text);
+            Assert.DoesNotContain("OpenAI", hint.Text);
             if (initialAddress.Length == 0)
                 Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
                     field => field.Name == "ImageApiModelFamily").SelectedItem = "Nano Banana 3";

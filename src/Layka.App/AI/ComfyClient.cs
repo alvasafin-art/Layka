@@ -531,11 +531,19 @@ public sealed partial class ComfyClient : IComfyConnection
                     if (!assets.TryGetValue(kind, out var names)) assets[kind] = names = new(StringComparer.OrdinalIgnoreCase);
                     var loaderNames = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var choice in choices.EnumerateArray()) if (choice.ValueKind == JsonValueKind.String && choice.GetString() is { } name)
-                    { names.Add(name); loaderNames.Add(name); }
+                    {
+                        // Kandinsky also lists weights it can download on demand.
+                        // Only the standard UNET loader reports the installed files.
+                        if (node.Name != "KandinskyImageSRModelLoader") names.Add(name);
+                        loaderNames.Add(name);
+                    }
                     modelChoices[node.Name + "." + entry.Name] = loaderNames;
                 }
             }
         }
+        if (modelChoices.TryGetValue("KandinskyImageSRModelLoader.model_name", out var kandinsky) &&
+            modelChoices.TryGetValue("UNETLoader.unet_name", out var installed))
+            kandinsky.IntersectWith(installed);
         return new() { NodeTypes = nodes, Assets = assets, ModelChoices = modelChoices, NodeDefinitions = definitions };
     }
 

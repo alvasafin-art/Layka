@@ -568,6 +568,9 @@ public static partial class AiDialogs
             displayName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
             var protocol = new TextBox { IsReadOnly = true, PlaceholderText = Locale.Language == "ru" ? "По адресу API" : "Based on API URL" };
+            var routeHint = Ui.Label("", Palette.Secondary);
+            routeHint.Name = "BetterTokenRoute";
+            routeHint.TextWrapping = TextWrapping.Wrap;
             Action refreshServiceChoice = () => { };
             var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>(), apiProvider, value => Locale.T(value switch
             {
@@ -599,6 +602,7 @@ public static partial class AiDialogs
             {
                 modelFamily = selected;
                 RefreshFamily();
+                RefreshProtocol();
             }, double.NaN);
             familyPicker.Name = "ImageApiModelFamily";
             var connectionProfile = StudioSettingsLayout.SetupColumns(
@@ -755,13 +759,13 @@ public static partial class AiDialogs
                 firstRun ? new Border() : Ui.Column(18, StudioSettingsLayout.SetupColumns(
                     StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
                     StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
-                    editAddress, connectionProfile, enabledToggle,
+                    editAddress, connectionProfile, routeHint, enabledToggle,
                     new WrapPanel { ItemSpacing = 14, LineSpacing = 10, Children = { forget, remove } }), out var advancedToggle);
             advancedToggle.Name = "ImageApiAdvanced";
             var serviceField = StudioSettingsLayout.SetupField("Service", StudioSettingsLayout.SetupInput(servicePicker));
             var keyLabel = StudioSettingsLayout.SetupLabel("API key");
             var keyField = StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key), caption: keyLabel);
-            var api = firstRun ? Ui.Column(16, connectionProfile, StudioSettingsLayout.SetupColumns(addressField, keyField), catalog.View)
+            var api = firstRun ? Ui.Column(16, connectionProfile, routeHint, StudioSettingsLayout.SetupColumns(addressField, keyField), catalog.View)
                 : Ui.Column(30, Ui.Column(16, profileActions, StudioSettingsLayout.SettingsGroup(
                     Ui.Column(16, StudioSettingsLayout.SetupColumns(serviceField, addressField), keyField, advanced), 18)), catalog.View);
             if (!firstRun)
@@ -804,7 +808,23 @@ public static partial class AiDialogs
 
             void RefreshProtocol()
             {
-                try { protocol.Text = DirectImageApi.Parse(url.Text ?? "", apiProvider).Protocol; }
+                routeHint.IsVisible = false;
+                try
+                {
+                    var endpoint = DirectImageApi.Parse(url.Text ?? "", apiProvider);
+                    protocol.Text = endpoint.Protocol;
+                    if (!DirectImageProtocols.IsBetterToken(endpoint)) return;
+                    var ru = Locale.Language == "ru";
+                    routeHint.Text = modelFamily == ImageModelFamily.Basic
+                        ? ru ? "Для SVG и разделения на слои выберите «Авто» или Nano Banana 3 вместо базового профиля."
+                             : "Choose Auto or Nano Banana 3 to enable SVG and layer separation."
+                        : endpoint.RequiredProtocol != null
+                            ? ru ? "Nano Banana 3 использует Gemini для всех запросов, включая SVG и разделение на слои."
+                                 : "Nano Banana 3 uses Gemini for all requests, including SVG and layer separation."
+                            : ru ? "Для SVG и разделения на слои Nano Banana 3 автоматически использует Gemini, даже если выбран формат OpenAI."
+                                 : "Nano Banana 3 automatically uses Gemini for SVG and layer separation, even when OpenAI is preferred.";
+                    routeHint.IsVisible = true;
+                }
                 catch (FormatException) { protocol.Text = ""; }
             }
             var serverAddress = new TextBox { Text = server.Text, Name = "ImageComfyServer" };

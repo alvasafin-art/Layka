@@ -2507,7 +2507,8 @@ public static partial class AiDialogs
         var creativity = Math.Clamp(settings.OperationFor(KandinskySr.Id, AiTaskKind.Upscale).KandinskyCreativity, 0, 8);
         var strength = Ui.Combo(Enumerable.Range(0, 9), creativity, i => i.ToString(), i => creativity = i, 100);
         strength.Name = "KandinskyCreativity";
-        var detail = CanvasDialogs.Form(("Creativity", strength));
+        var creativityForm = CanvasDialogs.Form(("Creativity", strength));
+        var detail = new Border();
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh()
@@ -2532,6 +2533,7 @@ public static partial class AiDialogs
         void RefreshOutput()
         {
             detail.IsVisible = model?.Engine.Id == KandinskySr.Id;
+            detail.Child = detail.IsVisible ? creativityForm : null;
             var gemini = UsesResolution();
             output.Child = gemini ? resolution : scaleRow;
             if (outputLabel != null) outputLabel.Text = Locale.T(gemini ? "Resolution" : "Scale");
