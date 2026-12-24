@@ -172,12 +172,8 @@ public sealed partial class MainWindow
         dockOperationName.Text = Locale.T(DockTaskName(task));
         ToolTip.SetTip(aiFloatingMore!, $"{Locale.T("More AI operations")} · {Locale.T(task.DisplayName())}");
         AutomationProperties.SetName(dockOperation, Locale.Message("Choose AI operation · " + dockOperationName.Text));
-        aiFloatingPrompt.PlaceholderText = Locale.T(task switch
-        {
-            AiTaskKind.GenerateImage => "Describe the image you want to create…",
-            AiTaskKind.ChangeBackground => "Describe the background, surface and lighting",
-            _ => "Describe the edit…"
-        });
+        aiFloatingPrompt.SetTaskHint(task, task == AiTaskKind.GenerateImage
+            ? "Describe the image you want to create…" : "Describe the edit…");
         RefreshEditorModels();
     }
 

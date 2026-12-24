@@ -65,7 +65,7 @@ internal sealed partial class AiSetupWizard
     }
 
     private EngineProfile ToolEngine(Tool tool) => service.Engines.Find(tool.Background ? "layka-selection" :
-        tool.Key == "SeedVR2" ? "seedvr2-native" : "layka-upscale")!;
+        tool.Key == KandinskySr.Id ? KandinskySr.Id : tool.Key == "SeedVR2" ? "seedvr2-native" : "layka-upscale")!;
 
     internal IEnumerable<(WorkflowModelSlot Slot, string File)> PortablePlan =>
         SelectedProfiles.Where(p => !p.PaidApi).SelectMany(p => Plan(p))
@@ -93,6 +93,7 @@ internal sealed partial class AiSetupWizard
         if (!ManagedComfy.IsRunning) ManagedComfy.CheckPortAvailable(8188);
         if (ManagedComfy.Installation == null) await ManagedComfy.InstallAsync(package, plan.Next(package.Size), cancel);
         var installation = ManagedComfy.Installation ?? throw new IOException("ComfyUI was not installed.");
+        if (extra.Contains(KandinskySr.Id)) await KandinskySr.InstallNodes(installation, cancel);
         foreach (var (slot, file) in PortablePlan.DistinctBy(item => item.File))
         {
             var model = ComfyModelInstallation.KnownDownload(slot, file)

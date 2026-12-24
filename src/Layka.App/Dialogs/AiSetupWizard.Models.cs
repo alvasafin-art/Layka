@@ -246,6 +246,7 @@ internal sealed partial class AiSetupWizard
             (PartnerNodes.NanoBananaUpscale, _, _) => ("Commercial use depends on the provider terms", "https://ai.google.dev/gemini-api/terms"),
             (_, _, "4x-ultrasharpv2.safetensors") => ("Non-commercial use only · CC BY-NC-SA 4.0", "https://huggingface.co/Kim2091/UltraSharpV2"),
             (_, _, "4x_nmkd-siax_200k.pth") => ("Commercial use allowed · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX"),
+            (_, KandinskySr.Id, _) => ("Kandinsky Image SR 2.0 · FP8", "https://huggingface.co/visualbruno/Kandinsky-ImageSR-2.0"),
             (_, "seedvr2-native", _) => ("Commercial use allowed · Apache 2.0", "https://huggingface.co/ByteDance-Seed/SeedVR2-7B"),
             (_, _, var value) when value.StartsWith("birefnet_v2_", StringComparison.Ordinal) =>
                 ("Commercial use subject to conditions · DINOv3", "https://huggingface.co/Comfy-Org/BiRefNet-v2"),
@@ -393,6 +394,8 @@ internal sealed partial class AiSetupWizard
             "Compact model for clear photos and lightly compressed JPEGs."), 67, "4x_NMKD-Siax_200k.pth"),
         new("UltraSharp", "UltraSharp V2 · ×4", T("Подчёркивает контуры и мелкие детали. Только некоммерческое использование (CC BY-NC-SA 4.0).",
             "Sharpens edges and fine details. Non-commercial use only (CC BY-NC-SA 4.0)."), 140, "4x-UltraSharpV2.safetensors"),
+        new(KandinskySr.Id, "Kandinsky Image SR 2.0", T("Увеличение ×2 и ×4 с настройкой креативности. Устанавливает узлы visualbruno для ComfyUI, модель FP8 и VAE.",
+            "Upscale ×2 or ×4 with adjustable creativity. Installs visualbruno’s ComfyUI nodes, FP8 model and VAE."), 4367, KandinskySr.Weights),
         new("SeedVR2", "SeedVR2 · 7B", T("Восстанавливает размытые детали, но может изменить их. Рекомендуем от 16 ГБ видеопамяти. Размер включает VAE.",
             "Reconstructs blurred detail but may change it. We suggest 16 GB of VRAM or more. Includes the VAE."), 8836, "seedvr2_7b_int8_convrot.safetensors")
     ];
@@ -412,6 +415,7 @@ internal sealed partial class AiSetupWizard
         static AiTaskKind TaskFor(Tool tool) => tool.Background ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale;
         ImageModelChoice? Match(Tool tool) => Available(TaskFor(tool)).FirstOrDefault(c => !c.Engine.PaidApi &&
             (c.Identifier.Replace('\\', '/').Split('/').Last().Equals(tool.File, StringComparison.OrdinalIgnoreCase)
+             || tool.Key == KandinskySr.Id && c.Engine.Id == KandinskySr.Id
              || tool.Key == "SeedVR2" && c.Engine.Id == "seedvr2-native"));
         bool AvailablePack(bool detailed) => canInstall || Pack(detailed).Any(t => Match(t) != null);
         if (!AvailablePack(detailedExtras) && AvailablePack(!detailedExtras)) detailedExtras = !detailedExtras;
@@ -439,6 +443,23 @@ internal sealed partial class AiSetupWizard
                     T("Тонкие края и восстановление деталей. Рекомендуем от 16 ГБ видеопамяти.",
                         "Fine edges and detail reconstruction. We suggest 16 GB of VRAM."), () => { detailedExtras = true; Populate(); }, AvailablePack(true)));
             rows.Children.Add(packs);
+            var sr = catalog.Single(t => t.Key == KandinskySr.Id);
+            if (canInstall || Match(sr) != null)
+            {
+                var toggleSr = Toggle("OptionalKandinsky", sr.Title, false, on =>
+                {
+                    if (canInstall) Set(extra, sr.Key, on);
+                    else if (on && Match(sr) is { } choice) selectedTools[AiTaskKind.Upscale] = choice;
+                    else if (selected.Select(Match).FirstOrDefault(m => m?.Engine.Binding(AiTaskKind.Upscale) != null) is { } fallback)
+                        selectedTools[AiTaskKind.Upscale] = fallback;
+                    else selectedTools.Remove(AiTaskKind.Upscale);
+                    if (canInstall) status.Text = T("К загрузке · ", "Download · ") + ExtraSize();
+                });
+                var optional = Ui.Column(8, Columns("*,Auto", Note(sr.Title + (canInstall ? " · " + Size(sr.Mb * 1000000L) : "")), toggleSr),
+                    Note(canInstall ? sr.About : T("Использовать модель сервера для апскейла.", "Use the server model for upscaling.")),
+                    UtilityLicense(ToolEngine(sr), sr.File, wizard, status));
+                rows.Children.Add(Disclosure(T("Дополнительные модели", "Optional models"), optional, out _));
+            }
             {
                 var details = Ui.Column(12);
                 foreach (var tool in selected)

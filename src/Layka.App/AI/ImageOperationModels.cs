@@ -53,6 +53,7 @@ internal static class ImageOperationModels
         {
             var filename = file.Replace('\\', '/').Split('/').Last();
             var title = Path.GetFileNameWithoutExtension(filename);
+            if (engine.Id == KandinskySr.Id) title = engine.DisplayName;
             if (engine.Id.StartsWith("seedvr2", StringComparison.Ordinal)) title = $"{engine.ModelName ?? engine.DisplayName} · {title}";
             yield return primary with { Name = title, Identifier = file };
         }
@@ -147,7 +148,7 @@ internal static class ImageOperationModels
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
         if (api.ConnectionDisabled) yield break;
         if (apiEnabled && api.Connection is null or { Legacy: true } && api.UsesGeminiProtocol && api.ModelFamily != ImageModelFamily.Basic)
-            apiModels = apiModels.Prepend((NanoBanana.Model3, "Nano Banana 3"));
+            apiModels = apiModels.Append((api.Api.SharedService?.NanoBanana3Id ?? NanoBanana.Model3, "Nano Banana 3"));
         var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
             .DistinctBy(item => item.Id).ToArray();
         if (GeminiImageProfile.IsLayered(draft.Task))

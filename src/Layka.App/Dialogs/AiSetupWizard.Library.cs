@@ -202,7 +202,7 @@ internal sealed partial class AiSetupWizard
                     var files = SetupLink(T("Файлы модели", "Model files"), () =>
                     {
                         UtilityFile = item.File;
-                        openFiles(item.Key == "SeedVR2" ? "seedvr2-native" : item.Background ? "layka-selection" : "layka-upscale",
+                        openFiles(ToolEngine(item).Id,
                             item.Background ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale);
                         UtilityFile = null;
                     }, 12);

@@ -88,7 +88,9 @@ public static partial class SvgImporter
                 .Where(element => element.Attribute("id") != null)
                 .DistinctBy(element => (string)element.Attribute("id")!)
                 .ToDictionary(element => (string)element.Attribute("id")!, StringComparer.Ordinal);
-            if (!ReadElement(root, doc.Layers, new(), matrix, ref budget, ref count, owned, gradients, 0) || doc.Layers.Count == 0)
+            var clips = root.Descendants(SvgNamespace + "clipPath").Where(e => e.Attribute("id") != null)
+                .DistinctBy(e => (string)e.Attribute("id")!).ToDictionary(e => (string)e.Attribute("id")!, StringComparer.Ordinal);
+            if (!ReadElement(root, doc.Layers, new(), matrix, ref budget, ref count, owned, gradients, clips, null, 0) || doc.Layers.Count == 0)
                 return null;
             doc.SetActive(doc.Layers[^1].Id);
             owned.Clear();
@@ -140,19 +142,20 @@ public static partial class SvgImporter
         string FontStyle = "normal", string TextAnchor = "start", string StrokeJoin = "miter", string Color = "black", string LetterSpacing = "normal");
 
     private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent,
-        ref long budget, ref int count, List<SKBitmap> owned, IReadOnlyDictionary<string, XElement> gradients, int level)
+        ref long budget, ref int count, List<SKBitmap> owned, IReadOnlyDictionary<string, XElement> gradients,
+        IReadOnlyDictionary<string, XElement> clips, SKRect? clip, int level)
     {
         if (element.Name.Namespace != SvgNamespace || level > 64 || ++count >= EditorSession.MaxLayers) return false;
         var kind = element.Name.LocalName;
         if (kind is "title" or "desc" or "metadata" or "defs" or "linearGradient") return true;
-        if (element.Attributes().Any(a => a.Name.LocalName is "clip-path" or "mask" or "filter" or "vector-effect"
+        if (element.Attributes().Any(a => a.Name.LocalName is "mask" or "filter" or "vector-effect"
                 or "marker-start" or "marker-mid" or "marker-end"))
             return false;
         var css = ((string?)element.Attribute("style") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(property => property.Split(':', 2, StringSplitOptions.TrimEntries)).ToArray();
         if (css.Any(item => item.Length != 2 || item[0] is not ("fill" or "stroke" or "fill-opacity" or "stroke-opacity"
                 or "stroke-width" or "fill-rule" or "stroke-linecap" or "opacity" or "display" or "visibility"
-                or "stroke-linejoin" or "stroke-dasharray" or "color" or "clip-rule"
+                or "clip-path" or "stroke-miterlimit" or "stroke-linejoin" or "stroke-dasharray" or "color" or "clip-rule"
                 or "font-family" or "font-size" or "font-weight" or "font-style" or "letter-spacing" or "text-anchor"))) return false;
         string Get(string name, string fallback) => css.LastOrDefault(item => item[0] == name)?[1] ?? (string?)element.Attribute(name) ?? fallback;
         if (Get("display", "") == "none") return true;
@@ -160,6 +163,24 @@ public static partial class SvgImporter
         if (Get("visibility", "") is "hidden" or "collapse") return false;
         if (!TryTransform((string?)element.Attribute("transform"), out var local)) return false;
         var matrix = SKMatrix.Concat(parent, local);
+        // Keep an axis-aligned Illustrator artboard clip in document coordinates.
+        // Each child receives an editable mask in its own local grid.
+        var reference = Get("clip-path", "none");
+        if (reference != "none")
+        {
+            if (!reference.StartsWith("url(#", StringComparison.Ordinal) || !reference.EndsWith(')')
+                || !clips.TryGetValue(reference[5..^1], out var definition)
+                || (string?)definition.Attribute("clipPathUnits") is not (null or "userSpaceOnUse")
+                || definition.Attributes().Any(a => a.Name.LocalName is "transform" or "clip-path" or "style")
+                || definition.Elements().Take(2).ToArray() is not [var rectangle] || rectangle.Name != SvgNamespace + "rect"
+                || rectangle.Attributes().Any(a => a.Name.LocalName is "transform" or "rx" or "ry" or "clip-path")
+                || matrix.SkewX != 0 || matrix.SkewY != 0) return false;
+            using var outline = Shape(rectangle);
+            if (outline == null || outline.IsEmpty) return false;
+            var boundsInDocument = matrix.MapRect(outline.Bounds);
+            clip = clip is { } existing ? SKRect.Intersect(existing, boundsInDocument) : boundsInDocument;
+            if (clip.Value.IsEmpty) return true;
+        }
         var opacity = Fraction(Get("opacity", "1"));
         if (!float.IsFinite(opacity) || opacity is < 0 or > 1) return false;
         var style = new Style(Get("fill", inherited.Fill), Get("stroke", inherited.Stroke),
@@ -174,7 +195,7 @@ public static partial class SvgImporter
             var group = Layer.Group(name);
             group.Opacity = opacity;
             foreach (var child in element.Elements())
-                if (!ReadElement(child, group.Children, style, matrix, ref budget, ref count, owned, gradients, level + 1)) return false;
+                if (!ReadElement(child, group.Children, style, matrix, ref budget, ref count, owned, gradients, clips, clip, level + 1)) return false;
             if (group.Children.Count > 0)
             {
                 if (kind == "svg" && opacity == 1) layers.AddRange(group.Children);
@@ -184,6 +205,7 @@ public static partial class SvgImporter
         }
         if (style.Fill.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) style = style with { Fill = style.Color };
         if (style.Stroke.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) style = style with { Stroke = style.Color };
+        if (clip != null && kind is "text" or "image") return false;
         if (kind == "text")
             return ReadText(element, layers, style, matrix, opacity, name, gradients, ref budget, owned);
         if (kind == "image")
@@ -235,6 +257,15 @@ public static partial class SvgImporter
         var placement = SKMatrix.CreateScale((float)rect.Width / w, (float)rect.Height / h)
             .PostConcat(SKMatrix.CreateTranslation(rect.Left, rect.Top)).PostConcat(matrix);
         layer.Transform = LayerTransform.FromMatrix(placement, (int)w, (int)h);
+        if (clip is { } frame && !frame.Contains(placement.MapRect(new SKRect(0, 0, w, h))))
+        {
+            if (!placement.TryInvert(out var inverse)) return false;
+            using var mask = new SKPath();
+            mask.AddRect(frame);
+            mask.Transform(inverse);
+            layer.VectorMask = VectorPath.FromOutline(mask, new(0, 0, (int)w, (int)h), true, false);
+            if (layer.VectorMask == null) return false;
+        }
         layers.Add(layer);
         return true;
     }
@@ -372,17 +403,28 @@ public static partial class SvgImporter
         if (!value.StartsWith("url(#", StringComparison.Ordinal) || !value.EndsWith(')'))
             return Color(value, alpha, out color);
         color = null;
-        if (!gradients.TryGetValue(value[5..^1], out var source)
-            || source.Attributes().Any(a => a.Name.LocalName is "href" or "gradientTransform")
-            || (string?)source.Attribute("spreadMethod") is not (null or "pad")
+        // Only follow local gradient references. Bound both cycles and deep chains.
+        var chain = new List<XElement>();
+        var id = value[5..^1];
+        while (true)
+        {
+            if (chain.Count >= 16 || !gradients.TryGetValue(id, out var item) || chain.Contains(item)) return false;
+            chain.Add(item);
+            var href = item.Attributes().FirstOrDefault(a => a.Name.LocalName == "href")?.Value;
+            if (href == null) break;
+            if (!href.StartsWith('#')) return false;
+            id = href[1..];
+        }
+        string? Attribute(string key) => chain.Select(e => (string?)e.Attribute(key)).FirstOrDefault(v => v != null);
+        if (Attribute("gradientTransform") != null || Attribute("spreadMethod") is not (null or "pad")
             || !float.TryParse(alpha, CultureInfo.InvariantCulture, out var opacity)
             || !float.IsFinite(opacity) || opacity is < 0 or > 1) return false;
-        var units = (string?)source.Attribute("gradientUnits");
+        var units = Attribute("gradientUnits");
         if (units is not (null or "objectBoundingBox" or "userSpaceOnUse")) return false;
         var relative = units != "userSpaceOnUse";
         float Position(string attr, string defaultValue)
         {
-            var raw = (string?)source.Attribute(attr) ?? defaultValue;
+            var raw = Attribute(attr) ?? defaultValue;
             return relative ? Fraction(raw) : Length(raw);
         }
         var x1 = Position("x1", "0%"); var y1 = Position("y1", "0%");
@@ -393,7 +435,7 @@ public static partial class SvgImporter
             x1 = ink.Left + x1 * ink.Width; x2 = ink.Left + x2 * ink.Width;
             y1 = ink.Top + y1 * ink.Height; y2 = ink.Top + y2 * ink.Height;
         }
-        var stops = source.Elements().ToArray();
+        var stops = chain.FirstOrDefault(e => e.HasElements)?.Elements().Take(65).ToArray() ?? [];
         if (stops.Length is < 2 or > 64) return false;
         var colors = new List<GradientColorStop>(stops.Length);
         var alphas = new List<GradientOpacityStop>(stops.Length);

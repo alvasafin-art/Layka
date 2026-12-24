@@ -531,18 +531,27 @@ public sealed partial class ComfyClient : IComfyConnection
                     if (!assets.TryGetValue(kind, out var names)) assets[kind] = names = new(StringComparer.OrdinalIgnoreCase);
                     var loaderNames = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var choice in choices.EnumerateArray()) if (choice.ValueKind == JsonValueKind.String && choice.GetString() is { } name)
-                    { names.Add(name); loaderNames.Add(name); }
+                    {
+                        // Kandinsky also lists weights it can download on demand.
+                        // Only the standard UNET loader reports the installed files.
+                        if (node.Name != "KandinskyImageSRModelLoader") names.Add(name);
+                        loaderNames.Add(name);
+                    }
                     modelChoices[node.Name + "." + entry.Name] = loaderNames;
                 }
             }
         }
+        if (modelChoices.TryGetValue("KandinskyImageSRModelLoader.model_name", out var kandinsky) &&
+            modelChoices.TryGetValue("UNETLoader.unet_name", out var installed))
+            kandinsky.IntersectWith(installed);
         return new() { NodeTypes = nodes, Assets = assets, ModelChoices = modelChoices, NodeDefinitions = definitions };
     }
 
     internal static bool AssetKind(string input, string node, out EngineAssetKind kind)
     {
         var key = input.ToLowerInvariant();
-        if (input == "model" && node == "SeedVR2LoadDiTModel") kind = EngineAssetKind.DiffusionModel;
+        if (input == "model_name" && node == "KandinskyImageSRModelLoader") kind = EngineAssetKind.DiffusionModel;
+        else if (input == "model" && node == "SeedVR2LoadDiTModel") kind = EngineAssetKind.DiffusionModel;
         else if (input == "model" && node == "SeedVR2LoadVAEModel") kind = EngineAssetKind.Vae;
         else if (key.Contains("bg_removal") || key.Contains("background_removal") ||
             node.Contains("BackgroundRemoval", StringComparison.OrdinalIgnoreCase) && key is "model" or "model_name" or "weights")

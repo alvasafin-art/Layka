@@ -2585,7 +2585,7 @@ Delete region	Удалить область
 Regions	Области
 Show regions	Показать рамки
 Hide regions	Скрыть рамки
-Enter to save · Esc to cancel	Enter — готово · Esc — отмена
+Autosave · Esc to cancel	Автосохранение · Esc — отмена
 Coordinates	Координаты
 Mark source image	Разметка на изображении
 Draw an AI region to preview the request.	Нарисуйте область для предпросмотра запроса.
@@ -2624,6 +2624,7 @@ Cancelling…	Отмена…
 Credits spent	Списано кредитов
 Estimated credits	Оценка в кредитах
 Describe the edit…	Опишите изменение…
+For example, “Put the car and the dog on separate layers.” Leave blank to let AI choose.	Например, «Помести машину и собаку на отдельные слои». Если оставить поле пустым, ИИ сам выберет объекты.
 Short seconds	с
 Align to Canvas	По холсту
 Align to the selection bounds. Click a selected object again to keep it in place as the key object.	Выровнять по границе выделения. Повторный щелчок назначает опорный объект и оставляет его на месте.

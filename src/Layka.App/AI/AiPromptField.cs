@@ -27,6 +27,19 @@ internal sealed class AiPromptField : TextBox
     internal static readonly StyledProperty<bool> EditorActiveProperty = AvaloniaProperty.Register<AiPromptField, bool>(nameof(EditorActive));
     internal bool EditorActive { get => GetValue(EditorActiveProperty); set => SetValue(EditorActiveProperty, value); }
 
+    private static readonly StyledProperty<bool> KeepExampleProperty = AvaloniaProperty.Register<AiPromptField, bool>("KeepExample");
+
+    internal void SetTaskHint(AiTaskKind task, string fallback)
+    {
+        SetValue(KeepExampleProperty, task == AiTaskKind.DecomposeImage);
+        PlaceholderText = Locale.T(task switch
+        {
+            AiTaskKind.DecomposeImage => "For example, “Put the car and the dog on separate layers.” Leave blank to let AI choose.",
+            AiTaskKind.ChangeBackground => "Describe the background, surface and lighting",
+            _ => fallback
+        });
+    }
+
     private static readonly Regex Mention = new(@"(?<![\w@])@image ([1-7])(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Query = new(@"(?<![\w@])@([\p{L}\d]*(?: \d*)?)$", RegexOptions.CultureInvariant);
     private static readonly Regex Missing = new(@"(?<![\w@])@missing-image-[1-7](?!\w)", RegexOptions.CultureInvariant);
@@ -65,12 +78,13 @@ internal sealed class AiPromptField : TextBox
             var hint = new TextBlock { Name = "AiPromptPlaceholder", Foreground = Palette.Secondary,
                 TextWrapping = TextWrapping.Wrap, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
             hint.Bind(TextBlock.TextProperty, field.GetObservable(PlaceholderTextProperty));
-            void RefreshHint() => hint.IsVisible = !field.EditorActive && !field.IsFocused
+            void RefreshHint() => hint.IsVisible = (field.GetValue(KeepExampleProperty) || !field.EditorActive && !field.IsFocused)
                 && string.IsNullOrEmpty(field.Text) && string.IsNullOrEmpty(text.PreeditText);
             text.PropertyChanged += (_, change) => { if (change.Property == TextPresenter.PreeditTextProperty) RefreshHint(); };
             void FieldChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
             {
-                if (change.Property == TextProperty || change.Property == IsFocusedProperty || change.Property == EditorActiveProperty) RefreshHint();
+                if (change.Property == TextProperty || change.Property == IsFocusedProperty || change.Property == EditorActiveProperty ||
+                    change.Property == KeepExampleProperty) RefreshHint();
             }
             hint.AttachedToVisualTree += (_, _) => { field.PropertyChanged += FieldChanged; RefreshHint(); };
             hint.DetachedFromVisualTree += (_, _) => field.PropertyChanged -= FieldChanged;

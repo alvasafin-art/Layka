@@ -261,7 +261,12 @@ public sealed partial class DirectImageEditTests
                 using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 var config = json.RootElement.GetProperty("generationConfig").GetProperty("imageConfig");
                 if (svg) Assert.Equal("SVG_LAYERING", config.GetProperty("task").GetString());
-                else Assert.False(config.TryGetProperty("task", out _));
+                else
+                {
+                    Assert.False(config.TryGetProperty("task", out _));
+                    var text = json.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString();
+                    Assert.Equal(GeminiImageProfile.DecompositionPrompt("Only the orange sign."), text);
+                }
                 Assert.False(json.RootElement.TryGetProperty("mask", out _));
                 return new(HttpStatusCode.OK)
                 {
@@ -280,10 +285,16 @@ public sealed partial class DirectImageEditTests
             var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", "https://bettertoken.ai/v1", "nano-banana-3")
                 { Task = task };
             await service.RunDirectImageAsync(new EditorCommandService(document), generator,
-                new AiTaskRequest { Task = task, Prompt = "Make a simple sign." }, () => true, TestContext.Current.CancellationToken);
+                new AiTaskRequest { Task = task, Prompt = svg ? "Make a simple sign." : "Only the orange sign." },
+                () => true, TestContext.Current.CancellationToken);
             Assert.Equal(1, count);
             Assert.Equal(AiOperationStatus.Completed, service.OperationFor(document)?.Status);
             Assert.True(document.Document.AllLayers().Count() > countBefore);
+            if (!svg)
+            {
+                var group = Assert.Single(document.Document.Layers, layer => layer.Children.Count > 0);
+                Assert.Equal(new[] { "Layer 1", "Background" }, group.Children.Select(layer => layer.Name));
+            }
             document.Undo();
             Assert.Equal(before, document.History.CurrentId);
             Assert.Equal(countBefore, document.Document.AllLayers().Count());

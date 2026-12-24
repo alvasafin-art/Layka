@@ -756,7 +756,7 @@ public sealed partial class MainWindow : StudioWindow
         UpdateColors();
         UpdateStatus();
         RefreshAiUi();
-        if (session != null) canvas.Focus();
+        if (session != null) { canvas.Focus(); ScheduleHelp(); }
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Set session", sessionStart);
 #endif
@@ -1490,10 +1490,13 @@ public sealed partial class MainWindow : StudioWindow
     {
         finishColor?.Invoke(true);
         if (session == null) return;
+        var changingRegions = (session.Tool == Tool.PromptRegion) != (tool == Tool.PromptRegion);
+        if (changingRegions && session.Tool == Tool.PromptRegion) CommitRegionPromptOutside(null);
         session.Tool = tool;
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
+        if (changingRegions && editorInToolbar) RefreshToolbarAi();
         if (tool == Tool.Artboard)
         {
             if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection)
@@ -1510,6 +1513,7 @@ public sealed partial class MainWindow : StudioWindow
     private void ShowTool(Tool tool)
     {
         if (session == null) return;
+        UpdatePromptRegionVisibility();
         if (RailTool(tool) == Tool.Wand) selectionTool = tool == Tool.SelectionBrush ? tool : Tool.Wand;
         if (tool is Tool.CloneStamp or Tool.Patch) stampUsesPatch = tool == Tool.Patch;
         if (RailTool(tool) == Tool.CloneStamp) stampGroupTool = tool == Tool.Patch ? Tool.CloneStamp : tool;

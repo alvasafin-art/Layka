@@ -20,7 +20,7 @@ internal sealed partial record DirectImageGenerator
                 choices = choices.Where(choice => allowed.Contains(choice, StringComparer.OrdinalIgnoreCase)).ToArray();
             if (choices.Length > 0) fields["image_size"] = choices;
         }
-        if (contract.Transparent && task != AiTaskKind.GenerateSvg)
+        if (contract.Transparent && !GeminiImageProfile.IsLayered(task))
             fields["background"] = advertised?.GetValueOrDefault("background") ?? GeminiImageProfile.Backgrounds;
         return new(fields);
     }

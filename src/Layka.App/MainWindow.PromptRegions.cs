@@ -118,6 +118,7 @@ public sealed partial class MainWindow
                     group.Children.Remove(editor.Body);
                     card.Background = Brushes.Transparent;
                     if (save) SaveRegionPrompt(owner, editor.Value);
+                    else if (editorInToolbar && ReferenceEquals(owner, session)) RefreshAiFloatingUi();
                 }
                 finishDockRegionEdit = Finish;
                 editor.Watch(Finish);
@@ -170,6 +171,8 @@ public sealed partial class MainWindow
     private void UpdatePromptRegionVisibility()
     {
         if (allRegionsVisibility is not { } button) return;
+        button.IsVisible = session?.Tool == Tool.PromptRegion;
+        if (!button.IsVisible) return;
         button.Content = Icons.Create(canvas.ShowPromptRegions ? Icons.Eye : Icons.EyeOff, 14);
         var label = Locale.T(canvas.ShowPromptRegions ? "Hide all regions" : "Show all regions");
         Locale.Tip(button, label);
@@ -217,6 +220,7 @@ public sealed partial class MainWindow
             canvasRegionEditor = null;
             regionCardLayer.Children.Remove(card);
             if (save) SaveRegionPrompt(owner, editor.Value);
+            else if (editorInToolbar && ReferenceEquals(owner, session)) RefreshAiFloatingUi();
         }
         finishRegionCard = Finish;
         editor.Watch(Finish);

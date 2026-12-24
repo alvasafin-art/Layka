@@ -162,7 +162,8 @@ public sealed partial class CanvasView
 
     private void CaptureRegions(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
     {
-        var document = session!.Document;
+        if (session?.Tool != Tool.PromptRegion) return;
+        var document = session.Document;
         var regions = document.PromptRegions.Where(RegionVisible).ToList();
         if (drag == Drag.PromptRegion && Distance(pressScreen, ToScreen(currentDocument)) >= 3)
         {
@@ -175,12 +176,11 @@ public sealed partial class CanvasView
             }
         }
 
-        var selected = session.Tool == Tool.PromptRegion ? activePromptRegion : null;
         SKRect? selection = null;
         foreach (var region in regions)
         {
             var rect = view.MapRect(region.Bounds);
-            if (region.Number == selected) selection = rect;
+            if (region.Number == activePromptRegion) selection = rect;
             steps.Add(c =>
             {
                 using var ink = new SKPaint { Color = region.Ink.Color, StrokeWidth = 2 * hair, Style = SKPaintStyle.Stroke, IsAntialias = true };

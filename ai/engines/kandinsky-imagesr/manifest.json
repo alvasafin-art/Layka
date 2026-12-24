@@ -1,0 +1,12 @@
+{
+  "id": "kandinsky-imagesr",
+  "modelName": "Kandinsky Image SR 2.0",
+  "displayName": "Kandinsky Image SR 2.0",
+  "manifestVersion": 1,
+  "requiredNodeTypes": ["LoadImage", "KandinskyImageSRModelLoader", "VAELoader", "KandinskyImageSRUpscale", "SaveImage", "ImageScale"],
+  "requiredAssets": [],
+  "workflows": [{"id":"upscale","version":1,"file":"workflows/upscale.json","outputNodes":["save"]}],
+  "tasks": [{"task":"upscale","version":1,"workflow":"upscale","outputMode":"newLayer","inputs":{"sourceImage":{"nodeId":"source","input":"image"}}}],
+  "parameters": [],
+  "lora": {"supported":false,"maximum":0}
+}

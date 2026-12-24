@@ -93,6 +93,10 @@ public sealed unsafe partial class BrushStroke : IDisposable
     // damage notification. Component edits need their channel constraints after each sample.
     private bool CanBatchStamps => !mixing && mode is (BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Heal or BrushMode.Healing);
     internal bool CanGroupSamples(bool componentEdit) => CanBatchStamps || mixing && !componentEdit;
+    // With a continuous, full-flow round brush the footprint is the envelope of the
+    // dabs. Repeated source-over would harden the edge as spacing decreases.
+    private bool ContinuousSoftTip => !material && hardness < 1 && settings.Flow == 1
+        && !settings.PressureFlow && settings.SpeedFlow == 0 && mode is BrushMode.Paint or BrushMode.Erase;
     private bool BuildsCoverage => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Clone or BrushMode.Healing;
 
     /// <summary>The bitmap being painted; becomes the layer's new pixels when the stroke commits.</summary>
@@ -376,7 +380,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             });
             return any != 0 ? rect : SKRectI.Empty;
         }
-        if (ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
+        if (!ContinuousSoftTip && ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
             && (painting || mode is BrushMode.Clone or BrushMode.Healing))
         {
             GpuBrushPixels? gpuPixels = !deferColor && painting && selectionPixels == null && !LockTransparency
@@ -459,7 +463,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
                     var dx = left + offset + .5f - center.X;
                     var amount = tip is { } shaped ? OvalCoverage(shaped, dx, dy, radius) : CoverageAt(dx, dy, radius);
                     if (amount <= 0) continue;
-                    var accumulated = buildsUp
+                    var accumulated = buildsUp && !ContinuousSoftTip
                         ? old + (ushort.MaxValue - old) * amount * flow
                         : Math.Max(old, amount * ushort.MaxValue);
                     var next = (ushort)Math.Clamp((int)MathF.Round(accumulated), 0, ushort.MaxValue);

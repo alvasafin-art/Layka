@@ -65,7 +65,7 @@ public sealed partial class MainWindow
     private readonly Border aiPropertyRegions = new();
     private readonly Border aiPropertyResults = new();
     private readonly Button aiOperationChoice = new() { Classes = { "flat" }, Name = "AiOperationChoice" };
-    private Button aiToggle = null!, aiBoxButton = null!;
+    private Button aiToggle = null!;
     private (AiTaskKind Mode, bool Compact, bool Small, Tool Tool, bool Busy)? aiActionLayout;
     private bool arrangingAi, toolbarPriceReserved;
     private (bool Expanded, bool Text, bool Bottom)? toolbarToggleLayout;
@@ -98,7 +98,10 @@ public sealed partial class MainWindow
         {
             if (session == null) return;
             var state = ToolbarState;
+            if (helpOptional) DismissHelp();
             aiToolsOpen = !aiToolsOpen;
+            if (aiToolsOpen) advice.Learn("ai-toggle");
+            ScheduleHelp();
             state.HideResults = false;
             if (aiToolsOpen && automaticDockTask == AiTaskKind.GenerateImage && !state.Prompt)
                 OpenToolbarPrompt(AiTaskKind.GenerateImage);
@@ -129,10 +132,9 @@ public sealed partial class MainWindow
         aiOperationChoice.MinWidth = 0;
         aiOperationChoice.Height = 30;
         aiOperationChoice.Padding = new Thickness(4, 0);
-        aiBoxButton = AiToolButton("AiPromptBoxes", Icons.PromptRegion, "AI region", ToggleAiRegions);
         var close = AiToolButton("CloseAiPrompt", Icons.Close, "Close", () => HideToolbarPrompt(false));
         var collapse = AiToolButton("CollapseAiPrompt", Icons.MinimizePrompt, "Collapse", () => HideToolbarPrompt(true));
-        var buttons = Ui.Row(1, aiBoxButton, Slot(aiHeaderReference!), Slot(aiEnhance),
+        var buttons = Ui.Row(1, Slot(aiHeaderReference!), Slot(aiEnhance),
             Slot(aiPixelAlignment), Slot(aiAdvanced), collapse, close);
         var header = new AiPromptToolbar(aiOperationChoice, buttons);
         var footer = new AiPromptToolbar(Slot(aiEngineCombo!), Ui.Row(5, Slot(aiPriceBadge), Slot(aiFloatingActions!)));
@@ -166,6 +168,7 @@ public sealed partial class MainWindow
         CloseParameters();
         if (session == null) return;
         var state = ToolbarState;
+        if (helpOptional) DismissHelp();
         aiToolsOpen = state.Prompt = true;
         state.HideResults = false;
         state.HasSelection = session.Selection != null;
@@ -175,14 +178,13 @@ public sealed partial class MainWindow
         ScheduleHelp();
     }
 
-    private void ToggleAiRegions()
+    private void SelectAiRegions()
     {
         if (session == null || ToolbarBusy) return;
-        if (session.Tool == Tool.PromptRegion) { FinishAiRegions(); return; }
-        ToolbarState.ReturnTool = session.Tool;
+        if (session.Tool != Tool.PromptRegion) ToolbarState.ReturnTool = session.Tool;
         OpenToolbarPrompt(ToolbarState.Prompt && RegionPrompt.Supports(EditorTask) ? EditorTask : automaticDockTask, false);
-        SelectTool(Tool.PromptRegion);
         canvas.ShowPromptRegions = true;
+        SelectTool(Tool.PromptRegion);
         canvas.Focus();
         RefreshAiUi();
     }
@@ -198,7 +200,8 @@ public sealed partial class MainWindow
     private bool ToolbarAiKey(KeyEventArgs e)
     {
         if (!editorInToolbar || session == null || settings.CanvasOnly || !aiToolsOpen) return false;
-        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control && aiFloatingPrompt.IsKeyboardFocusWithin)
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control && (aiFloatingPrompt.IsKeyboardFocusWithin ||
+            canvasRegionEditor?.Input.IsFocused == true || dockRegionEditor?.Input.IsFocused == true))
         {
             if (aiFloatingGenerate?.IsEnabled == true && aiInlineRun?.Holding == false) _ = LaunchToolbarAi(1);
         }
@@ -232,7 +235,7 @@ public sealed partial class MainWindow
         if (session.Tool == Tool.PromptRegion && !RegionPrompt.Supports(task)) FinishAiRegions();
         if (task == AiTaskKind.Upscale) { _ = ChooseDocumentUpscale(); return; }
         if (task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or
-            AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg)
+            AiTaskKind.ChangeBackground or AiTaskKind.GenerateSvg or AiTaskKind.DecomposeImage)
         {
             if (aiComposer.IsVisible && EditorTask == task) HideToolbarPrompt(true);
             else OpenToolbarPrompt(task);
@@ -261,7 +264,7 @@ public sealed partial class MainWindow
     {
         if (session == null) return;
         var flyout = AiCommandMenu(all ? PlacementMode.TopEdgeAlignedLeft : PlacementMode.TopEdgeAlignedRight);
-        if (ActiveTutorial?.Id is "07" or "10")
+        if (ActiveTutorial?.Id is "02в" or "07" or "10")
         {
             lessonFlyout = flyout;
             flyout.Closed += (_, _) => { if (lessonFlyout == flyout) lessonFlyout = null; };
@@ -277,7 +280,7 @@ public sealed partial class MainWindow
         bool image = automaticDockTask != AiTaskKind.GenerateImage;
         if (all)
         {
-            Add("Regions", Icons.PromptRegion, ToggleAiRegions);
+            Add("Regions", Icons.PromptRegion, SelectAiRegions);
             if (image)
             {
                 Operation(AiTaskKind.ImageEdit, Icons.AiEdit, "AI edit");
@@ -394,10 +397,9 @@ public sealed partial class MainWindow
     private void RefreshToolbarAi()
     {
         if (aiToggle == null) return;
-        var active = editorInToolbar && !settings.CanvasOnly && previewContext == null;
         aiTools.IsVisible = ToolbarAiMode;
-        aiToggle.IsEnabled = active;
-        if (!active)
+        aiToggle.IsEnabled = editorInToolbar && session != null && !settings.CanvasOnly && previewContext == null;
+        if (!aiToggle.IsEnabled || session == null)
         {
             aiComposer.IsVisible = aiToolbarOverlay.IsVisible = aiPropertiesHost.IsVisible = false;
             aiActionBar.IsVisible = aiResultBar.IsVisible = aiQuick.IsVisible = false;
@@ -408,8 +410,6 @@ public sealed partial class MainWindow
         var state = ToolbarState;
         aiToggle.Background = ToolbarBusy ? Palette.Selected : Brushes.Transparent;
         aiComposer.IsVisible = aiToolsOpen && state.Prompt && !aiParameters.IsVisible;
-        aiBoxButton.IsVisible = RegionPrompt.Supports(EditorTask);
-        aiBoxButton.Background = session!.Tool == Tool.PromptRegion ? Palette.Selected : Brushes.Transparent;
         if (toolbarTitle != (EditorTask, Locale.Language))
         {
             toolbarTitle = (EditorTask, Locale.Language);
@@ -429,22 +429,15 @@ public sealed partial class MainWindow
             destination.Child = new ScrollViewer { Content = regions, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         }
-        aiPropertyRegions.IsVisible = inspector && aiComposer.IsVisible && RegionPrompt.Supports(EditorTask)
+        var showRegions = session.Tool == Tool.PromptRegion && RegionPrompt.Supports(EditorTask)
             && session.Document.PromptRegions.Count > 0;
+        aiPropertyRegions.IsVisible = inspector && aiComposer.IsVisible && showRegions;
         aiPropertyRegions.Padding = new Thickness(8);
         UpdateRegionListHeight();
-        aiRegionHost.IsVisible = !inspector && RegionPrompt.Supports(EditorTask) && session.Document.PromptRegions.Count > 0;
+        aiRegionHost.IsVisible = !inspector && showRegions;
         RefreshToolbarResults(inspector && !settings.AiResultsBelow);
         aiPropertiesHost.IsVisible = aiPropertyRegions.IsVisible || aiPropertyResults.IsVisible;
         ArrangeAiTools();
-    }
-
-    private void UpdateToolbarAvailability(bool incomplete, bool busy)
-    {
-        aiOperationChoice.IsEnabled = aiBoxButton.IsEnabled = !busy;
-        Locale.Tip(aiBoxButton, incomplete ? "Describe every enabled region" : "AI region");
-        aiBoxButton.BorderThickness = new Thickness(1);
-        aiBoxButton.BorderBrush = incomplete ? Palette.SettingsWarningText : Brushes.Transparent;
     }
 
     private static string RunTask(AiTaskKind task) => task switch
@@ -526,7 +519,7 @@ public sealed partial class MainWindow
                 }
                 Add("AiPrimary", OperationIcon(automaticDockTask), ShortTask(automaticDockTask),
                     _ => ChooseToolbarOperation(automaticDockTask));
-                Add("AiRegions", Icons.PromptRegion, "Regions", _ => ToggleAiRegions(), session.Tool == Tool.PromptRegion);
+                Add("AiRegions", Icons.PromptRegion, "Regions", _ => SelectAiRegions(), session.Tool == Tool.PromptRegion);
                 if (automaticDockTask != AiTaskKind.GenerateImage)
                 {
                     Add("AiRemove", Icons.Eraser, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
@@ -752,6 +745,12 @@ public sealed partial class MainWindow
         if (session is not { } owner || ToolbarBusy) return;
         var state = ToolbarState;
         var task = repeat?.Task ?? EditorTask;
+        if (repeat == null && RegionPrompt.Supports(task))
+        {
+            // Commit a focused draft before capturing the request, including keyboard launches.
+            if (owner.Tool == Tool.PromptRegion) FinishAiRegions();
+            else CommitRegionPromptOutside(null);
+        }
         var prompt = repeat?.Text ?? (aiFloatingPrompt.IsVisible ? aiFloatingPrompt.Text ?? "" : "");
         if (task == AiTaskKind.RemoveObject && owner.Selection == null)
         {

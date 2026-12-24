@@ -362,8 +362,14 @@ public sealed partial class MainWindow
         if (run.Id == "03" && run.Step == 4 && depth == null && run.Effect(SceneDepthKind.Fog)?.Visible == false) run.Hidden = true;
         if (run.Id == "04" && run.Step == 3 && print != null && print.SurfaceTexture != run.Print?.SurfaceTexture) run.SawTexture = true;
         if (run.Id == "11" && depth?.Before == true) run.Compared = true;
-        bool Box(int index) => regions.Count > index && run.Matches(regions[index].Bounds, LessonEdits.Boxes[index].Bounds) &&
-            regions[index].Prompt == LessonEdits.Boxes[index].Prompt;
+        bool Box(int index)
+        {
+            if (regions.Count <= index) return false;
+            var region = regions[index];
+            var draft = canvasRegionEditor?.Value ?? dockRegionEditor?.Value;
+            var promptText = draft?.Number == region.Number ? draft.Prompt : region.Prompt;
+            return run.Matches(region.Bounds, LessonEdits.Boxes[index].Bounds) && promptText == LessonEdits.Boxes[index].Prompt;
+        }
         bool Apple(bool center)
         {
             if (run.Find("Apple") is not { } apple) return false;
@@ -382,7 +388,7 @@ public sealed partial class MainWindow
             ("02б", 0) => prompt && editor.Selection == null || applied,
             ("02б", 1) => run.Aligned,
             ("02б", 2) or ("02в", 3) or ("09", 2) => applied,
-            ("02в", 4) => !canvas.ShowPromptRegions || regions.Count == 0,
+            ("02в", 4) => run.Switched,
             ("02в", 5) => run.Switched && editor.AiVariantGroup?.Children[0].Visible == true,
             ("02б", 3) => canvas.Zoom > run.Zoom && run.Switched && editor.AiVariantGroup?.Children[0].Visible == true,
             ("02в", 0) => editor.Tool == Tool.PromptRegion || regions.Count > 0,
