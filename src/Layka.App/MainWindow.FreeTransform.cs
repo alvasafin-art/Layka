@@ -117,6 +117,7 @@ public sealed partial class MainWindow
             body.Children.Add(instructions);
             return;
         }
+        body.Spacing = 12;
         bool updating = false;
         bool Active() => !updating && !IsDragging && session == s && s.FreeTransform == free && s.Transform != null;
         void Edit(Action action)
@@ -177,10 +178,14 @@ public sealed partial class MainWindow
         var link = Ui.ProportionsLink("LinkObjectSize", constrainObjectSize);
         link.Click += (_, _) => constrainObjectSize = link.IsChecked == true;
         body.Children.Add(PaintLayout.Columns("*,*,Auto", 6, Cell("W", width), Cell("H", height), link));
+        var sizeLabel = Ui.Label(Locale.T("Size"), Palette.Secondary);
         var size = Ui.Label("");
         size.Name = "FreeTransformSize";
         size.HorizontalAlignment = HorizontalAlignment.Right;
-        body.Children.Add(PaintLayout.Columns("Auto,*", 8, Ui.Label(Locale.T("Size"), Palette.Secondary), size));
+        sizeLabel.VerticalAlignment = size.VerticalAlignment = VerticalAlignment.Center;
+        var sizeRow = PaintLayout.Columns("Auto,*", 8, sizeLabel, size);
+        sizeRow.MinHeight = 26;
+        body.Children.Add(sizeRow);
         var angle = Number("FreeRotation", -360, 360, v => s.RotateFreeTransform(v - s.Transform!.Rotation));
         AutomationProperties.SetName(angle, Locale.T("Angle"));
         body.Children.Add(PaintLayout.Columns("*,*", 6, Ui.Label(Locale.T("Angle"), Palette.Secondary), GeometryCell(Icons.Create(Icons.Angle, 16), angle)));

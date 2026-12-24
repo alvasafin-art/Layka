@@ -226,6 +226,40 @@ public class ObjectInteractionTests
     }
 
     [AvaloniaFact]
+    public void Compact_free_transform_keeps_size_separate_from_scale_and_angle()
+    {
+        var app = (App)Application.Current!;
+        var before = (Locale.Language, app.CurrentTheme);
+        Locale.Language = "ru";
+        var w = new MainWindow { Width = 1050, Height = 620 };
+        try
+        {
+            app.ApplyTheme(EditorTheme.LightNeutral);
+            Arrange(w);
+            w.Canvas.Focus();
+            w.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.Control);
+            Pump(w);
+            var width = Field<NumericUpDown>(w, "FreeWidth");
+            width.Value = 120;
+            Pump(w);
+            var size = Field<TextBlock>(w, "FreeTransformSize");
+            var angle = Field<NumericUpDown>(w, "FreeRotation");
+            double Top(Control c) => c.TranslatePoint(default, w)!.Value.Y;
+            Assert.True(Top(size) - Top(width) - width.Bounds.Height >= 12);
+            Assert.True(Top(angle) - Top(size) - size.Bounds.Height >= 12);
+            Assert.True(Screenshots.Save(w, "object-size-ru-light"));
+            w.Canvas.Focus();
+            w.KeyPressQwerty(PhysicalKey.Escape, 0);
+        }
+        finally
+        {
+            Close(w);
+            Locale.Language = before.Language;
+            app.ApplyTheme(before.CurrentTheme);
+        }
+    }
+
+    [AvaloniaFact]
     public void Size_and_rotation_readouts_follow_preview_and_escape_restores_geometry()
     {
         var language = Locale.Language;
