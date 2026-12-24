@@ -5,8 +5,6 @@ using SkiaSharp;
 
 namespace Layka.Vision;
 
-/// <summary>BiRefNet sees foreground, not the prompt. Use its opacity only where it
-/// separates the two sides of the selected instance's boundary.</summary>
 internal static class ObjectEdgeRefinement
 {
     private static readonly ObjectEdgeCache cache = new();
@@ -17,17 +15,17 @@ internal static class ObjectEdgeRefinement
 
     private static SKBitmap Compute(SKBitmap image, SKBitmap prior, ObjectSelectionProfile profile, CancellationToken token)
     {
-        var radius = profile switch
+        int normal = Math.Clamp((int)Math.Round(Math.Max(image.Width, image.Height) * .016), 4, 20);
+        int radius = profile switch
         {
-            ObjectSelectionProfile.HairAndFur => 18,
+            ObjectSelectionProfile.HairAndFur => Math.Max(normal, 18),
             ObjectSelectionProfile.FineDetailsAndText => 2,
-            _ => 5
+            _ => normal
         };
-        // Leave an extra ring for validation. Otherwise TrimapMatting already forced
-        // both sides to their expected values and a leaking matte appears valid.
-        using var proposal = TrimapMatting.Refine(image, prior, radius + 2, cancellation: token,
-            fineDetail: profile == ObjectSelectionProfile.HairAndFur);
-        return Constrain(image, prior, proposal, radius, token);
+        using var trimap = VitMatte.Trimap(prior, radius, token);
+        var matte = VitMatte.Predict(image, trimap, selection: true, token);
+        if (profile != ObjectSelectionProfile.FineDetailsAndText) return matte;
+        using (matte) return Constrain(image, prior, matte, radius, token);
     }
 
     internal static SKBitmap Constrain(SKBitmap image, SKBitmap prior, SKBitmap proposal, int radius, CancellationToken token)

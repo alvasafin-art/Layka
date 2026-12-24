@@ -3817,14 +3817,14 @@ Fine details and text	Тонкие детали и текст
 Refine openings	Уточнить просветы
 Refining openings…	Уточнение просветов…
 No openings changed.	Маска просветов не изменилась.
-Selecting with MagicTouch…	Выделение через MagicTouch…
-The MediaPipe library is missing or could not load.	Не удалось загрузить библиотеку MediaPipe. Проверьте установку Layka.
-Install MagicTouch V2 INT8 in AI Settings → Models.	Установите MagicTouch V2 INT8 в разделе «Настройки ИИ → Модели».
-MagicTouch V2 INT8 failed its checksum. Reinstall it in AI Settings → Models.	Контрольная сумма MagicTouch V2 INT8 не совпала. Переустановите модель в разделе «Настройки ИИ → Модели».
+Selecting with MobileSAM…	Выделение через MobileSAM…
+Install MobileSAM INT8 and ViTMatte Small D646 in AI Settings → Models.	Установите MobileSAM INT8 и ViTMatte Small D646 в разделе «Настройки ИИ → Модели».
+Install BiRefNet V1 Lite Matting and ViTMatte Small D646 in AI Settings → Models.	Установите BiRefNet V1 Lite Matting и ViTMatte Small D646 в разделе «Настройки ИИ → Модели».
+Object and cutout edges	Края выделения и вырезанного объекта
+Background removal and edge refinement	Удаление фона и уточнение краёв
 Click an object or drag a box around it. Use Alt for corrections.	Нажмите на объект или обведите его рамкой. Для уточнения используйте Alt.
 Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K FP16 в настройках ИИ на странице «Модели».
 Selection and background removal	Выделение и удаление фона
-Background removal and opening refinement	Удаление фона и уточнение просветов
 Refine edges	Уточнение краёв
 Subject selection	Выделение объектов
 Object selection	Выделение объектов

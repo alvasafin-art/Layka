@@ -31,9 +31,8 @@ TREE="$WORK/$NAME"
 echo "Building Layka $VERSION for $RID"
 
 # Nothing manages a Windows install, so this build announces new releases itself.
-bash "$ROOT/scripts/models/fetch-mediapipe.sh" "$RID"
 dotnet publish "$ROOT/src/Layka.App" -c Release -r "$RID" --self-contained true \
-  -p:BundleImageMagick=true -p:UseDirectML=true -p:DirectMLRid="$RID" -p:MediaPipeRid="$RID" \
+  -p:BundleImageMagick=true -p:UseDirectML=true -p:DirectMLRid="$RID" \
   -p:DebugType=none -p:UpdateChannel=github -o "$TREE"
 verify_model_free_package "$TREE"
 test -s "$TREE/DirectML.dll"

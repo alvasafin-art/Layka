@@ -223,22 +223,93 @@ public static unsafe class PromptSegmentation
         return total >= 24 && retained < required * total;
     }
 
+    // SAM uses a separable bilinear filter with a widened footprint for
+    // reduction and byte rounding between passes (Pillow ResizeLongestSide).
+    private static void ResizeMobile(SKBitmap source, SKBitmap target, CancellationToken token)
+    {
+        const int unit = 1 << 22;
+        static (int Start, int[] Weights)[] Kernel(int src, int dst)
+        {
+            double scale = (double)src / dst, radius = Math.Max(1, scale);
+            return Enumerable.Range(0, dst).Select(i =>
+            {
+                double center = (i + .5) * scale;
+                int start = Math.Max(0, (int)(center - radius + .5));
+                int end = Math.Min(src, (int)(center + radius + .5));
+                var taps = Enumerable.Range(start, end - start)
+                    .Select(j => Math.Max(0, 1 - Math.Abs((j + .5 - center) / radius))).ToArray();
+                double sum = taps.Sum();
+                return (start, taps.Select(t => (int)(unit * t / sum + .5)).ToArray());
+            }).ToArray();
+        }
+
+        var horizontal = Kernel(source.Width, target.Width);
+        var vertical = Kernel(source.Height, target.Height);
+        var pixels = new PixelBuffer(source);
+        var output = target.GetPixelSpan();
+        int stride = target.Width * 3;
+        var rows = new byte[vertical.Max(k => k.Weights.Length) * stride];
+        int next = 0;
+        for (int y = 0; y < target.Height; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            var (top, weights) = vertical[y];
+            for (; next < top + weights.Length; next++)
+            {
+                int row = next * stride % rows.Length;
+                for (int x = 0; x < target.Width; x++)
+                {
+                    var (start, taps) = horizontal[x];
+                    int r = unit / 2, g = r, b = r;
+                    for (int j = 0; j < taps.Length; j++)
+                    {
+                        var c = pixels.Read(start + j, next);
+                        // Flatten premultiplied samples on white before filtering.
+                        int Byte(float v) => (int)MathF.Round(Math.Clamp(v + 1 - c.A, 0, 1) * 255);
+                        r += taps[j] * Byte(c.R);
+                        g += taps[j] * Byte(c.G);
+                        b += taps[j] * Byte(c.B);
+                    }
+                    rows[row++] = (byte)(r / unit);
+                    rows[row++] = (byte)(g / unit);
+                    rows[row++] = (byte)(b / unit);
+                }
+            }
+            int dest = y * target.RowBytes;
+            for (int x = 0; x < stride; x++)
+            {
+                int sum = unit / 2;
+                for (int j = 0; j < weights.Length; j++)
+                    sum += weights[j] * rows[(top + j) * stride % rows.Length + x];
+                output[dest++] = (byte)(sum / unit);
+                if (x % 3 == 2) output[dest++] = 255;
+            }
+        }
+        Pixels.Invalidate(target);
+    }
+
     public static ImageEmbedding Encode(SKBitmap image, PromptModel model, CancellationToken cancellation = default) =>
         Encode(image, model, null, cancellation);
 
     internal static ImageEmbedding Encode(SKBitmap image, PromptModel model, ImageEmbedding? previous, CancellationToken cancellation)
     {
         var scale = 1024.0 / Math.Max(image.Width, image.Height);
-        var w = Math.Max(1, (int)Math.Round(image.Width * scale)); var h = Math.Max(1, (int)Math.Round(image.Height * scale));
+        var w = Math.Max(1, (int)(image.Width * scale + .5)); var h = Math.Max(1, (int)(image.Height * scale + .5));
         using var resized = Pixels.NewColor(w, h);
-        resized.Erase(SKColors.White);
-        using (var canvas = new SKCanvas(resized)) using (var input = SKImage.FromBitmap(image))
+        if (model.Kind == PromptModelKind.MobileSam)
+            ResizeMobile(image, resized, cancellation);
+        else
+        {
+            resized.Erase(SKColors.White);
+            using var canvas = new SKCanvas(resized);
+            using var input = SKImage.FromBitmap(image);
             canvas.DrawImage(input, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        }
         cancellation.ThrowIfCancellationRequested();
         // Selection history can change while a sampled composition stays identical.
         // Compare exactly what the encoder sees, including document color conversion.
         var hash = SHA256.HashData(resized.GetPixelSpan());
-        var preferGpu = ModelRunner.PreferGpu;
+        var preferGpu = model.Kind == PromptModelKind.MobileSam ? LocalSelectionRuntime.PreferNativeGpu : ModelRunner.PreferGpu;
         if (previous?.InputHash is { } priorHash && previous.PreferGpu == preferGpu && previous.Width == w && previous.Height == h && hash.AsSpan().SequenceEqual(priorHash))
             return previous;
         var data = new float[w * h * 3]; var pixels = (byte*)resized.GetPixels();
@@ -259,9 +330,9 @@ public static unsafe class PromptSegmentation
         SKRectI? box, CancellationToken cancellation, bool checkLooseBox)
     {
         var mobile = model.Kind == PromptModelKind.MobileSam;
-        var coords = box is { } b ? new[] { (float)b.Left / width * image.Width, (float)b.Top / height * image.Height,
-            (float)b.Right / width * image.Width, (float)b.Bottom / height * image.Height }
-            : new[] { point!.Value.X / width * image.Width, point.Value.Y / height * image.Height, 0f, 0f };
+        float scaleX = (float)image.Width / width, scaleY = (float)image.Height / height;
+        float[] coords = box is { } b ? [b.Left * scaleX, b.Top * scaleY, b.Right * scaleX, b.Bottom * scaleY]
+            : [point!.Value.X * scaleX, point.Value.Y * scaleY, 0, 0];
         var labels = box != null ? new[] { 2f, 3f } : new[] { 1f, -1f };
         var embeddingTensor = new DenseTensor<float>(image.Data, [1, 256, 64, 64]);
         ModelRunner.Output[] Predict(float[] promptCoords, float[] promptLabels)
@@ -274,24 +345,23 @@ public static unsafe class PromptSegmentation
             };
             if (mobile)
             {
-                // The exported decoder expects coordinates on the padded 1024 square, with the original aspect ratio.
-                inputs.Add(NamedOnnxValue.CreateFromTensor("orig_im_size", new DenseTensor<float>(new[] { (float)image.Height, (float)image.Width }, [2])));
                 inputs.Add(NamedOnnxValue.CreateFromTensor("mask_input", new DenseTensor<float>(new float[256 * 256], [1, 1, 256, 256])));
                 inputs.Add(NamedOnnxValue.CreateFromTensor("has_mask_input", new DenseTensor<float>(new[] { 0f }, [1])));
             }
             else inputs.Add(NamedOnnxValue.CreateFromTensor("orig_im_size", new DenseTensor<long>(new[] { (long)image.Height, (long)image.Width }, [2])));
-            // The old MobileSAM export's high-resolution "masks" freezes the dummy crop ratio.
-            // Reconstruct its low-resolution logits ourselves: square resize, remove padding,
-            // then resize to the photograph. EfficientSAM outputs aspect-correct image logits.
             return Run(model.Decoder, inputs, [mobile ? "low_res_masks" : "output_masks", "iou_predictions"], cancellation);
         }
         var outputs = Predict(coords, labels);
+        if (mobile)
+        {
+            var selected = SelectMobileMask(outputs[0], outputs[1]);
+            return Reconstruct(selected, 256, 256, image.Width, image.Height, width, height, true, cancellation);
+        }
         var masks = outputs[0]; var scores = outputs[1].Data;
         var mw = masks.Dimensions[^1]; var mh = masks.Dimensions[^2];
         if (mw <= 0 || mh <= 0 || scores.Length == 0 || scores.Length > masks.Data.Length / ((long)mw * mh))
             throw new InvalidDataException("Unexpected SAM mask dimensions.");
         float sx = (float)mw / width, sy = (float)mh / height;
-        if (mobile) { sx *= image.Width / 1024f; sy *= image.Height / 1024f; }
         var probe = box ?? SKRectI.Create((int)point!.Value.X, (int)point.Value.Y, 1, 1);
         var probeGrid = new SKRectI((int)Math.Floor(probe.Left * sx), (int)Math.Floor(probe.Top * sy),
             (int)Math.Ceiling(probe.Right * sx), (int)Math.Ceiling(probe.Bottom * sy));
@@ -401,6 +471,20 @@ public static unsafe class PromptSegmentation
         }
         return Reconstruct(plane, mw, mh,
             image.Width, image.Height, width, height, mobile, cancellation);
+    }
+
+    internal static float[] SelectMobileMask(ModelRunner.Output masks, ModelRunner.Output scores)
+    {
+        if (masks.Dimensions is not [1, 3, 256, 256] || scores.Dimensions is not [1, 3] ||
+            masks.Data.Length != 3 * 256 * 256 || scores.Data.Length != 3 ||
+            scores.Data.Any(v => !float.IsFinite(v)) || masks.Data.Any(v => !float.IsFinite(v)))
+            throw new InvalidDataException("Invalid MobileSAM predictions.");
+
+        // Match the native argmax, including the first index on an exact tie.
+        int best = 0;
+        for (int i = 1; i < 3; i++)
+            if (scores.Data[i] > scores.Data[best]) best = i;
+        return masks.Data.AsSpan(best * 256 * 256, 256 * 256).ToArray();
     }
 
     private static SKRectI LogitBounds(float[] planes, int index, int w, int h, CancellationToken cancel)
@@ -522,5 +606,6 @@ public static unsafe class PromptSegmentation
     }
 
     private static ModelRunner.Output[] Run(OnnxModel model, IReadOnlyList<NamedOnnxValue> inputs, string[] names,
-        CancellationToken cancellation) => ModelRunner.RunTensors(model, inputs, names, cancellation);
+        CancellationToken cancellation) => ModelRunner.RunTensors(model, inputs, names, cancellation,
+            model == PromptModels.MobileSam.Encoder || model == PromptModels.MobileSam.Decoder ? LocalSelectionRuntime.PreferNativeGpu : null);
 }

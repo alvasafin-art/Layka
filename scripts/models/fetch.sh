@@ -8,7 +8,7 @@
 #   u2netp.onnx is downloaded from rembg's release page; upstream xuebinqin/U-2-Net, Apache-2.0.
 #   modnet.onnx  26 MB, from Xenova/modnet on Hugging Face; upstream ZHKKKe/MODNet, Apache-2.0.
 # EfficientSAM is fetched only for development comparison tests.
-# Optional MagicTouch and BiRefNet weights are installed under Settings > Models.
+# Optional MobileSAM, ViTMatte and BiRefNet weights are installed under Settings > Models.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -35,9 +35,6 @@ fetch() {
 }
 
 if [ "${1:-}" = "--selection" ]; then
-  fetch magictouch-v2.task \
-    "https://storage.googleapis.com/mediapipe-models/interactive_segmenter_v2/magic_touch/int8/1/interactive_segmentation.task" \
-    38431bc66b883404e8397f74c3579404315b9b52b04a46c6346fe906a7309b03 30525312
   fetch birefnet-v1-lite-matting.onnx \
     "https://huggingface.co/FixedSeed/lattice-vision/resolve/05b78163725b64f55203468f26117cffd2d0de0b/birefnet-lite-matting-1024-fp16.onnx" \
     7e17ba063a09305b3d7864a3207307c73dfa8d3778ac625a0145f117372608f3 98957678
@@ -78,5 +75,11 @@ if [ "${1:-}" = "--selection" ] || [ "${1:-}" = "--all" ]; then
   fetch efficient_sam_vitt_decoder.onnx \
     "https://github.com/wkentaro/efficient-sam/releases/download/onnx-models-20231225/efficient_sam_vitt_decoder.onnx" \
     e1afe46232c3bfa3470a6a81c7d3181836a94ea89528aff4e0f2d2c611989efd 16565728
-  python "$ROOT/scripts/models/fetch-mobile-sam.py" "$DIR"
+  selection="https://github.com/alvasafin-art/Layka/releases/download/models-selection-v1"
+  fetch mobile-sam-encoder-int8.onnx "$selection/mobile-sam-encoder-int8.onnx" \
+    172ddd5320be132dd2081fc516d43d398b004607c0a89f64b59f2b34ddde3a32 11242614
+  fetch mobile-sam-decoder-int8.onnx "$selection/mobile-sam-decoder-int8.onnx" \
+    f3e64817237ed8b7018e7240dda0ca08d904e55b57920712c07021983dd15880 4443780
+  fetch vitmatte-small-d646.onnx "$selection/vitmatte-small-d646.onnx" \
+    fc815b104a3df608a4bb7aee742537969b699c0f9d4fe356b732a44cdc50490e 52312449
 fi

@@ -155,9 +155,9 @@ public sealed partial class MainWindow
             try
             {
                 var current = CaptureLocalModelTarget(target);
-                if (LocalSelectionRuntime.SelectionRuntimeAvailable && !await EnsureBuiltInModels([LocalSelectionModels.MagicTouch])) return;
+                if (LocalSelectionRuntime.SelectionRuntimeAvailable && !await EnsureBuiltInModels(LocalSelectionModels.Selection)) return;
                 if (!current()) return;
-                var found = await ProgressWindow.Run(this, "Selecting with MagicTouch…", async (c, progress) =>
+                var found = await ProgressWindow.Run(this, "Selecting with MobileSAM…", async (c, progress) =>
                 {
                     return await SelectLocalObject(target, region, point, mode, c, progress);
                 });

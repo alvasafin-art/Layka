@@ -33,16 +33,4 @@
     <Content Include="$(PkgMicrosoft_AI_DirectML)/LICENSE.txt" Link="DirectML-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(PkgMicrosoft_AI_DirectML)/ThirdPartyNotices.txt" Link="DirectML-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <PropertyGroup>
-    <MediaPipeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</MediaPipeRid>
-    <MediaPipeRid Condition="'$(MediaPipeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</MediaPipeRid>
-    <MediaPipeDirectory>../../artifacts/native-selection/mediapipe/$(MediaPipeRid)</MediaPipeDirectory>
-  </PropertyGroup>
-  <ItemGroup>
-    <Content Include="$(MediaPipeDirectory)/libmediapipe.*"
-      Condition="Exists('$(MediaPipeDirectory)/libmediapipe.so') Or Exists('$(MediaPipeDirectory)/libmediapipe.dll')"
-      Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <Content Include="$(MediaPipeDirectory)/MediaPipe-LICENSE.txt" Condition="Exists('$(MediaPipeDirectory)/MediaPipe-LICENSE.txt')"
-      Link="model-licenses/MediaPipe-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-  </ItemGroup>
 </Project>

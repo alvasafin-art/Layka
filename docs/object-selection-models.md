@@ -1,13 +1,17 @@
 # Object Selection
 
-Click a subject, draw a box around it, or use **Find object** after marking an area. The box guides MagicTouch V2 INT8 in MediaPipe. **Sample all layers** selects between the active layer and the visible composition. An interrupted or stale result is discarded. A completed selection is one undo step.
+Click a subject, draw a box around it, or use **Find object** after marking an area. MobileSAM INT8 evaluates the full image. Layka takes the highest of three predicted IoU scores, using the first on a tie. A box guides the model without clipping its output. **Sample all layers** selects between the active layer and the visible composition. An interrupted or stale result is discarded. A completed selection is one undo step.
 
-- **Normal** keeps the object shape from MagicTouch and uses BiRefNet V1 Lite Matting in ONNX Runtime at the edge.
+- **Normal** uses ViTMatte Small D646 to refine a narrow band around the chosen mask. If refinement loses the clicked pixel, Layka keeps the chosen mask.
 - **Hair and fur** uses a wider refinement zone and preserves partial coverage around hair and fur.
 - **Fine details and text** uses a narrow edge zone and the editor’s RGB text and graphic routines.
 - **Refine openings** is available once there is a selection. It applies BiRefNet V2 Lite DIS5K FP16 inside the selection and preserves the contour. It is a separate undoable action.
 
-**Filter → Remove Background** uses BiRefNet V2 Lite DIS5K FP16 in one step. It updates the alpha of the active raster layer in one undo step. Choose a model pack on first launch or install individual weights in **Settings → Models → Layka**. Layka ships the native MediaPipe and ONNX Runtime libraries. These tools work offline after downloading the weights and require no Python environment. MagicTouch uses the CPU. On Windows, BiRefNet can use DirectML with CPU fallback. On Linux, these models use native ONNX Runtime on the CPU. MediaPipe uses the system EGL and OpenGL ES libraries on Linux. [Model notices](../packaging/THIRD-PARTY-NOTICES.txt)
+**Filter → Remove Background** starts with BiRefNet V1 Lite Matting. ViTMatte Small D646 estimates soft edges at image resolution. Layka blends the two predictions, adjusts coverage using nearby colours and recovers foreground colour on partially covered opaque source pixels. The original transparency and selection apply once. **Refine cutout edges** recomputes from the original layer with a wider unknown band.
+
+Choose a model pack on first launch or install individual weights in **Settings → Models → Layka**. Selection needs 15.7 MB of MobileSAM weights and 52.3 MB of ViTMatte weights. Background removal shares ViTMatte and adds 99 MB of BiRefNet V1. V2 is only used for **Refine openings**. Existing V1 and V2 downloads are reused. These tools work offline on ONNX Runtime. On Windows, DirectML can accelerate inference with CPU fallback. Linux uses the CPU.
+
+[Model notices](../packaging/THIRD-PARTY-NOTICES.txt) · [Weights and modifications](../packaging/model-licenses/Selection-NOTICE.txt) · [Downloads](https://github.com/alvasafin-art/Layka/releases/tag/models-selection-v1)
 
 ## Moving a subject to another background
 

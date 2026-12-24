@@ -6,32 +6,6 @@ namespace Layka.Vision;
 
 internal static class LocalSelectionGeometry
 {
-    internal static SKBitmap ConstrainBox(SKBitmap image, SKBitmap picked, SKRectI box, CancellationToken cancellation)
-    {
-        var pad = Math.Max(8, Math.Min(box.Width, box.Height) / 6);
-        var allowed = box;
-        allowed.Inflate(pad, pad);
-        allowed = SKRectI.Intersect(allowed, image.Info.Rect);
-        var extent = SelectionMask.Bounds(picked, 128);
-        using var plain = extent.Contains(allowed) && !allowed.Contains(extent) ? ObjectSelection.Subject(image) : null;
-        var prior = plain != null && box.Contains(SelectionMask.Bounds(plain, 128)) ? plain : picked;
-        var result = Pixels.NewMask(image.Width, image.Height);
-        try
-        {
-            var input = prior.GetPixelSpan();
-            var output = result.GetPixelSpan();
-            for (var y = allowed.Top; y < allowed.Bottom; y++)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                input.Slice(y * prior.RowBytes + allowed.Left, allowed.Width)
-                    .CopyTo(output.Slice(y * result.RowBytes + allowed.Left, allowed.Width));
-            }
-            Pixels.Invalidate(result);
-            return result;
-        }
-        catch { result.Dispose(); throw; }
-    }
-
     internal static bool Agrees(SKBitmap prior, SKBitmap refined, CancellationToken cancellation)
     {
         long intersection = 0, union = 0;

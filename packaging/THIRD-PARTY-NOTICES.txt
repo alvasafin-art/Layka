@@ -26,10 +26,7 @@ https://github.com/bblanchon/pdfium-binaries
 
 On-device subject selection
 
-Release packages include ONNX Runtime and native MediaPipe Tasks 1.4.0 from the official Google MediaPipe distribution. MediaPipe is Apache-2.0. Its full license and bundled notices are in model-licenses/MediaPipe-LICENSE.txt.
-https://pypi.org/project/mediapipe/1.4.0/
-MagicTouch V2 INT8, Google LLC, Apache-2.0. Google confirms the license for the pinned weights:
-https://github.com/google-ai-edge/mediapipe/issues/6400
+Release packages include ONNX Runtime. For the optional MobileSAM INT8 and ViTMatte Small D646 downloads, see model-licenses/Selection-NOTICE.txt, Apache-2.0.txt and ViTMatte-MIT.txt.
 BiRefNet V1 Lite Matting, Zheng Peng and authors, MIT. Layka uses the FixedSeed 1024 FP16 ONNX export of the upstream weights.
 https://huggingface.co/ZhengPeng7/BiRefNet_lite-matting/tree/99c3341
 https://huggingface.co/FixedSeed/lattice-vision/tree/05b78163725b64f55203468f26117cffd2d0de0b
@@ -38,7 +35,7 @@ https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/tree/467ee245366e9c8d7c
 See BiRefNet-MIT.txt for V1 and BiRefNet-V2-MIT.txt and BiRefNet-V2-DINOv3.txt for V2 in model-licenses/.
 These optional weights are verified and installed separately in Settings > Models.
 
-Local scene geometry uses optional MoGe-2 ViT-S Normal weights for depth, normals and camera calibration. See model-licenses/MoGe-2-model.txt for the ONNX exports and their provenance. The MIT and Apache-2.0 notices for the MoGe source code and its dependencies are included in model-licenses/. The scene-depth trimap can use U²-Net, MagicTouch and BiRefNet V1. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
+Local scene geometry uses optional MoGe-2 ViT-S Normal weights for depth, normals and camera calibration. See model-licenses/MoGe-2-model.txt for the ONNX exports and their provenance. The MIT and Apache-2.0 notices for the MoGe source code and its dependencies are included in model-licenses/. The scene-depth trimap can use U²-Net, MobileSAM INT8, ViTMatte Small D646 and BiRefNet V1. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download.
 
 Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
 Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.
@@ -58,14 +55,6 @@ ONNX conversion: https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.on
 25,888,640 bytes; SHA-256 07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9
 
 The files Matting.cs, ModelRunner.cs, SubjectModels.cs and SubjectMatting.cs in src/Layka.Core/Vision contain code adapted from Lolly at 12b26ff through dvdstelt/Composa at 86529d3. These files are available under MPL-2.0 (licenses/MPL-2.0.txt). Source for this release is available under the matching tag at https://github.com/alvasafin-art/Layka/tags.
-
-MobileSAM, Copyright (c) 2023 Chaoning Zhang and MobileSAM authors, Apache-2.0.
-Source: https://github.com/ChaoningZhang/MobileSAM
-SAM prompt decoder, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
-Source: https://github.com/facebookresearch/segment-anything
-ONNX conversion by Viet Anh Nguyen: https://huggingface.co/vietanhdev/segment-anything-onnx-models (mobile_sam_20230629.zip).
-models/mobile_sam_encoder.onnx: 28,157,093 bytes; SHA-256 20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209
-models/mobile_sam_decoder.onnx: 16,500,272 bytes; SHA-256 22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325
 
 EfficientSAM Ti, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
 Source: https://github.com/yformer/EfficientSAM

@@ -10,7 +10,7 @@ namespace Layka.App.Dialogs;
 public static partial class AiDialogs
 {
     private static Control[] PerformanceSections(Window owner, Settings settings, CanvasView? canvas, CheckBox editorGpu, CheckBox rasterGpu,
-        CheckBox selectionGpu, OnnxModel[] models, CancellationToken lifetime, out Action applyGeometry)
+        CheckBox selectionGpu, CancellationToken lifetime, out Action applyGeometry)
     {
         CheckBox[] options = [editorGpu, rasterGpu, selectionGpu];
         var supported = options.Where(option => option.IsEnabled).ToArray();
@@ -59,7 +59,8 @@ public static partial class AiDialogs
         var blur = AddDevice("Shadow and glow blur (OpenCL)", "LayerBlurDevice");
         var stroke = AddDevice("Layer strokes (OpenCL)", "LayerStrokeDevice");
         var rgb16 = AddDevice("Large RGB16 blur filters", "Rgb16BlurDevice");
-        var sam = AddDevice("MagicTouch V2 INT8", "SelectionModelDevice");
+        var sam = AddDevice("MobileSAM INT8", "SelectionModelDevice");
+        var detail = AddDevice("ViTMatte Small D646", "DetailModelDevice");
         var scene = AddDevice("Scene depth model", "SceneDepthDevice");
         var matte = AddDevice("BiRefNet V1 Lite Matting", "MattingModelDevice");
 
@@ -95,7 +96,8 @@ public static partial class AiDialogs
             SetOpenCl(stroke, editorEnabled, openCl.LayerStroke);
             SetOpenCl(rgb16, filtersEnabled, openCl.Rgb16Blur);
             var selectionEnabled = PanoramaSetup.UseOnnxGpu(settings);
-            SetDevice(sam, LocalSelectionRuntime.CanSelect ? "CPU" : null);
+            SetDevice(sam, LocalSelectionRuntime.SelectionDevice);
+            SetDevice(detail, LocalSelectionRuntime.DetailDevice);
             SetDevice(matte, LocalSelectionRuntime.MattingDevice);
             var local = PanoramaSetup.Runtime(settings);
             SetDevice(scene, MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)

@@ -15,17 +15,16 @@ public sealed partial class EditorSession
     public async Task<bool> RemoveBackgroundAsync(CancellationToken cancellation = default, Func<bool>? canApply = null)
     {
         if (!CanRemoveBackground || ActiveLayer is not { Pixels: { } source } layer) return false;
-        if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
-            throw new InvalidOperationException("Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.");
+        BackgroundMatting.RequireModels();
         var revision = Revision;
         var history = History.CurrentId;
         var removal = await Task.Run(() =>
         {
-            var grid = LocalSelectionGeometry.PredictForegroundGrid(source, LocalSelectionModels.Openings, cancellation);
+            var grid = LocalSelectionRuntime.MatteGrid(source, cancellation);
             try
             {
-                using var alpha = LocalSelectionGeometry.ScaleForeground(grid, source);
-                return (Pixels: ApplyForegroundAlpha(source, alpha), Grid: grid);
+                using var alpha = BackgroundMatting.Refine(source, grid, cancellation);
+                return (Pixels: CutoutColors.Apply(source, alpha, cancellation), Grid: grid);
             }
             catch { grid.Dispose(); throw; }
         }, cancellation);

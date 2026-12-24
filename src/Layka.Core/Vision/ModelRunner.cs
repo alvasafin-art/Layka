@@ -254,7 +254,9 @@ public static class ModelRunner
         {
             IntraOpNumThreads = Threads,
             InterOpNumThreads = 1,
-            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            // Preserve per-channel dequantization in the weight-only MobileSAM export.
+            GraphOptimizationLevel = model == PromptModels.MobileSam.Encoder || model == PromptModels.MobileSam.Decoder
+                ? GraphOptimizationLevel.ORT_ENABLE_BASIC : GraphOptimizationLevel.ORT_ENABLE_ALL,
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR
         };
         provider?.Configure(options);

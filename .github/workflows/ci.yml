@@ -34,12 +34,6 @@ jobs:
         shell: bash
         run: bash scripts/models/fetch.sh --selection
 
-      - name: Install Linux libraries for MediaPipe
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2 libgl1
-
-      - name: Fetch native MediaPipe
-        run: bash scripts/models/fetch-mediapipe.sh linux-x64
-
       - name: Build
         id: build
         run: dotnet build --configuration Release
@@ -127,12 +121,6 @@ jobs:
       - name: Fetch and verify subject models
         run: bash scripts/models/fetch.sh --selection
 
-      - name: Install Linux libraries for MediaPipe
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2 libgl1
-
-      - name: Fetch native MediaPipe
-        run: bash scripts/models/fetch-mediapipe.sh linux-x64
-
       - name: Run the full core suite in separate test hosts
         shell: bash
         run: |
@@ -182,10 +170,6 @@ jobs:
       - name: Fetch and verify subject models
         shell: bash
         run: bash scripts/models/fetch.sh --selection
-
-      - name: Fetch native MediaPipe
-        shell: bash
-        run: bash scripts/models/fetch-mediapipe.sh win-x64
 
       - name: Build
         run: dotnet build --configuration Release
@@ -273,8 +257,8 @@ jobs:
           tar -xf dist/*linux-x64.tar.gz -C "$unpack"
           PREFIX="$unpack/prefix" bash "$unpack"/layka-*/install.sh
           test -x "$unpack/prefix/bin/layka"
-          test -s "$unpack/prefix/lib/layka/libmediapipe.so"
-          test -s "$unpack/prefix/lib/layka/model-licenses/MediaPipe-LICENSE.txt"
+          test -s "$unpack/prefix/lib/layka/model-licenses/Selection-NOTICE.txt"
+          test -s "$unpack/prefix/lib/layka/model-licenses/ViTMatte-MIT.txt"
           runtime="$unpack/prefix/lib/layka/scripts/panorama"
           for file in standalone.py onnx_gpu.py requirements-linux-cuda-x86_64.lock requirements-linux-rocm-x86_64.lock requirements-linux-xpu-x86_64.lock; do
             test -s "$runtime/$file"

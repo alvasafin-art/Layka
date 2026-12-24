@@ -101,9 +101,9 @@ public class LocalSubjectUiTests
         }
     }
 
-    public static bool HasMagicTouch => LocalSelectionRuntime.CanSelect;
+    public static bool HasLocalSelection => LocalSelectionRuntime.CanSelect;
 
-    [AvaloniaTheory(SkipUnless = nameof(HasMagicTouch), Skip = "Requires MagicTouch V2 INT8 and native MediaPipe")]
+    [AvaloniaTheory(SkipUnless = nameof(HasLocalSelection), Skip = "Requires MobileSAM INT8 and ViTMatte")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Local_box_runs_without_a_ComfyUI_connection_and_can_be_undone(bool precise)
@@ -130,7 +130,7 @@ public class LocalSubjectUiTests
         window.Close();
     }
 
-    [AvaloniaFact(SkipUnless = nameof(HasMagicTouch), Skip = "Requires MagicTouch V2 INT8 and native MediaPipe")]
+    [AvaloniaFact(SkipUnless = nameof(HasLocalSelection), Skip = "Requires MobileSAM INT8 and ViTMatte")]
     public async Task A_rough_selection_can_target_one_of_two_objects_without_switching_tools()
     {
         var window = new MainWindow(); window.Settings.CheckForUpdates = false; window.Show();

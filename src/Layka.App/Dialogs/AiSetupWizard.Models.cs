@@ -456,7 +456,7 @@ internal sealed partial class AiSetupWizard
         Populate();
         return rows;
     }
-    private static readonly string[] Selection = [LocalSelectionModels.MagicTouch.Name, LocalSelectionModels.Matting.Name, LocalSelectionModels.Openings.Name];
+    private static readonly string[] Selection = [PromptModels.MobileSam.Name, LocalSelectionModels.Detail.Name, LocalSelectionModels.Matting.Name, LocalSelectionModels.Openings.Name];
     internal static bool IsBaseSelection(string name) => Selection.Contains(name);
     private static long Bytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.Files).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
@@ -493,7 +493,9 @@ internal sealed partial class AiSetupWizard
             files.Children.Add(Columns("*,Auto", Note(name, Palette.Foreground), Note(MissingBytes([name]) == 0 ?
                 T("Установлено", "Installed") : Size(MissingBytes([name]), roundUp: false))));
         var links = Ui.Column(0,
-            LicenseLink("MagicTouch V2 · Apache 2.0", LocalSelectionModels.MagicTouch.Source, wizard, status),
+            LicenseLink("MobileSAM INT8 · Apache 2.0", PromptModels.MobileSam.Encoder.Source + "/blob/master/LICENSE", wizard, status),
+            LicenseLink("ViTMatte Small D646 · Apache 2.0", LocalSelectionModels.Detail.Source, wizard, status),
+            LicenseLink("ViTMatte · MIT", "https://github.com/hustvl/ViTMatte/issues/9", wizard, status),
             LicenseLink("BiRefNet V1 Lite · MIT", LocalSelectionModels.Matting.Source, wizard, status),
             LicenseLink("BiRefNet V2 Lite FP16 · MIT + DINOv3", LocalSelectionModels.Openings.Source + "#license", wizard, status),
             LicenseLink(lightChoice == 0 ? "Metric3Dv2 · BSD-2" : "Marigold · Open RAIL++-M",
