@@ -2027,7 +2027,7 @@ public partial class GenerationDockTests
             Assert.Equal(3, window.GetVisualDescendants().OfType<Button>()
                 .Count(b => b.IsEffectivelyVisible && b.Name?.StartsWith("AiVariant") == true));
             Screenshots.Save(window, "ai-toolbar-strip");
-            Click("AiReturn");
+            Click("AiPrimary");
             Assert.True(prompt.IsEffectivelyVisible);
             Assert.Equal("Сохрани фактуру керамики и тёплые оттенки", prompt.Text);
 

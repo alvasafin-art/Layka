@@ -268,7 +268,7 @@ public partial class GenerationDockTests
             w.SelectTool(Tool.CloneStamp);
             Assert.False(field.IsEffectivelyVisible);
             Assert.Null(w.Canvas.AiContextBounds);
-            ClickToolbar(w, "AiReturn");
+            ClickToolbar(w, "AiPrimary");
             Assert.Equal("Red cup", field.Text);
             Assert.Equal(context, w.Canvas.AiContextBounds);
         }

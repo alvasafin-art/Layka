@@ -225,35 +225,20 @@ public sealed partial class EditorSession
         InvalidateAll(); LayersChanged?.Invoke();
     }
 
-    public bool CanManageVariant(Layer group, Layer chosen) =>
-        AiVariantGroup == group && group.ContainsAiVariant(chosen.Id) && group.Children.Contains(chosen)
-        && !IsLocked(group) && !IsLocked(chosen) && !IsInteracting;
-
-    public void ExtractAiVariant(Layer group, Layer chosen)
+    public bool CanDeleteOtherAiVariants(Layer group, Layer chosen)
     {
-        if (!CanManageVariant(group, chosen) || PositionLocked(chosen)) return;
-        Apply("Extract AI Variant", () =>
-        {
-            var siblings = document.SiblingsOf(group.Id)!;
-            group.Children.Remove(chosen);
-            siblings.Insert(siblings.IndexOf(group) + 1, chosen);
-            if (group.Children.Count == 0) siblings.Remove(group);
-            chosen.Visible = true;
-            document.SetActive(chosen.Id);
-        });
-        InvalidateAll();
-        LayersChanged?.Invoke();
+        if (AiVariantGroup != group || !group.ContainsAiVariant(chosen.Id) || !group.Children.Contains(chosen)
+            || !chosen.Visible || !group.Visible || IsLocked(group) || IsInteracting) return false;
+        var variants = group.AiVariants();
+        return variants.Count > 1 && !variants.Any(IsLocked) && variants.FirstOrDefault(v => v.Visible) == chosen;
     }
 
-    public void KeepAiVariant(Layer group, Layer chosen)
+    public void DeleteOtherAiVariants(Layer group, Layer chosen)
     {
-        if (!CanManageVariant(group, chosen)) return;
-        var others = group.AiVariants().Where(v => v != chosen).ToHashSet();
-        if (others.Count == 0 || others.Any(IsLocked)) return;
-        Apply("Keep Selected Variant", () =>
+        if (!CanDeleteOtherAiVariants(group, chosen)) return;
+        Apply("Delete Other Variants", () =>
         {
-            group.Children.RemoveAll(others.Contains);
-            group.Visible = chosen.Visible = true;
+            group.Children.RemoveAll(layer => layer != chosen && group.ContainsAiVariant(layer.Id));
             document.SetActive(group.Id);
         }, group.Id); // Like switching variants, this leaves the inputs below the group intact.
         InvalidateAll();

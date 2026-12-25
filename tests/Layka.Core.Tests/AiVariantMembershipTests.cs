@@ -10,7 +10,7 @@ namespace Layka.Core.Tests;
 public class AiVariantMembershipTests
 {
     [Fact]
-    public void NamedVariantsKeepTheirSettingsAndSupportUndoableExtractionAndCleanup()
+    public void NamedVariantsKeepTheirSettingsAndSupportUndoableCleanup()
     {
         var session = EditorSession.NewCanvas(32, 32, SKColors.White);
         var info = new AiGeneration(AiGeneration.ShortTitle("Красный\n  чайник"), "Test model", 10);
@@ -29,19 +29,17 @@ public class AiVariantMembershipTests
         var saved = ProjectFile.Read(stream);
         Assert.Equal(info with { Seed = 11 }, saved.Find(results[1].Id)!.Generation);
         Assert.True(saved.Find(group.Id)!.Collapsed);
-        session.KeepAiVariant(group, results[1]);
+        session.DeleteOtherAiVariants(group, results[1]);
         Assert.Same(results[1], Assert.Single(group.AiVariants()));
         Assert.Contains(foreign, group.Children);
         session.Undo();
         group = session.AiVariantGroup!;
         Assert.Equal(2, group.AiVariants().Count);
-        session.ExtractAiVariant(group, group.AiVariants()[1]);
-        Assert.Equal(results[1].Id, session.ActiveLayer!.Id);
-        Assert.Single(group.AiVariants());
-        Assert.True(session.ActiveLayer.Visible);
-        Assert.Same(session.ActiveLayer, session.Document.Layers[^1]);
-        session.Undo();
-        Assert.Equal(2, session.AiVariantGroup!.AiVariants().Count);
+        var chosen = group.AiVariants()[1];
+        group.AiVariants()[0].Locks = LayerLocks.All;
+        Assert.False(session.CanDeleteOtherAiVariants(group, chosen));
+        session.DeleteOtherAiVariants(group, chosen);
+        Assert.Equal(2, group.AiVariants().Count);
     }
 
     [Fact]

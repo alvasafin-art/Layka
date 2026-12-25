@@ -106,7 +106,6 @@ public sealed partial class MainWindow
         {
             if (!aiToolsOpen) At(aiToggle, T("Откройте инструменты ИИ.", "Open AI tools."));
             else if (GuideControl(name) is { } control) At(control, label);
-            else if (GuideControl("AiCloseResults") is { } close) At(close, T("Закройте просмотр вариантов.", "Close the variant preview."));
             else if (GuideControl("CloseAiPrompt") is { } hide) At(hide, T("Закройте поле запроса.", "Close the prompt."));
             else At(aiToggle, label);
         }
@@ -234,7 +233,7 @@ public sealed partial class MainWindow
             case ("09", 3): Compare(); break;
             case ("09", 4):
                 if (GuideControl("RemoveAiReference") is { } remove) At(remove, T("Уберите образец крестиком.", "Remove the reference."));
-                else Ai(GuideControl("AiReturn") != null ? "AiReturn" : "AiContinue", T("Вернитесь к запросу.", "Return to the prompt."));
+                else Ai("AiPrimary", T("Вернитесь к запросу.", "Return to the prompt."));
                 break;
             case ("10", 0): case ("07", 0): LayerAt(doc.Layers.Last()); break;
             case ("10", 1): MoreAi("Harmonize"); break;

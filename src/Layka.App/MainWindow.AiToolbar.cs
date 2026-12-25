@@ -24,7 +24,7 @@ public sealed partial class MainWindow
 
     private sealed class ToolbarDraft
     {
-        internal bool Prompt, HasSelection, HideResults, ContextPaused, AutoCollapsed;
+        internal bool Prompt, HasSelection, ContextPaused, AutoCollapsed;
         internal AiTaskKind? Task;
         internal Tool ReturnTool = Tool.Move;
         internal int First;
@@ -103,7 +103,6 @@ public sealed partial class MainWindow
             aiToolsOpen = !aiToolsOpen;
             if (aiToolsOpen) advice.Learn("ai-toggle");
             ScheduleHelp();
-            state.HideResults = false;
             if (aiToolsOpen && automaticDockTask == AiTaskKind.GenerateImage && !state.Prompt)
                 OpenToolbarPrompt(AiTaskKind.GenerateImage);
             else
@@ -199,7 +198,6 @@ public sealed partial class MainWindow
         aiToolsOpen = state.Prompt = true;
         CancelContextPreview();
         state.ContextPaused = state.AutoCollapsed = false;
-        state.HideResults = false;
         state.HasSelection = session.Selection != null;
         state.Task = task;
         RefreshAiUi();
@@ -512,7 +510,7 @@ public sealed partial class MainWindow
             toolBridge.IsVisible = !bottom || canvas.Bounds.Width >= 180;
             if (!open || session != parameterOwner) CloseParameters();
             aiParameters.MaxWidth = Math.Max(1, canvas.Bounds.Width - 12);
-            aiActionBar.IsVisible = open && !compact && !aiComposer.IsVisible && !aiResultBar.IsVisible;
+            aiActionBar.IsVisible = open && !compact && !aiComposer.IsVisible;
             aiToolbarOverlay.IsVisible = open && (aiParameters.IsVisible || aiActionBar.IsVisible || aiComposer.IsVisible || aiResultBar.IsVisible);
             aiToolbarOverlay.Margin = new Thickness(6, 6, 6, ToolInset + 8);
             aiToolbarOverlay.MaxWidth = Math.Max(1, canvas.Bounds.Width - 12);
@@ -523,7 +521,7 @@ public sealed partial class MainWindow
                 aiEngineCombo.Width = double.NaN;
                 aiEngineCombo.MaxWidth = Math.Clamp(aiComposer.Width - 224, 96, 294);
             }
-            bool labels = canvas.Bounds.Width >= 720;
+            bool labels = canvas.Bounds.Width >= 540;
             if (showResultLabels != labels)
             {
                 showResultLabels = labels;
@@ -641,7 +639,7 @@ public sealed partial class MainWindow
         if (session?.AiVariantGroup is not { } group) return;
         var variants = group.AiVariants();
         var state = ToolbarState;
-        if (!inspector && (!aiToolsOpen || state.Prompt || state.HideResults && state.Group == group.Id)) return;
+        if (!inspector && (!aiToolsOpen || state.Prompt)) return;
         var selected = Math.Max(0, variants.FindIndex(layer => layer.Visible));
         var count = variants.Count;
         if (state.Group != group.Id) { state.Group = group.Id; state.First = 0; }
@@ -721,7 +719,7 @@ public sealed partial class MainWindow
             void Fit()
             {
                 glyph.IsVisible = !inspector || inspectorHost.Bounds.Width >= 240;
-                label.IsVisible = inspector || canvas.Bounds.Width >= 720;
+                label.IsVisible = inspector || canvas.Bounds.Width >= 540;
             }
             Fit();
             if (inspector) button.SizeChanged += (_, _) => Fit();
@@ -729,26 +727,22 @@ public sealed partial class MainWindow
             return button;
         }
         var compare = ActionButton(CompareVariants(session, group.Id), Icons.LayoutColumns, "Compare");
-        Button? repeat = null, back = null;
-        if (state.LastRun is { } run && run.Group == group.Id)
+        var again = Icons.Packed("rotate-right");
+        var repeat = ActionButton(AiToolButton("AiRepeat", again, "Repeat", () =>
         {
-            var again = Icons.Packed("rotate-right");
-            repeat = ActionButton(AiToolButton("AiRepeat", again, "Create similar", () =>
-            {
-                if (state.LastRun is { } latest && latest.Group == group.Id) _ = LaunchToolbarAi(latest.Count, latest);
-            }), again, "Create similar");
-            ToolTip.SetTip(repeat, Locale.T("Generate more variants from the same source and prompt"));
-            repeat.Background = Palette.Field;
-            if (!aiComposer.IsVisible)
-            {
-                back = AiToolButton("AiReturn", Icons.Undo, "Back to prompt", () => OpenToolbarPrompt(run.Task));
-                if (!inspector) back = ActionButton(back, Icons.Undo, "To prompt");
-            }
-        }
-        var edit = ActionButton(AiToolButton("AiContinue", Icons.AiEdit, "Edit Image", () =>
-            OpenToolbarPrompt(AiTaskKind.ImageEdit)), Icons.AiEdit, "Edit");
-        var more = AiToolButton("AiResultActions", Icons.MoreActions, "Variant actions", () => { });
-        more.Flyout = VariantActions(session, group, variants[selected], inspector);
+            if (state.LastRun is { } latest && latest.Group == group.Id) _ = LaunchToolbarAi(latest.Count, latest);
+        }), again, "Repeat");
+        repeat.IsEnabled = state.LastRun?.Group == group.Id;
+        ToolTip.SetTip(repeat, Locale.T("Generate more variants from the same source and prompt"));
+        repeat.Background = Palette.Field;
+
+        var owner = session;
+        var chosen = variants[selected];
+        var delete = ActionButton(AiToolButton("AiDeleteOthers", Icons.Trash, "Delete others", () =>
+        {
+            if (session == owner && !ToolbarBusy) owner.DeleteOtherAiVariants(group, chosen);
+        }), Icons.Trash, "Delete others");
+        delete.IsEnabled = owner.CanDeleteOtherAiVariants(group, chosen);
         Control result;
         if (inspector)
         {
@@ -756,62 +750,21 @@ public sealed partial class MainWindow
             var head = new Grid { ColumnDefinitions = new("*,Auto") };
             head.Children.Add(title);
             AddAt(head, Ui.Row(5, Ui.Label($"{selected + 1} / {count}", Palette.Secondary, 12), nav), 1);
-            var actions = new Grid { ColumnDefinitions = new("0.86*,1.14*,Auto") };
+            var actions = new Grid { ColumnDefinitions = new("0.82*,1.18*") };
             actions.Children.Add(compare);
-            AddAt(actions, edit, 1);
-            if (repeat == null)
-            {
-                AddAt(actions, more, 2);
-                result = Ui.Column(5, head, tiles, actions);
-            }
-            else
-            {
-                var create = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
-                if (back != null) create.Children.Add(back);
-                AddAt(create, repeat, 1);
-                AddAt(create, more, 2);
-                result = Ui.Column(5, head, tiles, actions, create);
-            }
+            AddAt(actions, delete, 1);
+            result = Ui.Column(5, head, tiles, actions, repeat);
         }
         else
         {
-            var actions = Ui.Row(2, new Border { Width = 1, Height = 20, Background = Palette.Rule, Margin = new Thickness(3,0) }, compare);
-            if (repeat != null) actions.Children.Add(repeat);
-            if (back != null) actions.Children.Add(back);
-            actions.Children.Add(edit);
-            actions.Children.Add(more);
-            actions.Children.Add(AiToolButton("AiCloseResults", Icons.Close, "Close", () =>
-            {
-                state.HideResults = true;
-                RefreshAiUi();
-            }));
-            result = new AiPromptToolbar(row, actions);
+            var divider = new Border { Width = 1, Height = 20, Background = Palette.Rule, Margin = new Thickness(3, 0) };
+            result = new AiPromptToolbar(row, Ui.Row(2, divider, compare, repeat, delete));
         }
         result.IsEnabled = !ToolbarBusy;
         var holder = inspector ? aiPropertyResults : aiResultBar;
         holder.Padding = new Thickness(inspector ? 10 : 6);
         holder.Child = result;
         holder.IsVisible = true;
-    }
-
-    private MenuFlyout VariantActions(EditorSession owner, Layer group, Layer chosen, bool inspector)
-    {
-        var menu = AiCommandMenu(inspector ? PlacementMode.BottomEdgeAlignedRight : PlacementMode.TopEdgeAlignedRight);
-        menu.VerticalOffset = inspector ? 4 : -4;
-        void Add(string name, string title, Icons.Icon icon, bool enabled, Action action)
-        {
-            var item = new MenuItem { Name = name, Header = Locale.T(title), Icon = Icons.Create(icon, 16),
-                IsEnabled = enabled && owner.CanManageVariant(group, chosen) };
-            item.Click += (_, _) =>
-            {
-                if (session == owner && !ToolbarBusy && owner.CanManageVariant(group, chosen)) action();
-            };
-            menu.Items.Add(item);
-        }
-        Add("AiExtract", "Extract variant", Icons.Layers, !owner.PositionLocked(chosen), () => owner.ExtractAiVariant(group, chosen));
-        Add("AiKeep", "Keep only selected", Icons.Trash, group.AiVariants().Count > 1 && !group.AiVariants().Any(owner.IsLocked),
-            () => owner.KeepAiVariant(group, chosen));
-        return menu;
     }
 
     // Retain identifiers, not pixel buffers. Never silently repeat a paid request
@@ -863,7 +816,6 @@ public sealed partial class MainWindow
         if (!sessions.Contains(owner) || owner.Revision == revision || aiTasks.OperationFor(owner)?.Status != AiOperationStatus.Completed) return;
         if (owner.AiVariantGroup is { } group && (group.Id != oldGroup || repeat != null))
         {
-            state.HideResults = false;
             state.LastRun = new(group.Id, task, count, prompt, model, references, regions, mask, owner.History.CurrentId, owner.ActiveArtboard?.Id, source, profile);
             if (aiToolsOpen && (settings.AiResultsBelow || !settings.AiKeepPrompt || !dock.Presents(dock.Section("Properties"))))
                 state.Prompt = false;
