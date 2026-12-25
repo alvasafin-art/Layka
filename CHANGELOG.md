@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Paint and erase with continuous round or oval tips, a broader soft edge and immediate cursor tracking. Soft and Hard keep your current diameter. Right-click a brush to toggle Use preset size, or enable Separate stamps in Advanced settings for spaced marks.
+
 ## [1.2.3] - 2026-12-24
 
 - Choose the configured Direct API for Nano Banana 3 instead of a hidden or disconnected ComfyUI route. Keep explicit model choices when providers share a name.

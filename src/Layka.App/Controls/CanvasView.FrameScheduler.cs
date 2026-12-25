@@ -178,7 +178,7 @@ public sealed partial class CanvasView
     internal long PublishedFrameVersion => publishedFrameVersion;
     internal long DisplayedFrameVersion => Volatile.Read(ref presentedFrame)?.Version ?? -1;
     internal long RequestedFrameVersion => frameVersion;
-    internal bool FrameWorkPending => frameWork != null || framePreparationQueued;
+    internal bool FrameWorkPending => frameWork != null || framePreparationQueued || session?.BrushInputPending == true;
     internal double PublishedFrameAgeMs { get; private set; }
     internal double DisplayedFrameAgeMs => Volatile.Read(ref presentedFrame) is { DrawnAt: > 0 } frame
         ? Stopwatch.GetElapsedTime(frame.InputAt).TotalMilliseconds : 0;
@@ -253,7 +253,6 @@ public sealed partial class CanvasView
 
     private void ResetFrameScheduler(bool detach = false)
     {
-        strokeCursorDeadline?.Stop();
         ResetStrokePreview();
         frameEpoch++;
         frameVersion++;
@@ -346,7 +345,7 @@ public sealed partial class CanvasView
                 return CachedFramePresentation(plan.View);
             }
             EditorSession.CanvasFrameCapture? capture;
-            try { capture = session?.CaptureCanvasRenderFrame(); }
+            try { capture = session?.CaptureCanvasRenderFrame(plan.Mapping, plan.Regions, plan.ViewStamp.Profile); }
             catch { target?.Release(); throw; }
             if (capture == null) { target?.Release(); return CachedFramePresentation(plan.View); }
             FrameError = null;
@@ -391,7 +390,7 @@ public sealed partial class CanvasView
             before?.Invoke();
             work.Cancellation.Token.ThrowIfCancellationRequested();
             var tileStart = work.Plan.StrokeTiles == null ? 0 : Stopwatch.GetTimestamp();
-            work.Capture.Prepare();
+
 #if CANVAS_PERFORMANCE
             var strokeStarted = work.Plan.StrokeTiles == null ? 0 : Stopwatch.GetTimestamp();
 #endif
@@ -406,6 +405,8 @@ public sealed partial class CanvasView
             }
             var whole = new SKRectI(0, 0, work.Plan.Grid.Width, work.Plan.Grid.Height);
             var regions = work.Plan.Regions;
+            if (work.Capture.CopyNativeViewport(target)) regions = [];
+            else work.Capture.Prepare();
             if (!work.Plan.VerifyCommittedStroke && work.Plan.CommittedStroke?.Scratch is { } exactStroke)
             {
 #if CANVAS_PERFORMANCE
@@ -417,7 +418,7 @@ public sealed partial class CanvasView
 #endif
             }
             var full = regions is [var only] && only == whole;
-            var bands = true;
+            var bands = regions.Length != 0;
             foreach (var rectangle in regions)
             {
                 work.Cancellation.Token.ThrowIfCancellationRequested();
@@ -625,7 +626,6 @@ public sealed partial class CanvasView
             reusableStrokeVersion = frameVersion;
             verifyCommittedStroke = work.VerifyFinishedStroke;
         }
-        if (compatible && work.Capture.IsStroke && error == null) FlushStrokeCursor();
         if (tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
         if (!frameDetached && session != null)
         {

@@ -119,4 +119,71 @@ public sealed unsafe partial class BrushStroke
         }
         return changed;
     }
+    // Eight independent pixels of the circular, uniform, full-flow sweep.
+    // Scalar and vector paths round the two endpoint masks before composing.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    private static void SweepVector(Span<ushort> row, int left, ref int firstX, ref int lastX, float centerX, float y, float vx, float vy, float inverseLength,
+        float size2, RadialProfile profile, bool hard)
+    {
+        var zero = Vector256<float>.Zero;
+        var one = Vector256.Create(1f);
+        var full = Vector256.Create(65535f);
+        var axis = Vector256.Create(0f, 1, 2, 3, 4, 5, 6, 7);
+        var v = Vector256.Create(y);
+        var dx = Vector256.Create(vx);
+        var dy = Vector256.Create(vy);
+        var r2 = Vector256.Create(size2);
+        var edge = Vector256.Create(MathF.Sqrt(size2) + .5f);
+        var scale = Vector256.Create(profile.Scale);
+        var end = Vector256.Create(profile.Samples.Length - 1);
+        ref var first = ref row[0];
+        fixed (float* table = profile.Samples)
+        for (var i = 0; i < row.Length; i += 8)
+        {
+            var u = Vector256.Create(left + i + .5f) + axis - Vector256.Create(centerX);
+            var dot = u * dx + v * dy;
+            if (inverseLength > 0 && Avx.MoveMask(Avx.CompareGreaterThan(dot, zero)) == 0) continue;
+            var old = Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i)));
+            if (Avx.MoveMask(Avx.CompareEqual(old, full)) == 255) continue;
+            var t = Avx.Min(one, Avx.Max(zero, dot * Vector256.Create(inverseLength)));
+            var a = u - t * dx;
+            var b = v - t * dy;
+            var next = Mask(table, a * a + b * b, hard, edge, r2, scale, end);
+            if (Avx.MoveMask(Avx.CompareGreaterThan(next, zero)) == 0) continue;
+            if (Avx.MoveMask(Avx.CompareGreaterThan(old, zero)) != 0)
+            {
+                var prior = Mask(table, u * u + v * v, hard, edge, r2, scale, end);
+                var overlap = Avx.CompareGreaterThan(old, prior);
+                if (Avx.MoveMask(overlap) != 0)
+                {
+                    var gain = (full - old) * Avx.Max(zero, next - prior) / Avx.Max(one, full - prior);
+                    next = Vector256.ConditionalSelect(overlap, old + Avx.RoundToNearestInteger(gain), next);
+                }
+                next = Avx.Max(old, next);
+            }
+            var changes = (uint)Avx.MoveMask(Avx.CompareGreaterThan(next, old));
+            if (changes == 0) continue;
+            firstX = Math.Min(firstX, left + i + System.Numerics.BitOperations.TrailingZeroCount(changes));
+            lastX = Math.Max(lastX, left + i + 32 - System.Numerics.BitOperations.LeadingZeroCount(changes));
+            var values = Avx.ConvertToVector256Int32(next);
+            Sse41.PackUnsignedSaturate(values.GetLower(), values.GetUpper()).StoreUnsafe(ref first, (nuint)i);
+        }
+
+        static Vector256<float> Mask(float* table, Vector256<float> squared, bool hard, Vector256<float> edge,
+            Vector256<float> r2, Vector256<float> scale, Vector256<int> end)
+        {
+            Vector256<float> weight;
+            if (hard)
+                weight = Avx.Max(Vector256<float>.Zero, Avx.Min(Vector256.Create(1f), edge - Avx.Sqrt(squared)));
+            else
+            {
+                var position = Avx.Min(Avx.ConvertToVector256Single(end), squared / r2 * scale);
+                var index = Avx2.Min(end - Vector256.Create(1), Avx.ConvertToVector256Int32WithTruncation(position));
+                var lo = Avx2.GatherVector256(table, index, 4);
+                var hi = Avx2.GatherVector256(table + 1, index, 4);
+                weight = lo + (hi - lo) * (position - Avx.ConvertToVector256Single(index));
+            }
+            return Avx.RoundToNearestInteger(weight * Vector256.Create(65535f));
+        }
+    }
 }

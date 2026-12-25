@@ -104,7 +104,7 @@ internal sealed class BrushStudio : DialogWindow
                 degrees.Unit = "°";
                 dial.Changed += v => { degrees.Value = v; Change(Result with { Angle = v }); };
                 fields.Children.Add(new Grid { Children = { degrees, dial } });
-                Field("Spacing", b.Spacing * 100, 1, 1000, v => Change(Result with { Spacing = v / 100 }));
+                Field("Spacing", b.Spacing * 100, 1, 1000, v => Change(Result with { Spacing = v / 100, StampMode = true }));
                 Field("Flow", b.Flow * 100, 1, 100, v => Change(Result with { Flow = v / 100 }));
                 Field("Opacity", b.Opacity * 100, 1, 100, v => Change(Result with { Opacity = v / 100 }));
                 Source(Slot.Primary);

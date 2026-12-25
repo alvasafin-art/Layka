@@ -43,29 +43,29 @@ public class SoftBrushTests
         stroke.AddPoint(new SKPoint(374.5f, 380.5f));
         var center = painted.GetPixel(374, 380).Alpha;
         Assert.Equal(255, center);
-        // 1.0 at the centre, about 0.25 at half radius, smoothly approaching zero at R.
-        Assert.InRange(painted.GetPixel(374 + 56, 380).Alpha, 51, 64);
-        Assert.InRange(painted.GetPixel(374 + 84, 380).Alpha, 8, 15);
-        Assert.InRange(painted.GetPixel(374 + 104, 380).Alpha, 1, 4);
+        // The measured shoulder reaches half coverage at 0.75 nominal radii.
+        Assert.InRange(painted.GetPixel(374 + 56, 380).Alpha, 203, 205);
+        Assert.InRange(painted.GetPixel(374 + 84, 380).Alpha, 126, 129);
+        Assert.InRange(painted.GetPixel(374 + 104, 380).Alpha, 71, 75);
         var previous = center;
-        for (var dx = 0; dx <= 116; dx++)
+        for (var dx = 0; dx <= 198; dx++)
         {
             var alpha = painted.GetPixel(374 + dx, 380).Alpha;
             Assert.True(alpha <= previous, $"Falloff must be monotonic at dx={dx}: {alpha} after {previous}");
             previous = alpha;
             Assert.Equal(alpha, painted.GetPixel(748 - (374 + dx), 380).Alpha);
         }
-        Assert.Equal(0, painted.GetPixel(374 + 112, 380).Alpha);
-        Assert.Equal(0, painted.GetPixel(374 + 116, 380).Alpha);
+        Assert.Equal(0, painted.GetPixel(374 + 196, 380).Alpha);
+        Assert.Equal(0, painted.GetPixel(374 + 198, 380).Alpha);
 
         using var half = new BrushStroke(target, settings with { Opacity = .5, Size = 600 },
             BrushMode.Paint, SKColors.Black);
         using var large = half.Working;
         half.AddPoint(new SKPoint(380.5f, 380.5f));
         Assert.InRange(large.GetPixel(380, 380).Alpha, 126, 128);
-        // A large brush keeps the same shape: half radius is still about a quarter of the dab.
-        Assert.InRange(large.GetPixel(380 + 150, 380).Alpha, 25, 33);
-        Assert.Equal(0, large.GetPixel(380 + 300, 380).Alpha);
+        // Scaling the diameter and opacity preserves the normalized profile.
+        Assert.InRange(large.GetPixel(380 + 150, 380).Alpha, 100, 104);
+        Assert.InRange(large.GetPixel(380 + 300, 380).Alpha, 26, 28);
     }
 
     [Fact]
@@ -89,14 +89,14 @@ public class SoftBrushTests
         for (var i = 1; i < halfRadius.Count; i++)
             Assert.True(halfRadius[i] >= halfRadius[i - 1],
                 $"Harder brushes must not be softer at half radius: {string.Join(", ", halfRadius)}");
-        Assert.True(halfRadius[^1] > halfRadius[0] + 100);
+        Assert.True(halfRadius[^1] > halfRadius[0] + 48);
 
         using var hard = new BrushStroke(target, new BrushSettings
             { Size = 224, Hardness = 1, PressureSize = false }, BrushMode.Paint, SKColors.Black);
         using var hardPixels = hard.Working;
         hard.AddPoint(new SKPoint(300.5f, 130.5f));
         // The exact rim of a hard brush is half a pixel covered, not a soft halo.
-        Assert.Equal(127, hardPixels.GetPixel(300 + 112, 130).Alpha);
+        Assert.Equal(128, hardPixels.GetPixel(300 + 112, 130).Alpha);
         Assert.Equal(0, hardPixels.GetPixel(300 + 114, 130).Alpha);
     }
 
@@ -104,11 +104,11 @@ public class SoftBrushTests
     [InlineData(0.01)]
     [InlineData(0.05)]
     [InlineData(BrushSettings.DefaultStampSpacing)]
-    [InlineData(BrushSettings.SoftPresetSpacing)]
+    [InlineData(.12)]
     [InlineData(0.25)]
     public void Full_flow_soft_stroke_stays_soft_and_stable_at_any_spacing(double spacing)
     {
-        using var target = Pixels.NewColor(600, 260);
+        using var target = Pixels.NewColor(600, 420);
         byte[] PaintLine(float flow, double atSpacing)
         {
             using var stroke = new BrushStroke(target, new BrushSettings
@@ -118,7 +118,7 @@ public class SoftBrushTests
             using var painted = stroke.Working;
             stroke.AddPoint(new SKPoint(30.5f, 130.5f));
             stroke.AddPoint(new SKPoint(570.5f, 130.5f));
-            var row = new byte[113];
+            var row = new byte[197];
             for (var dy = 0; dy < row.Length; dy++) row[dy] = painted.GetPixel(300, 130 + dy).Alpha;
             return row;
         }
@@ -128,15 +128,16 @@ public class SoftBrushTests
         for (var dy = 1; dy < profile.Length; dy++)
             Assert.True(profile[dy] <= profile[dy - 1], $"The stroke cross-section must fall off monotonically at dy={dy}");
         var half = profile[56];
-        Assert.InRange(half / (double)center, .28, .75);
-        Assert.True(profile[84] < center * .18, $"The tail stays translucent at 0.75R: {profile[84]} (centre {center})");
-        Assert.Equal(0, profile[112]);
+        Assert.InRange(half / (double)center, .79, .81);
+        Assert.InRange(profile[84], 126, 129);
+        Assert.InRange(profile[129], 24, 27);
+        Assert.Equal(0, profile[196]);
 
         // Flow 0.99 must not jump to a hard or much denser stroke relative to Flow 1.0.
         var nearlyFull = PaintLine(.99f, spacing);
         for (var dy = 0; dy < profile.Length; dy++)
             Assert.InRange(Math.Abs(nearlyFull[dy] - profile[dy]), 0, 4);
-        Assert.InRange(nearlyFull[56] / (double)nearlyFull[0], .28, .75);
+        Assert.InRange(nearlyFull[56] / (double)nearlyFull[0], .79, .81);
     }
 
     [Fact]
@@ -155,7 +156,7 @@ public class SoftBrushTests
             return [painted.GetPixel(300, 130).Alpha, painted.GetPixel(300, 158).Alpha, painted.GetPixel(300, 186).Alpha];
         }
         var tiny = PaintLine(.01);
-        var soft = PaintLine(BrushSettings.SoftPresetSpacing);
+        var soft = PaintLine(.12);
         for (var i = 0; i < tiny.Length; i++) Assert.InRange(Math.Abs(tiny[i] - soft[i]), 0, 2);
         Assert.InRange(soft[0], 30, 44);
         Assert.True(soft[0] > soft[1] && soft[1] > soft[2] && soft[2] > 0);
@@ -219,7 +220,7 @@ public class SoftBrushTests
         using var target = Pixels.NewColor(320, 300);
         using var stroke = new BrushStroke(target, new BrushSettings
         {
-            Size = 80, Hardness = 0, Opacity = 1, Flow = 1, PressureSize = false, Spacing = BrushSettings.SoftPresetSpacing
+            Size = 80, Hardness = 0, Opacity = 1, Flow = 1, PressureSize = false, Spacing = .12
         }, BrushMode.Paint, SKColors.Black);
         using var painted = stroke.Working;
         // A U-shaped pass: the two upright arms are a diameter apart. Their soft
@@ -231,8 +232,8 @@ public class SoftBrushTests
         var leftEdge = painted.GetPixel(128, 150).Alpha;   // left arm's outer flank only
         var rightEdge = painted.GetPixel(214, 150).Alpha;  // right arm's outer flank only
         var overlap = painted.GetPixel(171, 150).Alpha;    // both translucent flanks
-        Assert.InRange(leftEdge, 45, 160);
-        Assert.InRange(rightEdge, 40, 150);
+        Assert.InRange(leftEdge, 191, 196);
+        Assert.InRange(rightEdge, 186, 193);
         Assert.True(overlap > Math.Max(leftEdge, rightEdge) + 15,
             $"The overlapping soft edges must accumulate: overlap {overlap}, left {leftEdge}, right {rightEdge}");
         Assert.True(overlap < 250, "The overlap test must observe translucent buildup, not a saturated core.");

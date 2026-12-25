@@ -195,6 +195,7 @@ internal static class LayerPixelStorage
 
         internal void Ensure(SKRectI bounds)
         {
+            if (states.Length == 0) return;
             bounds = SKRectI.Intersect(bounds, source.Info.Rect);
             if (bounds.IsEmpty) return;
             for (var y = bounds.Top / Tile; y <= (bounds.Bottom - 1) / Tile; y++)
@@ -239,7 +240,7 @@ internal static class LayerPixelStorage
     {
         var info = source.Info;
         var bytes = (long)info.RowBytes * info.Height;
-        if (bytes < MinimumBytes || bytes > ExtendedCopyBudget / 2 || Interlocked.Read(ref privateViewBytes) + bytes > ExtendedCopyBudget)
+        if (bytes < 1024 * 1024 || bytes > ExtendedCopyBudget / 2 || Interlocked.Read(ref privateViewBytes) + bytes > ExtendedCopyBudget)
             return null;
         try
         {

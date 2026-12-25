@@ -35,11 +35,9 @@ public sealed partial record BrushSettings
     public double TipAngle => double.IsFinite(Angle) ? Math.IEEERemainder(Angle, 360) : 0;
     public double PressureRadius(double pressure) => PressureSize ? MinimumSize + (1 - MinimumSize) * (SizeResponse?.Evaluate(pressure) ?? Response(Math.Clamp(pressure, 0, 1), PressureCurve)) : 1;
     public double CursorRadius(double pressure = 1) => Size / 2 * PressureRadius(pressure) *
-        (FullCursor || Tip != null ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
+        (Tip != null ? 1 : FullCursor ? Sweeps ? RadialProfile.For((float)Math.Clamp(Hardness, 0, 1)).Extent : 1 : OutlineScale);
     public const double DefaultStampSpacing = 0.08;
     public const double DefaultPaintSpacing = 0.01;
-    /// <summary>Spacing of the factory Soft preset: dense enough to be smooth, sparse enough to stay soft.</summary>
-    public const double SoftPresetSpacing = 0.12;
     /// <summary>Distance between dabs as a fraction of the diameter.</summary>
     public double Spacing { get; init; } = DefaultStampSpacing;
 
@@ -98,7 +96,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     // full-flow stroke to reach opaque coverage within a few dabs.
     private const float MaxFlowDose = 3.5f;
     private const double ReferenceSpacing = 0.25;
-    private readonly float[] falloff = new float[FalloffSteps + 1];
+    private readonly float[] falloff;
     private readonly int flatFalloffIndex;
     private List<Stamp>? strokeStamps;
     private StampTiles? stampTiles;
@@ -114,6 +112,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     /// <summary>Everything the stroke has touched so far, in bitmap coordinates.</summary>
     public SKRectI Touched { get; private set; } = SKRectI.Empty;
     internal Action<SKRectI>? TrackDamage { get; set; }
+    internal Action<SKRectI>? PrepareArea { get; set; }
 
     private readonly byte* selectionPixels;
     private readonly int selectionWidth, selectionHeight, selectionStride;
@@ -182,7 +181,10 @@ public sealed unsafe partial class BrushStroke : IDisposable
         if (material || dynamics || settings.TipRoundness < 1 && mode is (BrushMode.Paint or BrushMode.Erase))
             ellipse = new EllipseTip(settings, SKMatrix.Identity, 1);
         hardness = (float)Math.Clamp(settings.Hardness, 0, 1);
-        for (var i = 0; i <= FalloffSteps; i++)
+        if (settings.Sweeps && mode is BrushMode.Paint or BrushMode.Erase)
+            profile = RadialProfile.For(hardness);
+        falloff = profile == null ? new float[FalloffSteps + 1] : [];
+        for (var i = 0; i < falloff.Length; i++)
         {
             var distance = MathF.Sqrt(i / (float)FalloffSteps);
             var t = Math.Clamp((distance - hardness) / Math.Max(1e-3f, 1 - hardness), 0, 1);
@@ -205,6 +207,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         // Small dabs are cheaper to color in the per-segment path. Both
         // paths publish the combined damage once for the input event.
+        if (profile != null) return FinishDamage(SweepPath(points));
         var stamps = CanBatchStamps && fullRadius >= StrokeCoverage.TileSize
             ? strokeStamps ??= new List<Stamp>(StampsPerBatch) : null;
         var dirty = SKRectI.Empty;
@@ -219,6 +222,17 @@ public sealed unsafe partial class BrushStroke : IDisposable
         var point = sample.Position;
         var pressure = Math.Clamp(sample.Pressure, 0, 1);
         var dirty = SKRectI.Empty;
+        if (profile != null)
+        {
+            var before = radius;
+            dabPressure = pressure;
+            radius = RadiusFor(pressure);
+            var flow = DabFlow();
+            dirty = Sweep(last ?? point, point, last.HasValue ? before : radius, last.HasValue ? lastFlow : flow, flow);
+            lastFlow = flow;
+            last = point;
+            return dirty;
+        }
         if (last is not { } from)
         {
             lastPressure = pressure;
@@ -821,7 +835,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     internal static bool CoverageMatchesGpu(OpenClDevice backend)
     {
         using var source = Pixels.NewMask(181, 137);
-        var settings = new BrushSettings { Size = 116, Flow = .71, Hardness = .54 };
+        var settings = new BrushSettings { Size = 116, Flow = .71, Hardness = .54, StampMode = true };
         using var stroke = new BrushStroke(source, settings, BrushMode.Paint, SKColors.White);
         using var pixels = stroke.Working;
         var accelerated = new StrokeCoverage(source.Width, source.Height);

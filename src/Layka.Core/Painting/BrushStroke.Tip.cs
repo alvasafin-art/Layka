@@ -13,7 +13,7 @@ public sealed unsafe partial class BrushStroke
         using var sample = new BrushStroke(blank, settings with { Size = Math.Clamp(settings.Size, 1, side - 4) },
             BrushMode.Paint, ink ?? SKColors.White);
         var center = new SKPoint(side / 2f, side / 2f);
-        if (sample.material || sample.dynamics)
+        if (sample.profile != null || sample.material || sample.dynamics)
         {
             sample.AddPoint(center);
             return sample.Working;

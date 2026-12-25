@@ -15,7 +15,7 @@ public class BrushReplayTimingTests
         using var target = Pixels.NewColor(2048, 1536);
         var cases = new[] { 12, 150, 500 }.Select(size => new BrushPreset($"{size}px",
             BrushSettings.PaintDefaults with { Size = size, Flow = .42 }));
-        foreach (var (name, brush) in cases.Concat(BrushPresets.All.Where(p =>
+        foreach (var (name, brush, _) in cases.Concat(BrushPresets.All.Where(p =>
             p.Name is "Dry bristles" or "Gouache" or "Broken chalk" or "Speed ink")))
         {
             var times = new List<double>();

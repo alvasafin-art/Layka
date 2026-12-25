@@ -579,7 +579,7 @@ public sealed partial class CanvasView
 #else
                     pen: TabletInput.Read(point, pressDocument, e.Timestamp, TabletPressure),
 #endif
-                    backgroundFrames: true))
+                    backgroundFrames: true, streamSurface: true))
                 {
                     strokePointer = e.Pointer.Id;
                     sampleTime = e.Timestamp;
@@ -885,7 +885,7 @@ public sealed partial class CanvasView
             samples[i] = TabletInput.Read(point, position, timestamp, TabletPressure);
         }
         sampleTime = e.Timestamp;
-        session!.ContinueBrushSamples(samples);
+        session!.QueueBrushSamples(samples, action => Dispatcher.Post(action, Avalonia.Threading.DispatcherPriority.Render));
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

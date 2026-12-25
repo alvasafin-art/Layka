@@ -412,6 +412,8 @@ public sealed class Settings
         value.EnhancerApiCatalogs ??= [];
         if (value.BrushIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.BrushIndex = new();
         if (value.EraserIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.EraserIndex = new();
+        value.BrushIndex.UsePresetSize ??= [];
+        value.EraserIndex.UsePresetSize ??= [];
         value.EraserPresets ??= [];
         value.BrushPresets ??= [];
         value.RecentCanvasPresets ??= [];
