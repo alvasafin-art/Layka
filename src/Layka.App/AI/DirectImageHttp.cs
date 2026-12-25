@@ -59,6 +59,16 @@ internal static class DirectImageHttp
     internal static string RequireKey(string? key) => NormalizeKey(key)
         ?? throw new FormatException("Add the image API key in AI Settings → Image generation.");
 
+    internal static void Authorize(HttpRequestMessage request, string? key, bool gemini = false)
+    {
+        var value = NormalizeKey(key);
+        if (value == null && request.RequestUri?.IsLoopback == true) return;
+        var endpoint = request.RequestUri!;
+        if (ImageServiceAdapter.IsAzure(endpoint) && endpoint.Query.Length > 0) request.Headers.Add("api-key", RequireKey(value));
+        else if (gemini && !ImageServiceAdapter.IsVertex(endpoint)) request.Headers.Add("x-goog-api-key", RequireKey(value));
+        else request.Headers.Authorization = new("Bearer", RequireKey(value));
+    }
+
     internal static string WithChargeStatus(string message, bool reportedCost = false) => Locale.T(message) + " " +
         Locale.T(reportedCost ? "The provider reported a cost for this request." : "Layka could not verify whether the provider charged for this request.");
 

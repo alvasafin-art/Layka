@@ -10,7 +10,7 @@ internal sealed partial record DirectImageGenerator
     {
         get
         {
-            var endpoint = DirectImageApi.Parse(ApiAddress, ApiProvider).CredentialEndpoint;
+            var endpoint = Api.CredentialEndpoint;
             return Connection?.CatalogScope(endpoint) ?? endpoint.AbsoluteUri;
         }
     }
@@ -24,14 +24,8 @@ internal sealed partial record DirectImageGenerator
         {
             try
             {
-                var metadata = ImageApiCatalog.NormalizeEndpoints(Api, Model,
+                return ImageApiCatalog.ParametersFor(Api, Model,
                     ModelParameters.GetValueOrDefault(CatalogScope)?.GetValueOrDefault(Model));
-                var defaults = ImageApiProviders.Describe(Api, Model);
-                if (defaults == null) return metadata;
-                if (metadata != null)
-                    foreach (var (name, values) in metadata) defaults[name] = values;
-                foreach (var denied in defaults.GetValueOrDefault(ImageApiOptions.Unsupported) ?? []) defaults.Remove(denied);
-                return defaults;
             }
             catch (FormatException) { return null; }
         }
@@ -39,9 +33,12 @@ internal sealed partial record DirectImageGenerator
 
     internal string OptionsProfileId => Connection is { Legacy: false }
         ? $"direct-api-image:{CatalogScope}:{Model}" : Id == "direct-api-image"
-        ? $"{Id}:{ApiProvider}:{ApiAddress.Trim().TrimEnd('/')}:{Model}" : Id;
+        ? $"{Id}:{Connection?.OriginalFormat ?? ApiProvider}:{ApiAddress.Trim().TrimEnd('/')}:{Model}" : Id;
 
-    internal ImageApiOptions OptionsForTask => ImageApiOptions.ForTask(Api.Provider, Model, AdvertisedParameters, Task);
+    internal ImageApiOptions OptionsForTask => Contract(Task)?.Protocol == DirectImageProtocol.ImageChat
+        ? ImageApiOptions.ForChat(Api, Model, AdvertisedParameters)
+        : Api.LayoutFor(Model)?.Options(Task != AiTaskKind.GenerateImage, AdvertisedParameters)
+            ?? ImageApiOptions.ForTask(Api.Provider, Model, AdvertisedParameters, Task);
 
     partial void ResolveConnectionKey(Uri endpoint, ref string? credential, ref bool scoped)
     {
@@ -58,7 +55,7 @@ internal sealed partial record DirectImageGenerator
             var api = Api;
             var scope = CatalogScope;
             var advertised = AdvertisedParameters;
-            if (ConnectionKey(api.CredentialEndpoint) is not { Length: > 0 } key) return;
+            var key = api.RequestKey(ConnectionKey(api.CredentialEndpoint));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
             var details = await ImageApiCatalog.ReadDetailsAsync(api, Model, key, timeout.Token);
@@ -102,7 +99,12 @@ internal sealed partial record DirectImageGenerator
             ImageOperationModels.IsUtility(modelTask) && settings.ImageOperationApiModels.GetValueOrDefault(modelTask) == "" &&
             !settings.ImageOperationApiConnections.ContainsKey(modelTask))
             return generator;
-        return ImageApiConnection.For(settings, modelTask) is { } connection ? generator.OnConnection(connection) :
+        var connection = ImageApiConnection.For(settings, modelTask);
+        if (connection == null && !settings.ImageOperationApiConnections.ContainsKey(modelTask) &&
+            !ImageOperationModels.IsUtility(modelTask) && ImageApiConnection.For(settings, AiTaskKind.GenerateImage) is { } primary &&
+            primary.Address == generator.ApiAddress && primary.Provider == generator.ApiProvider)
+            connection = primary;
+        return connection != null ? generator.OnConnection(connection) :
             generator with { MissingConnection = settings.ImageOperationApiConnections.ContainsKey(modelTask) };
     }
 
@@ -115,12 +117,8 @@ internal sealed partial record DirectImageGenerator
     private static string DefaultApiModel(Settings settings, AiTaskKind task)
     {
         var editingModel = settings.ImageOperationApiModels.GetValueOrDefault(AiTaskKind.ImageEdit) ?? settings.ImageGenerationApiModel;
-        if (GeminiImageProfile.IsSpecialOperation(task) && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
-        {
-            if (editingModel is NanoBanana.Model3 or GeminiImageProfile.GatewayModel) return editingModel;
-            if (task == AiTaskKind.Upscale && From(settings).UsesGeminiProtocol && settings.ImageModelFamily != ImageModelFamily.Basic)
-                return NanoBanana.Model3;
-        }
+        if (GeminiImageProfile.IsSpecialOperation(task) && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi &&
+            editingModel is NanoBanana.Model3 or GeminiImageProfile.GatewayModel) return editingModel;
         return ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel;
     }
 }

@@ -101,7 +101,8 @@ public sealed partial class AiTaskService
                     initialState, initialLayer, linked, ReportCharge, example);
                 return false;
             }
-            if (generator.IsGeminiInteractions && generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
+            if (generator.IsGeminiInteractions && generator.IsNanoBanana3 && generator.Api.Host == GeminiImageProfile.Host &&
+                GeminiImageProfile.IsSpecialOperation(request.Task))
             {
                 nanoRoute = DirectCapabilityConnection(generator)
                     ?? throw new AiOperationUnavailableException(Locale.T("Add the image API key in AI Settings → Image generation."));
@@ -130,7 +131,7 @@ public sealed partial class AiTaskService
             StateChanged?.Invoke();
             var inputRequest = decompose || svg ? request with { Task = AiTaskKind.ImageEdit } : request;
             using var prepared = edit || utility || hasReferences || decompose || svg
-                ? await PrepareInputsAsync(target, inputRequest, generator.ReferenceLimit(request.Task), linked.Token, composite: svg || decompose) : null;
+                ? await PrepareInputsAsync(target, inputRequest, generator.ReferenceLimit(request.Task, expand ? request.ExpansionMode == AiExpansionMode.MaskedRegion : null), linked.Token, composite: svg || decompose) : null;
             if (expand && request.ExpansionMode == AiExpansionMode.MaskedRegion && SelectionMask.IsEmpty(prepared!.PreprocessedMask!))
                 throw new InvalidOperationException("No empty canvas in the target area. Extend Crop, expose transparent space, or choose Whole image.");
             var modelMask = expand && request.ExpansionMode == AiExpansionMode.MaskedRegion ? prepared!.PreprocessedMask
@@ -193,7 +194,7 @@ public sealed partial class AiTaskService
             }
             var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
                 ?? request.Settings.Values;
-            if (upscale && generator.IsGeminiInteractions &&
+            if (upscale && generator.IsGemini &&
                 NanoBanana.IsAutoResolution(generationSettings.GetValueOrDefault("apiQuality") as string))
                 generationSettings = new Dictionary<string, object?>(generationSettings)
                 {

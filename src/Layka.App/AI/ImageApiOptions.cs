@@ -25,7 +25,11 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
     {
         if (model.ValueKind != JsonValueKind.Object) return null;
         _ = model.TryGetProperty("supported_parameters", out var parameters) ||
-            model.TryGetProperty("supportedParameters", out parameters) || model.TryGetProperty("parameters", out parameters);
+            model.TryGetProperty("supportedParameters", out parameters);
+        if (parameters.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ||
+            parameters.ValueKind == JsonValueKind.Array && parameters.GetArrayLength() == 0 ||
+            parameters.ValueKind == JsonValueKind.Object && !parameters.EnumerateObject().Any())
+            if (model.TryGetProperty("parameters", out var schemaParameters)) parameters = schemaParameters;
         _ = model.TryGetProperty("parameter_schema", out var definition) || model.TryGetProperty("input_schema", out definition);
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var denied = new HashSet<string>(StringComparer.Ordinal);
@@ -52,6 +56,24 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
                 result[field.Name] = Strings(values);
             }
         }
+        // Catalogs may publish JSON Schema instead of supported_parameters.
+        // Unwrap only the actual input object. Nested fields need their own serializer.
+        foreach (var source in new[] { definition, parameters })
+        {
+            if (source.ValueKind != JsonValueKind.Object) continue;
+            var properties = source.TryGetProperty("properties", out var props) ? props : source;
+            if (properties.ValueKind != JsonValueKind.Object) continue;
+            foreach (var name in new[] { "size", "image_size", "resolution", "image_resolution", "aspect_ratio", "quality", "background", "output_format" })
+            {
+                if (denied.Contains(name) || result.GetValueOrDefault(name) is { Length: > 0 } ||
+                    !properties.TryGetProperty(name, out var spec) || spec.ValueKind != JsonValueKind.Object ||
+                    DirectImageCatalogMetadata.IsDenied(spec)) continue;
+                var choices = Strings(DirectImageCatalogMetadata.Values(spec));
+                if (choices.Length > 0) result[name] = choices;
+            }
+            if (!denied.Overlaps(["width", "height"]) && ImageFramePolicy.FromSchema(properties) is { } grid)
+                result[ImageFramePolicy.CatalogKey] = grid;
+        }
         var schema = ImageApiFields.Extract(definition).Concat(ImageApiFields.Extract(parameters)).Distinct().ToArray();
         if (schema.Length > 0)
         {
@@ -69,7 +91,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             foreach (var field in node.EnumerateObject())
             {
                 if (field.Name is "properties" or "parameters" or "generation_config") ReadDenials(field.Value, depth + 1);
-                if ((FieldNames.Contains(field.Name) || ImageApiFields.IsKnown(field.Name)) &&
+                if ((FieldNames.Contains(field.Name) || ImageApiFields.IsKnown(field.Name) || field.Name is "width" or "height") &&
                     (field.Value.ValueKind == JsonValueKind.False || field.Value.ValueKind == JsonValueKind.Object &&
                       field.Value.TryGetProperty("supported", out var flag) && flag.ValueKind == JsonValueKind.False))
                     denied.Add(field.Name);
@@ -86,7 +108,7 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         : [];
 
     internal static bool HasOptions(IReadOnlyDictionary<string, string[]>? advertised) =>
-        advertised != null && (advertised.Count == 0 || advertised.ContainsKey(ImageApiFields.Schema) ||
+        advertised != null && (advertised.Count == 0 || advertised.ContainsKey(ImageApiFields.Schema) || advertised.ContainsKey(ImageFramePolicy.CatalogKey) ||
             advertised.Keys.Any(field => FieldNames.Contains(field) || ImageApiFields.IsKnown(field)));
 
     internal static ImageApiOptions For(ImageApiProvider provider, string model, IReadOnlyDictionary<string, string[]>? advertised)
@@ -111,12 +133,26 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return new(new Dictionary<string, string[]>());
     }
 
+    internal static ImageApiOptions ForChat(DirectImageApi api, string model, IReadOnlyDictionary<string, string[]>? advertised)
+    {
+        var options = new Dictionary<string, string[]>();
+        if (DirectImageProtocols.IsBetterTokenNano(api, model) || api.Provider == ImageApiProvider.OpenRouter)
+        {
+            if (!DirectImageProtocols.Denied(advertised, "image_size"))
+                options["image_size"] = advertised?.GetValueOrDefault("image_size") is { Length: > 0 } sizes
+                    ? sizes : ["1K", "2K", "4K"];
+            if (!DirectImageProtocols.Denied(advertised, "aspect_ratio"))
+                options["aspect_ratio"] = advertised?.GetValueOrDefault("aspect_ratio") ?? [];
+        }
+        return new(options);
+    }
+
     internal static ImageApiOptions ForTask(ImageApiProvider provider, string model,
         IReadOnlyDictionary<string, string[]>? advertised, AiTaskKind task)
     {
         var options = For(provider, model, advertised);
         var endpoints = advertised?.GetValueOrDefault(ImageApiCatalog.EndpointTypes);
-        if (endpoints is { Length: > 0 } && endpoints.All(endpoint => endpoint is "image-chat" or "chat-completions" or "openai-chat"))
+        if (endpoints is { Length: > 0 } && endpoints.All(endpoint => DirectImageProtocols.Parse(endpoint) == DirectImageProtocol.ImageChat))
             return new(new Dictionary<string, string[]>());
         if (task is not (AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand) ||
             advertised?.GetValueOrDefault("mask_protocols")?.Contains("gemini") != true ||
@@ -132,6 +168,8 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         return new(scoped);
     }
 
+    internal ImageFramePolicy? Frame => ResolutionField == null && !fields.ContainsKey("aspect_ratio") &&
+        !IsDenied(fields, "width") && !IsDenied(fields, "height") ? ImageFramePolicy.FromCatalog(fields) : null;
     internal ImageApiField[] ProviderFields => ImageApiFields.Read(fields);
     internal string? ResolutionField => new[] { "image_size", "resolution", "image_resolution", "size" }.FirstOrDefault(fields.ContainsKey);
     internal string? ReasoningField => new[] { "thinking_level", "reasoning_effort" }.FirstOrDefault(fields.ContainsKey);
@@ -157,15 +195,15 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
             .FirstOrDefault();
     }
 
-    internal (int Width, int Height)? FixedSize(string? selected, int width, int height) =>
-        ResolutionField == "size" && ResolutionChoices.Length > 0 &&
-        ResolveResolution("size", selected, "", width, height) is { } size ? Dimensions(size, 'x') : null;
+    internal (int Width, int Height)? FixedSize(string? selected, int width, int height, bool preferAspect = false) =>
+        ResolutionField is { } field && field is "size" or "image_size" && ResolutionChoices.Length > 0 &&
+        ResolveResolution(field, selected, "", width, height, preferAspect) is { } size ? Dimensions(size, 'x') : null;
 
     private static (int Width, int Height)? Dimensions(string value, char separator)
     {
         var parts = value.Split(separator);
         return parts.Length == 2 && int.TryParse(parts[0], out var width) && int.TryParse(parts[1], out var height) &&
-            width is > 0 and <= 16384 && height is > 0 and <= 16384 ? (width, height) : null;
+            Layka.Model.DocumentLimits.FitsSurface(width, height) ? (width, height) : null;
     }
 
     internal IReadOnlyDictionary<string, string> Request(string model, int width, int height, IReadOnlyDictionary<string, object?>? settings)
@@ -200,12 +238,12 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
         }
     }
 
-    private string? ResolveResolution(string field, string? selected, string model, int width, int height)
+    private string? ResolveResolution(string field, string? selected, string model, int width, int height, bool preferAspect = false)
     {
         var choices = ResolutionChoices;
         if (selected != null && choices.Contains(selected)) return selected;
         if (width <= 0 || height <= 0) return null;
-        if (field == "size")
+        if (field == "size" || field == "image_size" && choices.Any(value => Dimensions(value, 'x') != null))
         {
             if (choices.Length == 0) return $"{width}x{height}";
             var sizes = choices.Select(value => (Value: value, Size: Dimensions(value, 'x')))
@@ -218,8 +256,9 @@ internal sealed class ImageApiOptions(IReadOnlyDictionary<string, string[]> fiel
                     return NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3, width, height, tiersForSize);
                 return Choices(field).Contains("auto") ? "auto" : null;
             }
-            return sizes.OrderBy(size => size.W < width || size.H < height)
+            return sizes.OrderBy(size => !preferAspect && (size.W < width || size.H < height))
                 .ThenBy(size => Math.Abs(Math.Log((double)size.W / size.H * height / width)))
+                .ThenBy(size => size.W < width || size.H < height)
                 .ThenBy(size => size.W >= width && size.H >= height ? (long)size.W * size.H : -(long)size.W * size.H)
                 .First().Value;
         }

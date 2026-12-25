@@ -512,6 +512,7 @@ Embed	Встроить
 Embed Linked Smart Object	Встроить связанный смарт-объект
 Embedded smart object content is missing.	Содержимое встроенного смарт-объекта отсутствует.
 Enable Lens Profile Corrections	Включить коррекцию профиля объектива
+Add LoRA	Добавить LoRA
 Enable LoRAs	Включить LoRA
 Enable this LoRA	Включить эту LoRA
 Engine "{0}" binds a task more than once.	Движок «{0}» назначает задачу более одного раза.

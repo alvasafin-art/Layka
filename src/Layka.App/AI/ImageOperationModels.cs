@@ -125,7 +125,7 @@ internal static class ImageOperationModels
                 ApiModel = draft.Connection?.Id == connection.Id ? draft.ApiModel : ""
             });
             bool ready;
-            try { ready = !string.IsNullOrWhiteSpace(generator.ConnectionKey(generator.Api.CredentialEndpoint)); }
+            try { var api = generator.Api; ready = api.HasAccess(generator.ConnectionKey(api.CredentialEndpoint)); }
             catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { ready = false; }
             if (!ready) continue;
@@ -146,42 +146,24 @@ internal static class ImageOperationModels
         if (remoteReady && remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
         if (api.ConnectionDisabled) yield break;
-        if (apiEnabled && api.Connection is null or { Legacy: true } && api.UsesGeminiProtocol && api.ModelFamily != ImageModelFamily.Basic)
-            apiModels = apiModels.Append((api.Api.SharedService?.NanoBanana3Id ?? NanoBanana.Model3, "Nano Banana 3"));
-        var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
-            .DistinctBy(item => item.Id).ToArray();
-        if (GeminiImageProfile.IsLayered(draft.Task))
-        {
-            if (apiEnabled)
-                foreach (var (id, label) in availableApiModels)
-                {
-                    var candidate = api with { ApiModel = id };
-                    if (candidate.Contract(draft.Task) != null) yield return DirectChoice(candidate, label, apiName);
-                }
-            yield break;
-        }
-        if (IsUtility(draft.Task))
+        // Legacy profiles could store a single model without a catalog. Modern profiles
+        // must not resurrect a model removed from the connection.
+        if (api.Connection is null or { Legacy: true }) apiModels = apiModels.Append((api.Model, ""));
+        var availableApiModels = apiModels.Where(item => item.Id.Length > 0).DistinctBy(item => item.Id);
+        if (IsUtility(draft.Task) && draft.Connection == null)
         {
             var legacy = api with { ApiModel = "" };
-            if (draft.Connection == null && legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
-            if (apiEnabled)
-                foreach (var (id, label) in availableApiModels)
-                {
-                    var candidate = api with { ApiModel = id };
-                    if (candidate.Contract(draft.Task) != null)
-                        yield return DirectChoice(candidate, label, apiName);
-                }
-            yield break;
+            if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
         }
         if (!apiEnabled) yield break;
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
             var configuredRoles = candidate.AdvertisedParameters?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
-            var legacyUtilityOnly = configuredRoles == null && candidate.Connection is null or { Legacy: true } &&
+            var legacyUtilityOnly = !IsUtility(draft.Task) && configuredRoles == null && candidate.Connection is null or { Legacy: true } &&
                 !candidate.IsNanoBanana3 && (cutouts?.Contains(id) == true || upscalers?.Contains(id) == true);
             if (candidate.Contract(draft.Task) == null || legacyUtilityOnly ||
-                draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
+                draft.Task is not (AiTaskKind.GenerateImage or AiTaskKind.GenerateSvg) && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);
         }

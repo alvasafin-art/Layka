@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Controls.Primitives;
 using Layka.App.Controls;
 using Avalonia.Styling;
+using Layka.AI;
 using Layka.App.AI;
 using static Layka.App.Dialogs.StudioSettingsLayout;
 
@@ -22,7 +23,7 @@ internal static class ImageApiModelPicker
         }
     }
 
-    internal static ImageApiCatalog.Model[] Recommend(IEnumerable<ImageApiCatalog.Model> models, ImageApiProvider provider,
+    internal static ImageApiCatalog.Model[] Recommend(IEnumerable<ImageApiCatalog.Model> models, DirectImageApi api,
         EngineCatalog engines)
     {
         var paid = engines.Profiles.Where(engine => engine.PaidApi && engine.ApiModel != null)
@@ -37,19 +38,21 @@ internal static class ImageApiModelPicker
             return 3;
         }
         var known = models.Where(model => model.ProducesImages == true)
-            .Select(model => (Model: model, Roles: ImageModelCapabilities.Confirmed(model.Parameters, provider)))
+            .Select(model => (Model: model, Roles: ImageModelCapabilities.Confirmed(api, model)))
             .Where(item => item.Roles != ImageModelRoles.None)
             .OrderBy(item => Rank(item.Model.Id)).ThenBy(item => item.Model.Id, StringComparer.Ordinal).ToArray();
-        return known.Where(item => item.Roles.HasFlag(ImageModelRoles.Generate)).Take(3)
+        return known.Where(item => item.Roles.HasFlag(ImageModelRoles.Generate))
+            .OrderByDescending(item => DirectImageProtocols.Resolve(api, item.Model.Id, AiTaskKind.GenerateImage, item.Model.Parameters) != null).Take(3)
             .Concat(known.Where(item => item.Roles.HasFlag(ImageModelRoles.Upscale)).Take(1))
             .Concat(known.Where(item => item.Roles.HasFlag(ImageModelRoles.Cutout)).Take(1))
             .Select(item => item.Model).DistinctBy(model => model.Id).ToArray();
     }
 
-    internal static async Task<IReadOnlyList<ImageApiCatalog.Model>?> Show(Window owner, ImageApiProvider provider,
+    internal static async Task<IReadOnlyList<ImageApiCatalog.Model>?> Show(Window owner, DirectImageApi api,
         string service, IEnumerable<ImageApiCatalog.Model> catalog, IReadOnlySet<string> configured)
     {
         var candidates = catalog.Where(model => !configured.Contains(model.Id) && model.ProducesImages != false &&
+                ImageModelCapabilities.Defaults(api, model.Id, model.Parameters, manual: false) != ImageModelRoles.None &&
                 model.Parameters?.ContainsKey(ImageApiCatalog.MissingFromCatalog) != true)
             .OrderByDescending(model => model.ProducesImages).ThenBy(model => model.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         var chosen = new HashSet<string>(StringComparer.Ordinal);
@@ -74,7 +77,7 @@ internal static class ImageApiModelPicker
             ItemTemplate = new FuncDataTemplate<ImageApiCatalog.Model>((model, _) =>
             {
                 if (model == null) return new TextBlock();
-                var roles = ImageModelCapabilities.Confirmed(model.Parameters, provider);
+                var roles = ImageModelCapabilities.Suggested(api, model);
 
                 var check = new EditorSwitch { Inline = true, IsHitTestVisible = false, Focusable = false,
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -89,7 +92,8 @@ internal static class ImageApiModelPicker
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
                 title.TextWrapping = TextWrapping.NoWrap;
                 var description = model.ProducesImages == null ? Locale.T("Image support unspecified") :
-                    roles == ImageModelRoles.None ? "" : RoleSummary(roles);
+                    roles == ImageModelRoles.None ? Locale.T("Operation unavailable for this model") : Capabilities(api, model.Id, model.Parameters, roles);
+                if (model.Inferred) description += Locale.Language == "ru" ? " (по ID модели)" : " (inferred from ID)";
                 var detail = Caption(string.Join("  ·  ", new[] { description, model.Name == model.Id ? "" : model.Id }
                     .Where(part => part.Length > 0)));
                 detail.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -153,7 +157,7 @@ internal static class ImageApiModelPicker
             var query = search.Text?.Trim() ?? "";
             var visible = candidates.Where(model =>
                 (model.Id.Contains(query, StringComparison.OrdinalIgnoreCase) || model.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) &&
-                (role == ImageModelRoles.None || ImageModelCapabilities.Supports(model.Parameters, provider, role) == true)).ToArray();
+                (role == ImageModelRoles.None || ImageModelCapabilities.Supports(api, model.Id, model.Parameters, role) == true)).ToArray();
             refreshing = true;
             list.ItemsSource = visible;
             list.SelectedItems!.Clear();
@@ -174,7 +178,7 @@ internal static class ImageApiModelPicker
         return await dialog.Ask(owner) ? candidates.Where(item => chosen.Contains(item.Id)).ToArray() : null;
     }
 
-    internal static Border SuggestedRow(string id, string name, ImageModelRoles roles, bool selected,
+    internal static Border SuggestedRow(string id, string name, string capabilities, bool selected,
         Button edit, Action<bool> change, bool restoreFocus, bool recommended = true)
     {
         var title = Heading(string.IsNullOrWhiteSpace(name) ? id : name, 14);
@@ -201,21 +205,66 @@ internal static class ImageApiModelPicker
         selector.IsCheckedChanged += (_, _) => change(selector.IsChecked == true);
         if (restoreFocus)
             Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (selector.IsEffectivelyVisible) selector.Focus(); });
-        var content = Columns("*,Auto,Auto", Ui.Column(6, identity, Caption(RoleSummary(roles))), edit, selector);
+        var content = Columns("*,Auto,Auto", Ui.Column(6, identity, Caption(capabilities)), edit, selector);
         content.ColumnSpacing = 18;
         return SettingsGroup(content, 16);
+    }
+
+    internal static string DiscoveryStatus(DirectImageApi api, ImageApiCatalog.Discovery result)
+    {
+        if (!result.FromCatalog)
+        {
+            var ru = Locale.Language == "ru";
+            if (result.Models.Length > 0) return ru ? "Примеры из документации. Можно указать другой ID. Ключ не проверялся."
+                : "Examples from documentation. You can enter another ID. The key has not been tested.";
+            return ru ? "Укажите ID модели вручную. Доступ не проверялся."
+                : "Enter the model ID manually. Access has not been tested.";
+        }
+        var count = result.Models.Count(model => model.ProducesImages == true &&
+            ImageModelCapabilities.Confirmed(api, model) != ImageModelRoles.None);
+        if (result.Models.Any(model => model.Inferred)) return Locale.Language == "ru"
+            ? "В каталоге также доступны модели с операциями, определёнными по ID. Доступ к генерации не проверялся."
+            : "The catalog also includes operations inferred from model IDs. Generation access has not been tested.";
+        return DiscoveryStatus(count);
     }
 
     internal static string DiscoveryStatus(int count)
     {
         if (count == 0) return Locale.Language == "ru" ? "Модели для изображений не подтверждены. Можно указать ID вручную."
             : "No confirmed image models. You can enter a model ID manually.";
-        if (Locale.Language != "ru") return count == 1 ? "Connected · 1 image model" : $"Connected · {count} image models";
+        if (Locale.Language != "ru") return (count == 1 ? "Catalog · 1 image model" : $"Catalog · {count} image models") +
+            ". Generation access has not been tested.";
         var noun = (count % 100, count % 10) switch
         {
             (>= 11 and <= 14, _) => "моделей", (_, 1) => "модель", (_, >= 2 and <= 4) => "модели", _ => "моделей"
         };
-        return $"Подключено · {count} {noun} для изображений";
+        return $"В каталоге {count} {noun} для изображений. Доступ к генерации не проверялся.";
+    }
+
+    internal static string Capabilities(DirectImageApi api, string id, Dictionary<string, string[]>? metadata, ImageModelRoles roles)
+    {
+        if (roles == ImageModelRoles.None) return RoleSummary(roles);
+        var fields = ImageApiCatalog.ParametersFor(api, id, metadata, includeRoles: false) ?? new(StringComparer.Ordinal);
+        fields[ImageApiCatalog.ConfiguredRoles] = ImageModelCapabilities.WriteRoles(roles);
+        var parts = new List<string>();
+        foreach (var (role, _, _) in ImageModelCapabilities.RoleFields)
+        {
+            if (!roles.HasFlag(role)) continue;
+            if (role == ImageModelRoles.Generate && DirectImageProtocols.Resolve(api, id, AiTaskKind.GenerateSvg, fields) != null)
+            {
+                if (DirectImageProtocols.Resolve(api, id, AiTaskKind.GenerateImage, fields) != null) parts.Add(RoleLabel(role));
+                parts.Add(fields.ContainsKey("reference_min") ? Locale.Language == "ru" ? "SVG из изображения" : "Image to SVG" : "SVG");
+                continue;
+            }
+            if (role == ImageModelRoles.Edit && DirectImageProtocols.Resolve(api, id, AiTaskKind.DecomposeImage, fields) != null)
+            {
+                if (DirectImageProtocols.Resolve(api, id, AiTaskKind.ImageEdit, fields) != null) parts.Add(RoleLabel(role));
+                parts.Add(Locale.Language == "ru" ? "Слои" : "Layers");
+                continue;
+            }
+            parts.Add(RoleLabel(role));
+        }
+        return string.Join(" · ", parts);
     }
 
     internal static string RoleSummary(ImageModelRoles roles)

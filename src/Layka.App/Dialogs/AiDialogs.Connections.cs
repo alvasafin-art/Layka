@@ -308,7 +308,7 @@ public static partial class AiDialogs
     {
         private ImageGenerationRoute route;
         private ImageApiProvider apiProvider;
-        private ImageModelFamily modelFamily;
+        private ImageApiProtocol protocolPreference;
         private readonly TextBox path, url, key, displayName, codexName;
         private readonly TextBox comfyServer;
         private string codexLanguageModel, codexReasoningEffort;
@@ -328,7 +328,7 @@ public static partial class AiDialogs
 
         private ImageApiConnection ConnectionDraft() => activeConnection.WithEndpoint(url.Text?.Trim() ?? "", apiProvider) with
         {
-            Name = displayName.Text?.Trim() ?? "", ModelFamily = modelFamily
+            Name = displayName.Text?.Trim() ?? "", Protocol = protocolPreference
         };
 
         private void RememberConnection()
@@ -360,7 +360,7 @@ public static partial class AiDialogs
 
         private void StageKey()
         {
-            var value = key.Text?.Trim();
+            var value = DirectImageHttp.NormalizeKey(key.Text);
             if (!forgetKey && string.IsNullOrEmpty(value)) return;
             var connection = ConnectionDraft();
             var target = connection.KeyTarget(connection.Api.CredentialEndpoint);
@@ -488,7 +488,7 @@ public static partial class AiDialogs
             try
             {
                 var connection = generator.Connection ?? ConnectionDraft();
-                return connection.Enabled && !string.IsNullOrWhiteSpace(DraftKey(connection, connection.Api.CredentialEndpoint));
+                return connection.Enabled && connection.Api.HasAccess(DraftKey(connection, connection.Api.CredentialEndpoint));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception)
             { return false; }
@@ -527,12 +527,13 @@ public static partial class AiDialogs
                     operationConnections.TryAdd(task, configured.Id);
             route = routes[AiTaskKind.GenerateImage];
             apiProvider = activeConnection.Provider;
-            modelFamily = activeConnection.ModelFamily;
+            protocolPreference = activeConnection.Protocol;
             var codex = new CodexConnectionFields(settings.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: firstRun);
             path = codex.Path;
             path.Name = "ImageCodexExecutable";
             url = new TextBox { Text = activeConnection.Address, Name = "ImageGenerationApiUrl", PlaceholderText = "https://api.example.com/v1" };
-            var model = new TextBox { Text = settings.ImageGenerationApiModel };
+            var model = new TextBox { Text = activeConnection.Id == ImageApiConnection.For(settings, AiTaskKind.GenerateImage)?.Id ||
+                activeConnection.Legacy ? settings.ImageGenerationApiModel : "" };
             displayName = new TextBox { Text = activeConnection.Name, PlaceholderText = Locale.T("Direct image API") };
             codexName = new TextBox { Text = settings.ImageCodexDisplayName, PlaceholderText = DirectImageGenerator.CodexImageName };
             codexLanguageModel = settings.ImageCodexLanguageModel?.Trim() ?? "";
@@ -540,7 +541,7 @@ public static partial class AiDialogs
             key = new TextBox { Name = "ImageApiKey", PasswordChar = '●', PlaceholderText = Locale.T("Enter a new key to save or replace it") };
             catalog = new ConnectionModelCatalog(settings.ImageApiCatalogs, url, key, model, () =>
             {
-                var api = DirectImageApi.Parse(url.Text ?? "", apiProvider);
+                var api = ConnectionDraft().Api;
                 return (api.CredentialEndpoint, api.CatalogEndpoint);
             }, endpoint => DraftKey(ConnectionDraft(), endpoint),
                 lifetime, images: true, compactSetup: firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
@@ -567,47 +568,25 @@ public static partial class AiDialogs
             codexName.TextChanged += (_, _) => RouteChanged?.Invoke();
             displayName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
-            var protocol = new TextBox { IsReadOnly = true, PlaceholderText = Locale.Language == "ru" ? "По адресу API" : "Based on API URL" };
             var routeHint = Ui.Label("", Palette.Secondary);
-            routeHint.Name = "BetterTokenRoute";
+            routeHint.Name = "ImageProtocolHint";
             routeHint.TextWrapping = TextWrapping.Wrap;
             Action refreshServiceChoice = () => { };
-            var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>(), apiProvider, value => Locale.T(value switch
+            Action refreshKeyState = () => { };
+            var protocols = new ImageProtocolPicker("ImageApiProtocol");
+            var connectionProfile = StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Протокол" : "Protocol",
+                StudioSettingsLayout.SetupInput(protocols.Control));
+            protocols.Changed += selected =>
             {
-                ImageApiProvider.Gemini => "Google Gemini", ImageApiProvider.OpenRouter => "OpenRouter",
-                ImageApiProvider.OpenAiImages => "OpenAI-compatible", ImageApiProvider.Polza => "Polza AI", _ => "Auto"
-            }), selected =>
-            {
-                var previousAddress = ProviderAddress(apiProvider);
-                apiProvider = selected;
-                if (switchingConnection) return;
+                apiProvider = ImageApiProviders.ForProtocol(url.Text, apiProvider, selected);
+                protocolPreference = selected;
                 PreventKeyTransfer();
-                refreshServiceChoice();
-                var suggested = ProviderAddress(selected);
-                if (suggested != null && (string.IsNullOrWhiteSpace(url.Text) || url.Text.TrimEnd('/') == previousAddress) &&
-                    url.Text != suggested)
-                {
-                    key.Text = "";
-                    url.Text = suggested;
-                }
                 catalog.SelectEndpoint();
-                RefreshFamily();
+                refreshServiceChoice();
                 RefreshProtocol();
-            }, double.NaN);
-            providerPicker.Name = "ImageApiProvider";
-            var familyPicker = Ui.Combo(Enum.GetValues<ImageModelFamily>(), modelFamily, value => Locale.T(value switch
-            {
-                ImageModelFamily.NanoBanana3 => "Nano Banana 3", ImageModelFamily.Basic => "Basic profile", _ => "Auto"
-            }), selected =>
-            {
-                modelFamily = selected;
-                RefreshFamily();
-                RefreshProtocol();
-            }, double.NaN);
-            familyPicker.Name = "ImageApiModelFamily";
-            var connectionProfile = StudioSettingsLayout.SetupColumns(
-                StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Предпочитаемый формат" : "Preferred format", StudioSettingsLayout.SetupInput(providerPicker)),
-                StudioSettingsLayout.SetupField("Model family", StudioSettingsLayout.SetupInput(familyPicker)));
+                refreshKeyState();
+                RouteChanged?.Invoke();
+            };
             var profilePicker = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var single = StudioSettingsLayout.Heading("Image operations", 17);
             single.VerticalAlignment = VerticalAlignment.Center;
@@ -628,20 +607,17 @@ public static partial class AiDialogs
                 }
                 editingScope = scope;
             }
-            Action refreshKeyState = () => { };
             void ShowProfile(ImageApiConnection connection)
             {
                 switchingConnection = true;
                 activeConnection = connection;
                 apiProvider = connection.Provider;
-                modelFamily = connection.ModelFamily;
+                protocolPreference = connection.Protocol;
                 key.Text = "";
                 forgetKey = false;
                 enabledToggle.IsChecked = connection.Enabled;
                 displayName.Text = connection.Name;
                 url.Text = connection.Address;
-                providerPicker.SelectedIndex = (int)connection.Provider;
-                familyPicker.SelectedIndex = (int)connection.ModelFamily;
                 PreventKeyTransfer();
                 switchingConnection = false;
                 catalog.SelectEndpoint();
@@ -655,7 +631,8 @@ public static partial class AiDialogs
                 try { StageKey(); RememberConnection(); return true; }
                 catch (FormatException error)
                 {
-                    protocol.Text = Locale.Message(error.Message);
+                    routeHint.Text = Locale.Message(error.Message);
+                    routeHint.IsVisible = true;
                     return false;
                 }
             }
@@ -702,11 +679,14 @@ public static partial class AiDialogs
             RenderProfiles();
             url.PropertyChanged += (_, e) =>
             {
-                if (e.Property != TextBox.TextProperty) return;
+                if (e.Property != TextBox.TextProperty || switchingConnection) return;
+                (apiProvider, protocolPreference) = ImageApiProviders.ForAddressEdit(
+                    e.OldValue as string, url.Text, apiProvider, protocolPreference);
+                RefreshProtocol();
                 PreventKeyTransfer();
                 catalog.SelectEndpoint();
             };
-            var presets = AiSetupWizard.ProviderChoices;
+            var presets = ImageProtocolPicker.Services;
             var addressField = StudioSettingsLayout.SetupField(firstRun ? "Base URL" : "API base URL", StudioSettingsLayout.SetupInput(url));
             var editAddress = StudioSettingsLayout.SetupLink("Change API URL", () =>
             {
@@ -714,19 +694,15 @@ public static partial class AiDialogs
                 url.Focus();
             });
             editAddress.Click += (_, _) => editAddress.IsVisible = false;
-            var servicePicker = new ComboBox { Name = "ImageConnectionService", ItemsSource = presets.Select(item => item.Item1).ToArray() };
+            var servicePicker = new ComboBox { Name = "ImageConnectionService", ItemsSource = presets.Select(item => item.Name).ToArray() };
             bool syncingService = false;
             refreshServiceChoice = () =>
             {
-                var service = ImageApiProviders.ServiceAt(url.Text, apiProvider);
-                var known = Array.FindIndex(presets, item => item.Url == service?.Address);
+                var index = ImageProtocolPicker.ServiceIndex(presets, url.Text, apiProvider);
                 syncingService = true;
-                servicePicker.SelectedIndex = known >= 0 ? known : apiProvider switch
-                {
-                    ImageApiProvider.OpenAiImages => 0, ImageApiProvider.Gemini => 1, _ => 2
-                };
+                servicePicker.SelectedIndex = index;
                 syncingService = false;
-                addressField.IsVisible = firstRun || known < 0;
+                addressField.IsVisible = firstRun || presets[index].Url.Length == 0;
                 editAddress.IsVisible = !addressField.IsVisible;
             };
             refreshServiceChoice();
@@ -737,13 +713,14 @@ public static partial class AiDialogs
                 key.Text = "";
                 forgetKey = false;
                 switchingConnection = true;
-                providerPicker.SelectedIndex = (int)preset.Item3;
-                displayName.Text = preset.Item2.Length > 0 ? preset.Item1 : "";
-                url.Text = preset.Item2;
+                apiProvider = preset.Provider;
+                protocolPreference = ImageApiProtocol.Automatic;
+                displayName.Text = preset.Url.Length > 0 ? preset.Name : "";
+                url.Text = preset.Url;
                 PreventKeyTransfer();
                 switchingConnection = false;
                 catalog.SelectEndpoint();
-                addressField.IsVisible = preset.Item2.Length == 0;
+                addressField.IsVisible = preset.Url.Length == 0;
                 editAddress.IsVisible = !addressField.IsVisible;
                 RefreshProtocol();
                 refreshKeyState();
@@ -758,8 +735,8 @@ public static partial class AiDialogs
             var advanced = StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Дополнительно" : "Advanced",
                 firstRun ? new Border() : Ui.Column(18, StudioSettingsLayout.SetupColumns(
                     StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
-                    StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
-                    editAddress, connectionProfile, routeHint, enabledToggle,
+                    connectionProfile),
+                    editAddress, routeHint, enabledToggle,
                     new WrapPanel { ItemSpacing = 14, LineSpacing = 10, Children = { forget, remove } }), out var advancedToggle);
             advancedToggle.Name = "ImageApiAdvanced";
             var serviceField = StudioSettingsLayout.SetupField("Service", StudioSettingsLayout.SetupInput(servicePicker));
@@ -777,9 +754,18 @@ public static partial class AiDialogs
             void UpdateKeyState()
             {
                 if (firstRun || switchingConnection) return;
-                var saved = string.IsNullOrEmpty(key.Text) && !forgetKey && HasApiCredential(Draft());
+                var saved = false;
+                var local = false;
+                try
+                {
+                    var connection = ConnectionDraft();
+                    local = connection.Api.KeyOptional;
+                    saved = string.IsNullOrEmpty(key.Text) && !forgetKey &&
+                        !string.IsNullOrWhiteSpace(DraftKey(connection, connection.Api.CredentialEndpoint));
+                }
+                catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
                 keyLabel.Text = !activeConnection.Enabled ? (Locale.Language == "ru" ? "Ключ API · подключение отключено" : "API key · connection disabled")
-                    : saved ? (Locale.Language == "ru" ? "Ключ API · задан" : "API key · set") : Locale.T("API key");
+                    : saved ? (Locale.Language == "ru" ? "Ключ API · задан" : "API key · set") : local ? (Locale.Language == "ru" ? "Ключ API · необязательно" : "API key · optional") : Locale.T("API key");
                 key.PlaceholderText = saved ? (Locale.Language == "ru" ? "Вставьте новый ключ для замены" : "Paste a new key to replace it")
                     : Locale.Language == "ru" ? "Вставьте ключ" : "Paste your key";
                 forget.IsVisible = saved || !string.IsNullOrEmpty(key.Text);
@@ -797,35 +783,28 @@ public static partial class AiDialogs
             enabledToggle.IsCheckedChanged += (_, _) => UpdateKeyState();
             UpdateKeyState();
 
-            void RefreshFamily()
-            {
-                if (!switchingConnection && modelFamily == ImageModelFamily.NanoBanana3 && NanoBananaModelForConnection() is { } familyModel)
-                {
-                    catalog.AddKnownModel(familyModel, "Nano Banana 3");
-                }
-                RouteChanged?.Invoke();
-            }
-
             void RefreshProtocol()
             {
+                connectionProfile.IsVisible = protocols.Refresh(url.Text, apiProvider, protocolPreference);
                 routeHint.IsVisible = false;
                 try
                 {
-                    var endpoint = DirectImageApi.Parse(url.Text ?? "", apiProvider);
-                    protocol.Text = endpoint.Protocol;
-                    if (!DirectImageProtocols.IsBetterToken(endpoint)) return;
+                    var api = ConnectionDraft().Api;
                     var ru = Locale.Language == "ru";
-                    routeHint.Text = modelFamily == ImageModelFamily.Basic
-                        ? ru ? "Для SVG и разделения на слои выберите «Авто» или Nano Banana 3 вместо базового профиля."
-                             : "Choose Auto or Nano Banana 3 to enable SVG and layer separation."
-                        : endpoint.RequiredProtocol != null
-                            ? ru ? "Nano Banana 3 использует Gemini для всех запросов, включая SVG и разделение на слои."
-                                 : "Nano Banana 3 uses Gemini for all requests, including SVG and layer separation."
-                            : ru ? "Для SVG и разделения на слои Nano Banana 3 автоматически использует Gemini, даже если выбран формат OpenAI."
-                                 : "Nano Banana 3 automatically uses Gemini for SVG and layer separation, even when OpenAI is preferred.";
-                    routeHint.IsVisible = true;
+                    if (api.SharedService != null && api.RequiredProtocol == null)
+                        routeHint.Text = ru ? "Для Nano Banana 3 протокол выбирается по операции. Для SVG и слоёв используется Gemini."
+                            : "Nano Banana 3 uses the protocol for each operation, including Gemini for SVG and layers.";
+                    else if (api.Service == null && api.RequiredProtocol == null && apiProvider == ImageApiProvider.Automatic && !api.UsesExamples)
+                        routeHint.Text = ru ? $"Совместимость с {api.Protocol} не подтверждена. При необходимости выберите протокол вручную."
+                            : $"{api.Protocol} compatibility is unverified. You can choose the protocol manually.";
+                    else if (api.RequiredProtocol != null || apiProvider != ImageApiProvider.Automatic)
+                        routeHint.Text = api.Protocol;
+                    else
+                        routeHint.Text = ru ? $"По умолчанию — {api.Protocol}. Возможности уточняются по каталогу модели."
+                            : $"Default — {api.Protocol}. The model catalog determines supported operations.";
+                    routeHint.IsVisible = !connectionProfile.IsVisible || api.RequiredProtocol == null;
                 }
-                catch (FormatException) { protocol.Text = ""; }
+                catch (FormatException) { }
             }
             var serverAddress = new TextBox { Text = server.Text, Name = "ImageComfyServer" };
             serverAddress.PropertyChanged += (_, args) =>
@@ -986,8 +965,8 @@ public static partial class AiDialogs
                     return await DiscoverImageModels(token);
                 if (route == ImageGenerationRoute.RemoteCodex)
                     return await DiscoverRemoteImageModels(token);
-                var count = await catalog.FetchAsync(token, import: false);
-                return count > 0 ? "Connected" : "The API reported no models.";
+                await catalog.FetchAsync(token, import: false);
+                return catalog.CheckMessage;
             }, "", buttonText: "Check connection", alignRight: true);
             CliCheck = new ConnectionCheck(lifetime, DiscoverImageModels, "", automatic: true);
             CliCheck.Changed += () => { if (!CliCheck.Passed) PresentModels([]); };
@@ -1045,7 +1024,7 @@ public static partial class AiDialogs
                 catalog.CheckChanged += RefreshIndicator;
             }
             foreach (var input in new[] { model, url, key, path }) input.TextChanged += (_, _) => Refresh();
-            url.TextChanged += (_, _) => RefreshFamily();
+            url.TextChanged += (_, _) => RouteChanged?.Invoke();
             var checkedServer = server.Text?.Trim();
             server.TextChanged += (_, _) =>
             {
@@ -1057,48 +1036,17 @@ public static partial class AiDialogs
             };
             forget.Click += (_, _) => Refresh();
             View.AttachedToVisualTree += (_, _) => Refresh();
-            RefreshFamily();
             Refresh();
         }
 
-        private string DefaultApiModel()
-        {
-            var known = NanoBananaModelForConnection();
-            if (known != null && (modelFamily == ImageModelFamily.NanoBanana3 ||
-                known == NanoBanana.Model3 && catalog.Models.Any(item => item.Id == known)))
-                return known;
-            return catalog.LegacySelection is { Length: > 0 } model ? model : catalog.Models.FirstOrDefault().Id ?? "";
-        }
-
-        private string? NanoBananaModelForConnection()
-        {
-            try
-            {
-                var api = DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider);
-                return ImageApiProviders.Match(api.CatalogEndpoint)?.NanoBanana3Id ?? api.Provider switch
-                {
-                    ImageApiProvider.Gemini => NanoBanana.Model3,
-                    ImageApiProvider.OpenRouter or ImageApiProvider.Polza => GeminiImageProfile.GatewayModel,
-                    _ => null
-                };
-            }
-            catch (FormatException) { return null; }
-        }
-
-        private static string? ProviderAddress(ImageApiProvider provider) => provider switch
-        {
-            ImageApiProvider.Gemini => "https://" + GeminiImageProfile.Host + "/v1beta",
-            ImageApiProvider.OpenRouter => "https://openrouter.ai/api/v1",
-            ImageApiProvider.OpenAiImages => "https://api.openai.com/v1",
-            ImageApiProvider.Polza => "https://polza.ai/api/v1",
-            _ => null
-        };
+        private string DefaultApiModel() => catalog.LegacySelection is { Length: > 0 } model
+            ? model : catalog.Models.FirstOrDefault().Id ?? "";
 
         private DirectImageGenerator Draft() => new(route, path.Text?.Trim() ?? "", url.Text?.Trim() ?? "", DefaultApiModel())
         { CodexDisplayName = codexName.Text?.Trim() ?? "", CodexLanguageModel = codexLanguageModel,
             CodexReasoningEffort = codexReasoningEffort, ComfyServer = comfyServer.Text?.Trim() ?? "",
             RemoteLanguageModel = remoteLanguageModel, RemoteReasoningEffort = remoteReasoningEffort,
-            ApiProvider = apiProvider, ModelFamily = modelFamily, ModelParameters = catalog.DraftParameters(), Connection = ConnectionDraft() };
+            ApiProvider = apiProvider, ModelFamily = activeConnection.ModelFamily, ModelParameters = catalog.DraftParameters(), Connection = ConnectionDraft() };
 
         internal void Validate(out Control field, Dictionary<string, string?> changes)
         {
@@ -1115,11 +1063,16 @@ public static partial class AiDialogs
             var draft = Draft();
             settings.ImageOperationRoutes = new(routes);
             settings.ImageGenerationCodexPath = draft.CodexPath;
-            settings.ImageGenerationApiUrl = draft.ApiAddress;
-            settings.ImageGenerationApiModel = draft.ApiModel;
-            settings.ImageApiProvider = draft.ApiProvider;
-            settings.ImageModelFamily = draft.ModelFamily;
-            settings.ImageApiDisplayName = displayName.Text?.Trim() ?? "";
+            // Opening a different profile for inspection must not replace the default connection.
+            var assigned = operationConnections.GetValueOrDefault(AiTaskKind.GenerateImage);
+            var primary = connections.FirstOrDefault(item => item.Id == assigned) ?? draft.Connection!;
+            settings.ImageGenerationApiUrl = primary.Address;
+            settings.ImageGenerationApiModel = primary.Id == activeConnection.Id ? draft.ApiModel : settings.ImageGenerationApiModel;
+            if (assigned == primary.Id && modelOverrides.TryGetValue(AiTaskKind.GenerateImage, out var savedModel))
+                settings.ImageGenerationApiModel = savedModel;
+            settings.ImageApiProvider = primary.Provider;
+            settings.ImageModelFamily = primary.ModelFamily;
+            settings.ImageApiDisplayName = primary.Name;
             settings.ImageCodexDisplayName = draft.CodexDisplayName;
             settings.ImageCodexLanguageModel = draft.CodexLanguageModel;
             settings.ImageCodexReasoningEffort = draft.CodexReasoningEffort;

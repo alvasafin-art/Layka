@@ -18,20 +18,20 @@ internal sealed partial class DirectImageApi
     {
         var edit = files is { Images.Count: > 0 };
         var svg = task == AiTaskKind.GenerateSvg;
-        if (contract.Protocol != DirectImageProtocol.Images || !(svg ? contract.Svg : contract.Layers) ||
+        if (contract.Protocol is not (DirectImageProtocol.Images or DirectImageProtocol.OpenRouterImages) || !(svg ? contract.Svg : contract.Layers) ||
             !(edit ? contract.Edit : contract.Generate))
             throw new AiOperationUnavailableException("The image endpoint cannot perform this operation with these inputs.");
         if (svg)
             prompt = "Return one self-contained editable SVG with named groups, vector paths and live text. " +
                 "Use embedded images only for photographic content. " + prompt;
-        var endpoint = new Uri(baseAddress.AbsoluteUri.TrimEnd('/') + (edit ? EditPath : GenerationPath));
+        var endpoint = RequestEndpoint(contract.Protocol, edit);
         using var deadline = DirectImageHttp.StartDeadline(token);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new MeasuredHttpContent(CreateBody(model, prompt, width, height, files, settings,
                 advertised, protocol: contract.Protocol, operation: task), progress, "Waiting for image provider…", singleUpload: true)
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DirectImageHttp.RequireKey(key));
+        DirectImageHttp.Authorize(request, key);
         var output = new ImageGenerationResult();
         try
         {

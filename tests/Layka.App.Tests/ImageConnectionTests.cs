@@ -376,7 +376,8 @@ public sealed partial class ImageConnectionTests
             var requests = new[] { await Reply(), await Reply() };
             Assert.Contains("GET /text/v1/models HTTP/1.1", requests);
             Assert.Contains("GET /image/v1/models HTTP/1.1", requests);
-            await WaitFor(() => Lights().Count(light => ReferenceEquals(light.Background, Palette.SettingsSuccessText)) >= 3);
+            await WaitFor(() => dialog.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+                label.Text == ImageApiModelPicker.DiscoveryStatus(1)));
             var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
             pages.SelectedIndex = 2;
             Dispatcher.UIThread.RunJobs();
@@ -391,8 +392,8 @@ public sealed partial class ImageConnectionTests
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label =>
                 label.IsEffectivelyVisible && label.Text == Locale.T("Selected model"));
             Expand("ImageApiAdvanced");
-            var protocols = Fields(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format")
-                .Concat(Fields(Locale.Language == "ru" ? "Формат API для текста" : "Text API format")).ToArray();
+            var protocols = new Control[] { Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
+                box => box.Name == "ImageApiProtocol"), Assert.Single(Fields(Locale.Language == "ru" ? "Формат API для текста" : "Text API format")) };
             var modelIds = Fields("Model ID");
             var modelNames = Fields("Display name").Where(box => string.IsNullOrEmpty(box.PlaceholderText)).ToArray();
             var keys = Fields("API key");

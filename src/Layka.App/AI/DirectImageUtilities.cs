@@ -72,11 +72,10 @@ internal static class DirectImageUtilities
         else if (connection.UsesConfiguredUpscaler)
         {
             var api = connection.Api;
-            var key = connection.ConnectionKey(api.CredentialEndpoint)
-                ?? throw new InvalidOperationException("Add the image API key in Connections.");
+            var key = api.RequestKey(connection.ConnectionKey(api.CredentialEndpoint));
             var contract = connection.Contract(AiTaskKind.Upscale)
                 ?? throw new AiOperationUnavailableException("This image API model does not offer upscaling.");
-            if (contract.Protocol == DirectImageProtocol.GeminiInteractions)
+            if (contract.IsGemini)
             {
                 var geminiSettings = new Dictionary<string, object?>(settings ?? new Dictionary<string, object?>())
                     { ["apiQuality"] = factor == 4 ? "4K" : "2K" };
