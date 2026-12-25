@@ -10,7 +10,19 @@ public sealed partial class EditorSession
     private BrushStroke? stroke;
     private SKBitmap? checkedBrushTarget;
     private LayerPixelStorage.PreparedStroke? preparedBrushCopy;
+    private LayerPixelStorage.PreparedStroke? installingBrushCopy;
     private static int warmedBrushInput;
+
+    // The original stays installed until every inherited tile is initialized.
+    // The first frame can already consume fully initialized local patches.
+    private void InstallBrushCopy()
+    {
+        if (installingBrushCopy is not { } copy) return;
+        copy.Completion.GetAwaiter().GetResult();
+        installingBrushCopy = null;
+        stroke!.PrepareArea = null;
+        SetTarget(strokeLayer!, copy.Bitmap, constrainChannels: false);
+    }
 
     /// <summary>Compiles the first-dab path off the input thread when a canvas is opened.</summary>
     public static void WarmBrushInputInBackground()
@@ -38,11 +50,29 @@ public sealed partial class EditorSession
         var sample = NewCanvas(384, 384);
         try
         {
-            foreach (var hardness in new[] { .5, 1d })
+            using var target = Pixels.NewColor(384, 384);
+            // Touch both constant and pressure-modulated integrators while
+            // idle. A pen should not have to compile its own kernel mid-stroke.
+            foreach (var brush in new[]
             {
-                sample.Brush = new BrushSettings { Size = 420, Hardness = hardness, Flow = .65, Opacity = .82 };
-                if (!sample.BeginStroke(new SKPoint(192, 192), out _, mode: BrushMode.Paint)) continue;
+                BrushSettings.PaintDefaults with { Size = 320, Hardness = 0 },
+                BrushSettings.PaintDefaults with { Size = 320, Hardness = 1 },
+                BrushSettings.PaintDefaults with { Size = 320, Hardness = .5, PressureFlow = true }
+            })
+            {
+                sample.Brush = brush;
+                if (!sample.BeginStroke(new SKPoint(192, 192), out _, mode: BrushMode.Paint, backgroundFrames: true)) continue;
                 var working = sample.stroke!.Working;
+                sample.ContinueStroke(new(205, 193));
+                sample.ContinueBrushSamples([new(new(211, 194), brush.PressureFlow ? .7f : 1),
+                    new(new(216, 197), brush.PressureFlow ? .9f : 1)]);
+                using (var frame = sample.CaptureCanvasRenderFrame(Layka.Rendering.RenderView.Identity, [target.Info.Rect], sample.Document.Profile))
+                    frame?.CopyNativeViewport(target);
+                using (var frame = sample.CaptureCanvasRenderFrame())
+                {
+                    frame?.Prepare();
+                    frame?.Snapshot.RenderViewportRegion(target, target.Info.Rect, Layka.Rendering.RenderView.Identity, target.Info.Rect);
+                }
                 sample.CancelStroke();
                 working.Dispose();
             }
@@ -163,7 +193,7 @@ public sealed partial class EditorSession
     /// <summary>Starts painting at a document point. Returns false (with a reason) when the active layer can't be painted.</summary>
     /// <param name="mode">The brush to use; the current tool's when left out.</param>
     public bool BeginStroke(SKPoint point, out string? problem, bool lineFromLast = false, BrushMode? mode = null, float pressure = 1,
-        bool backgroundFrames = false, BrushSample? pen = null, uint? seed = null)
+        bool backgroundFrames = false, BrushSample? pen = null, uint? seed = null, bool streamSurface = false)
     {
         problem = null;
         if (PixelEditLayer is not { } layer) { problem = "Select a layer to paint on."; return false; }
@@ -244,17 +274,10 @@ public sealed partial class EditorSession
 #if CANVAS_PERFORMANCE
         var snapshotting = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var prepared = TakePreparedStroke(target);
-        var earlyDab = prepared != null && !prepared.Completion.IsCompleted && !lineFromLast &&
-            mode is BrushMode.Paint or BrushMode.Erase && Brush.TipRoundness == 1 && Brush.Tip == null && Brush.Grain == null && Brush.Secondary == null &&
-            Brush.Pickup == 0 && Brush.Dilution == 0 && Brush.Depletion == 0 &&
-            Brush.TiltSize == 0 && Brush.Scatter == 0 && Brush.Orientation == BrushOrientation.Fixed && Brush.RotationJitter == 0;
-        var firstPoint = strokeToLayer.MapPoint(point);
-        if (earlyDab)
-        {
-            var radius = (float)Math.Max(1, Brush.Size / (2 * Math.Max(scale, 1e-6))) + 4;
-            prepared!.Ensure(Geometry.RoundOut(new SKRect(firstPoint.X - radius, firstPoint.Y - radius, firstPoint.X + radius, firstPoint.Y + radius)));
-        }
+        var canStream = streamSurface && backgroundFrames && !lineFromLast && !IsEditingChannel && !IsEditingMask &&
+            mode is BrushMode.Paint or BrushMode.Erase && Brush.Sweeps;
+        var prepared = TakePreparedStroke(target) ?? (canStream ? LayerPixelStorage.PrepareStroke(target) : null);
+        if (canStream && prepared is { Completion.IsCompleted: false }) installingBrushCopy = prepared;
         else prepared?.Completion.GetAwaiter().GetResult();
         stroke = new BrushStroke(target, Brush, mode.Value, color, scale, prepared?.Bitmap ?? LayerPixelStorage.CopyForStroke(target))
         {
@@ -281,9 +304,8 @@ public sealed partial class EditorSession
         strokeInput = new((pen ?? new(point, pressure)) with { Position = point });
         if (Brush.Scatter > 0 || Brush.RotationJitter > 0 || Brush.SizeJitter > 0)
             stroke.SetSeed(seed ?? (uint)Random.Shared.Next(1, int.MaxValue));
-        var firstDamage = earlyDab ? stroke.AddSample(ToLayerSample(point)) : SKRectI.Empty;
-        prepared?.Completion.GetAwaiter().GetResult();
-        SetTarget(layer, stroke.Working, constrainChannels: false);
+        if (installingBrushCopy != null) stroke.PrepareArea = installingBrushCopy.Ensure;
+        else SetTarget(layer, stroke.Working, constrainChannels: false);
         Pixels.SetLive(stroke.Working, true);
         if (lineFromLast && lastStrokeEnd is { } from)
         {
@@ -291,12 +313,7 @@ public sealed partial class EditorSession
             strokeEffectBase?.AddDamage(changed);
         }
         // The first dab always lands; from here on Smoothing decides how the brush follows.
-        if (earlyDab)
-        {
-            lastStrokeEnd = point;
-            PublishStrokeDamage(stroke, firstDamage);
-        }
-        else Paint(point);
+        Paint(point);
         if (lineFromLast) Invalidate(AffectedArea(layer));
         return true;
     }
@@ -328,6 +345,7 @@ public sealed partial class EditorSession
 
     public void ContinueBrushSample(BrushSample input)
     {
+        FlushBrushInput();
         if (stroke != null && strokeLayer != null && FilterInput(input)) Paint(strokeInput.Current.Position);
     }
 
@@ -340,6 +358,7 @@ public sealed partial class EditorSession
 
     public void ContinueBrushSamples(ReadOnlySpan<BrushSample> points)
     {
+        FlushBrushInput();
         if (stroke is not { } current || strokeLayer == null) return;
         if (points.Length < 2 || !current.CanGroupSamples(IsEditingComponent))
         {
@@ -389,6 +408,7 @@ public sealed partial class EditorSession
             Pixels.ConstrainChannels(current.Working, strokeOriginal!, EditingRgbChannels, changed);
             if (!ReferenceEquals(stroke, current)) return;
         }
+        if (installingBrushCopy?.Completion.IsCompleted == true) InstallBrushCopy();
         strokeEffectBase?.AddDamage(changed);
         strokeEffectGrid?.MarkDirty(changed);
         // A clipping base or a folder/adjustment mask can affect other layers within this area.
@@ -446,7 +466,9 @@ public sealed partial class EditorSession
 
     public void EndStroke()
     {
+        FlushBrushInput();
         if (stroke is not { } current || strokeLayer == null) return;
+        InstallBrushCopy();
         var layer = strokeLayer;
         // Smoothing leaves the brush short of the pointer; the stroke ends where the hand did.
         if (strokeInput.Pointer != strokeInput.Current.Position) Paint(strokeInput.Pointer);
@@ -583,6 +605,9 @@ public sealed partial class EditorSession
 
     private void CloseStroke(bool reuseLevels = false)
     {
+        deferCoverage = false;
+        pendingSamples.Clear();
+        coverageJob = null; // Coverage-only jobs own their buffers until retirement.
         if (stroke != null)
         {
             Pixels.SetLive(stroke.Working, false);
@@ -591,6 +616,11 @@ public sealed partial class EditorSession
                 Pixels.SeedStrokeLevels(strokeOriginal, stroke.Working, stroke.Touched);
         }
         if (stroke?.CloneSource != null && !ReferenceEquals(stroke.CloneSource, strokeOriginal)) stroke.CloneSource.Dispose();
+        if (installingBrushCopy is { } pending)
+        {
+            installingBrushCopy = null;
+            _ = pending.Discard();
+        }
         stroke?.Dispose();
         stroke = null;
         strokeFramePixels?.Release();

@@ -735,6 +735,65 @@ public partial class CanvasFrameSchedulerTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Pen_pressure_and_cursor_changes_present_the_final_tiles_and_leave_no_trail_after_undo()
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var session = EditorSession.NewCanvas(480, 320, SKColors.White);
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show();
+        window.AddSession(session);
+        var canvas = window.Canvas;
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            session.Brush = BrushSettings.PaintDefaults with
+                { Size = 120, Hardness = .8, Flow = .42, PressureSize = true, PressureFlow = true };
+            session.Foreground = SKColors.Black;
+            canvas.ZoomTo(1);
+            await Ready(canvas);
+            var pen = new Pointer(51, PointerType.Pen, true);
+            var held = RawInputModifiers.LeftMouseButton;
+            Point At(int i) => canvas.TranslatePoint(canvas.ToScreen(new(80 + i * 4, 166)), window)!.Value;
+            var region = new SKRect(40, 80, 315, 250);
+            var original = CanvasRegion(window, region);
+            var tiles = canvas.StrokeTileFrames;
+            canvas.RaiseEvent(new PointerPressedEventArgs(canvas, pen, window, At(0), 1000,
+                new PointerPointProperties(held, PointerUpdateKind.LeftButtonPressed, 0, .7f, 0, 0), KeyModifiers.None, 1));
+            for (var i = 1; i <= 80; i++)
+            {
+                var pressure = .65f + .35f * MathF.Sin(i * .1f);
+                canvas.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, canvas, pen, window,
+                    At(i), (ulong)(1000 + 4 * i), new PointerPointProperties(held, PointerUpdateKind.Other, 0,
+                        pressure, 0, 0), KeyModifiers.None));
+                if (i % 16 != 0) continue;
+                await Ready(canvas);
+                Assert.Equal(pressure, session.BrushPressure, 5);
+                Assert.Equal(canvas.RequestedFrameVersion, canvas.DisplayedFrameVersion);
+            }
+            Assert.True(canvas.StrokeTileFrames > tiles);
+            var live = CanvasRegion(window, region);
+            Assert.NotEqual(original, live);
+            canvas.RaiseEvent(new PointerReleasedEventArgs(canvas, pen, window, At(80), 1321,
+                new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+            await Ready(canvas);
+            Assert.False(session.IsStroking);
+            Matches(canvas, session);
+            Assert.Equal(live, CanvasRegion(window, region));
+            session.Undo();
+            await Ready(canvas);
+            Assert.Equal(original, CanvasRegion(window, region));
+        }
+        finally
+        {
+            session.CancelStroke();
+            session.MarkSaved("pen-tiles.lk", session.History.CurrentId);
+            window.Close();
+            Pump();
+        }
+    }
+
     private static byte[] CanvasRegion(MainWindow window, SKRect region)
     {
         using var frame = window.GetLastRenderedFrame() ?? throw new InvalidOperationException("No canvas presentation");

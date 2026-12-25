@@ -333,7 +333,7 @@ public sealed partial class CanvasView
             if (view.spaceDown || view.controlHover || view.temporaryMove || view.drag is not (Drag.None or Drag.Stroke or Drag.SelectionBrush)) return;
             var center = view.ToScreen(session.BrushPosition ?? view.currentDocument);
             var selection = session.Tool is Tool.SelectionBrush or Tool.RemoveObject;
-            var radius = (selection ? session.SelectionBrushSize / 2 : session.Brush.CursorRadius(session.BrushPressure) * session.Brush.TiltScale(session.BrushInputSample)) * view.UnitsPerPixel;
+            var radius = (selection ? session.SelectionBrushSize / 2 : session.Brush.CursorRadius(session.BrushPressure, session.Tool is Tool.Brush or Tool.Eraser) * session.Brush.TiltScale(session.BrushInputSample)) * view.UnitsPerPixel;
             var roundness = session.Tool is Tool.Brush or Tool.Eraser ? session.Brush.TipRoundness : 1;
             void Outline()
             {

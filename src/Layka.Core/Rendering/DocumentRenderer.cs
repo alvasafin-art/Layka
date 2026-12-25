@@ -331,14 +331,24 @@ public static partial class DocumentRenderer
     private static bool TryCopyRasterViewport(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options)
     {
         if (options is { Overrides: not null } or { EffectPatch: not null } or { WarpPreview: not null }
-            || view.Scale != 1 || view.OutputOffset != null || document.Layers.Count != 1
-            || target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul) return false;
+            || target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul
+            || !TryRasterSource(document, area, view, out var origin)) return false;
+        var pixels = document.Layers[0].Pixels!;
+        if (ReferenceEquals(pixels, target)) return false;
+        CopyRows(pixels, origin, target, area);
+        return true;
+    }
+
+    internal static bool TryRasterSource(Document document, SKRectI area, RenderView view, out SKPointI origin)
+    {
+        origin = default;
+        if (view.Scale != 1 || view.OutputOffset != null || document.Layers.Count != 1) return false;
         var workingType = document.WorkingDepth == ColorDepth.Sixteen ? SKColorType.RgbaF32 : SKColorType.Rgba8888;
         var layer = document.Layers[0];
         if (layer is not { Kind: LayerKind.Raster, Visible: true, Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal,
                 Clipped: false, Effects: null, Mask: null, VectorMask: null, LayoutFrame: null, HasWarp: false, HasSmartFilterMask: false }
             || !layer.BlendIf.IsIdentity || layer.Pixels is not { AlphaType: SKAlphaType.Premul } pixels
-            || pixels.ColorType != workingType || ReferenceEquals(pixels, target)
+            || pixels.ColorType != workingType
             || !RgbProfile.SameSpace(pixels.ColorSpace, document.Profile.Space)) return false;
         var matrix = layer.Matrix;
         if (matrix != SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY)
@@ -350,7 +360,7 @@ public static partial class DocumentRenderer
         var y = area.Top + view.Origin.Y - matrix.TransY;
         if (x < 0 || y < 0 || x + area.Width > pixels.Width || y + area.Height > pixels.Height)
             return false;
-        CopyRows(pixels, new((int)x, (int)y), target, area);
+        origin = new((int)x, (int)y);
         return true;
     }
 

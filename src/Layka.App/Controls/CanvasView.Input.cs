@@ -321,6 +321,25 @@ public sealed partial class CanvasView
 
     // ---- Pointer ------------------------------------------------------------------------------------------------
 
+    private static int pointerHandlersPrepared;
+
+    // Compile the routed handlers once when the first document opens. Do not
+    // synthesize events, capture focus or touch any visual on the worker.
+    private void PreparePointerHandlers()
+    {
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled ||
+            Interlocked.Exchange(ref pointerHandlersPrepared, 1) != 0) return;
+        Action<PointerPressedEventArgs> press = OnPointerPressed;
+        Action<PointerEventArgs> move = ContinueBrushDrag;
+        Action<PointerReleasedEventArgs> release = OnPointerReleased;
+        _ = Task.Run(() =>
+        {
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(press);
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(move);
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(release);
+        });
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         lastMoveHover = null;
@@ -579,7 +598,7 @@ public sealed partial class CanvasView
 #else
                     pen: TabletInput.Read(point, pressDocument, e.Timestamp, TabletPressure),
 #endif
-                    backgroundFrames: true))
+                    backgroundFrames: true, streamSurface: true))
                 {
                     strokePointer = e.Pointer.Id;
                     sampleTime = e.Timestamp;
@@ -846,13 +865,14 @@ public sealed partial class CanvasView
         {
             if (session.ActiveArtboard != null)
             {
-                var radius = session.Brush.CursorRadius(session.BrushPressure) * session.Brush.TiltScale(session.BrushInputSample);
+                var radius = session.Brush.CursorRadius(session.BrushPressure, session.Tool is Tool.Brush or Tool.Eraser) * session.Brush.TiltScale(session.BrushInputSample);
                 var sx = currentDocument.X - Math.Clamp(currentDocument.X, 0, session.Document.Width);
                 var sy = currentDocument.Y - Math.Clamp(currentDocument.Y, 0, session.Document.Height);
                 var outside = sx * sx + sy * sy > radius * radius;
                 if (outside != brushOutsideArtboard) { brushOutsideArtboard = outside; UpdateCursor(); }
             }
-            InvalidateBrushCursor();
+            if (drag == Drag.Stroke && session.BrushInputPending) QueueStrokeCursor();
+            else InvalidateBrushCursor();
         }
         // Idle cursor changes are handled by the cursor itself. The canvas only
         // needs a new overlay while a gesture or a polygonal outline is changing.
@@ -885,7 +905,8 @@ public sealed partial class CanvasView
             samples[i] = TabletInput.Read(point, position, timestamp, TabletPressure);
         }
         sampleTime = e.Timestamp;
-        session!.ContinueBrushSamples(samples);
+        session!.QueueBrushSamples(samples,
+            action => Dispatcher.Post(action, Avalonia.Threading.DispatcherPriority.Render), TimeSpan.FromMilliseconds(3));
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

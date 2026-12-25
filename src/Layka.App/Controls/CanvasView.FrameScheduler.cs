@@ -178,7 +178,7 @@ public sealed partial class CanvasView
     internal long PublishedFrameVersion => publishedFrameVersion;
     internal long DisplayedFrameVersion => Volatile.Read(ref presentedFrame)?.Version ?? -1;
     internal long RequestedFrameVersion => frameVersion;
-    internal bool FrameWorkPending => frameWork != null || framePreparationQueued;
+    internal bool FrameWorkPending => frameWork != null || framePreparationQueued || session?.BrushInputPending == true;
     internal double PublishedFrameAgeMs { get; private set; }
     internal double DisplayedFrameAgeMs => Volatile.Read(ref presentedFrame) is { DrawnAt: > 0 } frame
         ? Stopwatch.GetElapsedTime(frame.InputAt).TotalMilliseconds : 0;
@@ -253,7 +253,6 @@ public sealed partial class CanvasView
 
     private void ResetFrameScheduler(bool detach = false)
     {
-        strokeCursorDeadline?.Stop();
         ResetStrokePreview();
         frameEpoch++;
         frameVersion++;
@@ -276,11 +275,14 @@ public sealed partial class CanvasView
         frameViewDeferred = false;
     }
 
+    private long nativeCommitVersion = -1;
+
     private void FrameDocumentChanged()
     {
         var previousVersion = frameVersion;
         frameVersion++;
         var strokeEnded = session?.IsCompletingCanvasStroke == true && session.IsStroking != true;
+        if (strokeEnded && session!.IsCommittingNativeRasterStroke) nativeCommitVersion = frameVersion;
         if (frameWork is { } work && work.Capture.IsStroke != (session?.IsStroking == true) && strokeEnded &&
             work.Capture.IsStroke && work.Version == previousVersion)
         {
@@ -346,7 +348,7 @@ public sealed partial class CanvasView
                 return CachedFramePresentation(plan.View);
             }
             EditorSession.CanvasFrameCapture? capture;
-            try { capture = session?.CaptureCanvasRenderFrame(); }
+            try { capture = session?.CaptureCanvasRenderFrame(plan.Mapping, plan.Regions, plan.ViewStamp.Profile); }
             catch { target?.Release(); throw; }
             if (capture == null) { target?.Release(); return CachedFramePresentation(plan.View); }
             FrameError = null;
@@ -364,7 +366,13 @@ public sealed partial class CanvasView
             var work = new FrameWork(capture, session!, session!.Document, plan, frameVersion, frameEpoch, frameInputAt, baseline, target, copy);
             frameWork = work;
             var gate = BeforeFrameRender;
-            if (preparing && gate == null && plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan))
+            // Native rows are already composited. Bound the copy, including
+            // repairs, to the same viewport budget as synchronous RGB8 updates.
+            var rowCopy = capture.IsNativeViewport || nativeCommitVersion == frameVersion &&
+                capture.CanCopyRaster(plan.Mapping, plan.Regions, plan.ViewStamp.Profile);
+            var local = rowCopy && plan.Regions.Concat(copy).Sum(r => (long)r.Width * r.Height) <= 1_000_000 ||
+                plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan);
+            if (preparing && gate == null && local)
                 SubmitLocalStroke(work);
             else _ = CompleteCanvasFrame(new(this), this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
         }
@@ -380,7 +388,7 @@ public sealed partial class CanvasView
         try { output = RenderCanvasFrame(work, null); }
         catch (OperationCanceledException) { }
         catch (Exception failure) { error = failure; }
-        FinishCanvasFrame(work, output, error);
+        FinishCanvasFrame(work, output, error, local: true);
     }
 
     private static FrameOutput RenderCanvasFrame(FrameWork work, Action? before)
@@ -391,7 +399,7 @@ public sealed partial class CanvasView
             before?.Invoke();
             work.Cancellation.Token.ThrowIfCancellationRequested();
             var tileStart = work.Plan.StrokeTiles == null ? 0 : Stopwatch.GetTimestamp();
-            work.Capture.Prepare();
+
 #if CANVAS_PERFORMANCE
             var strokeStarted = work.Plan.StrokeTiles == null ? 0 : Stopwatch.GetTimestamp();
 #endif
@@ -406,6 +414,8 @@ public sealed partial class CanvasView
             }
             var whole = new SKRectI(0, 0, work.Plan.Grid.Width, work.Plan.Grid.Height);
             var regions = work.Plan.Regions;
+            if (work.Capture.CopyNativeViewport(target)) regions = [];
+            else work.Capture.Prepare();
             if (!work.Plan.VerifyCommittedStroke && work.Plan.CommittedStroke?.Scratch is { } exactStroke)
             {
 #if CANVAS_PERFORMANCE
@@ -417,7 +427,7 @@ public sealed partial class CanvasView
 #endif
             }
             var full = regions is [var only] && only == whole;
-            var bands = true;
+            var bands = regions.Length != 0;
             foreach (var rectangle in regions)
             {
                 work.Cancellation.Token.ThrowIfCancellationRequested();
@@ -577,7 +587,7 @@ public sealed partial class CanvasView
         }, DispatcherPriority.Render);
     }
 
-    private void FinishCanvasFrame(FrameWork work, FrameOutput? output, Exception? error)
+    private void FinishCanvasFrame(FrameWork work, FrameOutput? output, Exception? error, bool local = false)
     {
         if (ReferenceEquals(frameWork, work)) frameWork = null;
         var compatible = !frameDetached && !work.Cancellation.IsCancellationRequested && work.Epoch == frameEpoch &&
@@ -625,8 +635,8 @@ public sealed partial class CanvasView
             reusableStrokeVersion = frameVersion;
             verifyCommittedStroke = work.VerifyFinishedStroke;
         }
-        if (compatible && work.Capture.IsStroke && error == null) FlushStrokeCursor();
-        if (tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
+        // PrepareRequestedFrame already owns invalidation on inline completion.
+        if (local || tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
         if (!frameDetached && session != null)
         {
             // Submit the latest pending state before painting this coherent prefix.
