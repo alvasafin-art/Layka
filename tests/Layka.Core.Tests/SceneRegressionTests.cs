@@ -8,6 +8,29 @@ namespace Layka.Core.Tests;
 
 public class SceneRegressionTests
 {
+    [Fact]
+    public void Duplicated_artboard_relights_its_own_source_even_after_reordering_layers()
+    {
+        var session = Scene();
+        var original = session.ActiveLayer!;
+        session.ConvertToArtboards("First");
+        var request = new AiTaskRequest { Task = AiTaskKind.MatchToScene };
+        using var first = SceneEditInput.Prepare(session.Document.Clone(), request);
+        var result = SceneEditResult.Extract(first, first.Before, request);
+        session.InsertSceneEdit(request.Task, original.Id, [result], true, false, first.PreviousResultIds, first.SourceFrame);
+        session.DuplicateArtboard("Second", 230, 0);
+        var copy = session.Document;
+        var source = copy.Layers.Single(layer => layer.Name == original.Name);
+        Assert.NotEqual(original.Id, source.Id);
+        copy.Layers.Insert(copy.Layers.IndexOf(source) + 1, Layer.Raster("Spacer", Pixels.NewColor(8, 8)));
+        using var next = SceneEditInput.Prepare(copy.Clone(), request);
+        Assert.Equal(source.Id, next.SourceLayerId);
+        Assert.Equal(first.Foreground.Bytes, next.Foreground.Bytes);
+        Assert.All(copy.AllLayers().Where(layer => layer.Tags.Contains("scene-object") || layer.Tags.Contains("scene-shadow")),
+            layer => Assert.Contains(SceneSource.Tag(source.Id), layer.Tags));
+        Assert.Contains(session.Artboards[0].Contents.AllLayers(), layer => layer.Tags.Contains(SceneSource.Tag(original.Id)));
+    }
+
     private static EditorSession Scene()
     {
         var session=EditorSession.NewCanvas(200,160,new SKColor(200,200,200));

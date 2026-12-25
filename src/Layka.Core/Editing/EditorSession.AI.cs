@@ -15,8 +15,8 @@ public sealed partial class EditorSession
     public void InsertSceneEdit(AiTaskKind task, Guid? sourceLayer, IReadOnlyList<SceneEditResult> results, bool cutout, bool wholeImage,IReadOnlyList<Guid>? previousResults=null,SKMatrix? sourceFrame=null, bool layerOnly=false)
     {
         if(results.Count==0) throw new ArgumentException("No scene results.");
-        var incoming=results.SelectMany(result=>result.Layers).SelectMany(output=>output.Mask==null ? new[] {output.Pixels} : new[] {output.Pixels,output.Mask}).Distinct<SKBitmap>(ReferenceEqualityComparer.Instance);
-        if(document.RasterPixels()+incoming.Sum(bitmap=>(long)bitmap.Width*bitmap.Height)>DocumentLimits.DocumentPixelBudget)
+        var incoming = results.SelectMany(result => result.Layers).SelectMany(OutputBitmaps);
+        if (ProjectRasterUsage(incoming: incoming).Units > DocumentLimits.DocumentPixelBudget)
             throw new InvalidOperationException($"Scene results exceed the document's {DocumentLimits.DocumentBudgetMegapixels} MP budget.");
         var roots=wholeImage && !layerOnly ? document.Layers.ToArray() : [];
         var anchor=layerOnly ? null : document.ActiveLayer;
@@ -56,7 +56,7 @@ public sealed partial class EditorSession
     {
         var active=ActiveLayer;
         if(active?.Pixels==null || active.IsAdjustment) throw new InvalidOperationException("Select an image layer first.");
-        if (document.Selection != null && document.RasterPixels() + 2L * document.Width * document.Height > DocumentLimits.DocumentPixelBudget)
+        if (document.Selection is { } coverage && 2L * (((long)coverage.ByteCount + 3) / 4) > RemainingRasterBudget)
             throw new InvalidOperationException($"These adjustment masks exceed the document's {DocumentLimits.DocumentBudgetMegapixels} MP budget.");
         var visible=active.VisibleBounds;
         var bounds=document.Selection is { } selection ? SelectionMask.Bounds(selection)
@@ -110,6 +110,12 @@ public sealed partial class EditorSession
         SetSelection("AI " + task.DisplayName(), combined);
     }
 
+    private static IEnumerable<SKBitmap> OutputBitmaps(AiOutput output)
+    {
+        yield return output.Pixels;
+        if (output.Mask != null) yield return output.Mask;
+    }
+
     /// <summary>Inserts every part of an AI result as one non-destructive, undoable editor transaction.</summary>
     public IReadOnlyList<Layer> InsertAiOutput(AiTaskKind task, IReadOnlyList<AiOutput> outputs, bool group = false, bool variants = false, bool atTop = false, Guid? appendTo = null)
     {
@@ -127,9 +133,7 @@ public sealed partial class EditorSession
             if (output.Tags != null) foreach (var tag in output.Tags) if (LayerTags.Normalize(tag) is { } normalized) layer.Tags.Add(normalized);
             return layer;
         }).ToList();
-        var incoming = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
-        foreach (var layer in layers) { incoming.Add(layer.Pixels!); if (layer.Mask != null) incoming.Add(layer.Mask); }
-        if (document.RasterPixels() + incoming.Sum(bitmap => (long)bitmap.Width * bitmap.Height) > DocumentLimits.DocumentPixelBudget)
+        if (ProjectRasterUsage(incoming: outputs.SelectMany(OutputBitmaps)).Units > DocumentLimits.DocumentPixelBudget)
             throw new InvalidOperationException($"These AI layers exceed the document's {DocumentLimits.DocumentBudgetMegapixels} MP budget.");
         Apply("AI " + task.DisplayName(), () =>
         {

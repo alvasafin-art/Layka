@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         bool Warp, bool FreeTransform, bool EditingText, bool LayerMask, bool Mask, bool Channel, bool Component, bool IndependentMask,
         bool MoveDimensions, LayoutInspector Layout, LayoutDirection? ParentDirection, bool ImageFrame,
         bool ReplaceImage, bool SharedText, bool SharedShape, bool SharedShapeStroke, bool SharedShapeHasLine, bool SharedLocked,
-        int SelectionCount, bool Locked, bool SmartObject, bool SmartMask, string? Alpha, RgbChannels Components,
+        int SelectionCount, int BoardCount, bool Locked, bool SmartObject, bool SmartMask, string? Alpha, RgbChannels Components,
         bool VectorMask, (bool Shape, bool Mask, bool FirstMask) PathOperations,
         Layer? DetailLayer, LayerEffectKind? Effect, int EffectIndex, Guid? Blending);
 
@@ -93,6 +93,7 @@ public sealed partial class MainWindow
             SharedText: sharedText, SharedShape: sharedShape, SharedShapeStroke: sharedShapeStroke,
             SharedShapeHasLine: sharedShapeHasLine, SharedLocked: sharedLocked,
             SelectionCount: editor.Document.SelectedLayerIds.Count, Locked: layer != null && (editor.SelectedEffect != null ? editor.IsLocked(layer) : editor.PixelsLocked(layer)),
+            BoardCount: editor.HasMultipleArtboardsSelected ? editor.SelectedArtboardCount : 0,
             SmartObject: layer?.IsSmartObject == true, SmartMask: editor.IsEditingSmartFilterMask,
             Alpha: editor.EditingAlphaChannel, Components: editor.EditingRgbChannels,
             VectorMask: layer?.VectorMask != null, PathOperations: PathOperationState(editor),
@@ -111,6 +112,7 @@ public sealed partial class MainWindow
     private bool CanKeepToolOptions(OptionsPresentation old, OptionsPresentation next, bool layerChanged)
     {
         if (!HasStandardOptions || old.Tool != next.Tool || old.Warp || next.Warp || old.FreeTransform != next.FreeTransform) return false;
+        if ((old.BoardCount > 1) != (next.BoardCount > 1)) return false;
         return next.Tool switch
         {
             Tool.Move => !old.Channel && !next.Channel && old.IndependentMask == next.IndependentMask &&
@@ -410,6 +412,10 @@ public sealed partial class MainWindow
 
         switch (s.Tool)
         {
+            case Tool.Move or Tool.Artboard when s.HasMultipleArtboardsSelected:
+                Add(Title("Artboards"));
+                BuildAlignmentFields(row, artboards: true);
+                break;
             case Tool.Move:
                 if (s.FreeTransform != null)
                 {

@@ -51,7 +51,7 @@ public partial class MainWindow
     private async Task<bool> PlacePdf(string path, EditorSession target, SKPoint? at)
     {
         var revision = target.Revision;
-        if (await ImportPdf(path, DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels()) is not { } import)
+        if (await ImportPdf(path, target.RemainingRasterBudget) is not { } import)
             return false;
         var accepted = false;
         try

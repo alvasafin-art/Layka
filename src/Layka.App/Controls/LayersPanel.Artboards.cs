@@ -21,14 +21,15 @@ public sealed partial class LayersPanel
     private bool IsActiveBoard(Guid? id) => session?.ActiveArtboard?.Id == id;
 
     private sealed record ArtboardHeader(Border Row, Grid Grid, Button Toggle, TextBlock Name);
-    private Guid? artboardCopySource;
+    private IReadOnlySet<Guid>? artboardCopySources;
 
-    internal void ShowArtboardCopySource(Guid? id)
+    internal void ShowArtboardCopySource(IReadOnlySet<Guid>? ids)
     {
-        var previous = artboardCopySource;
-        artboardCopySource = id;
-        if ((id ?? previous) is { } board && artboardEntries.TryGetValue(board, out var entry) && entry.Host is { } host)
-            RefreshArtboardHeader(entry, host);
+        var previous = artboardCopySources;
+        artboardCopySources = ids;
+        foreach (var (board, entry) in artboardEntries)
+            if ((ids?.Contains(board) == true || previous?.Contains(board) == true) && entry.Host is { } host)
+                RefreshArtboardHeader(entry, host);
     }
 
     private void ArtboardTargetChanged(SKPointI _)
@@ -59,8 +60,8 @@ public sealed partial class LayersPanel
     {
         var board = entry.Board;
         if (board.IsPasteboard) board = board with { Name = Locale.T("Workspace") };
-        var copying = board.Id == artboardCopySource;
-        var selected = IsActiveBoard(board.Id) && session?.ActiveLayer == null;
+        var copying = artboardCopySources?.Contains(board.Id) == true;
+        var selected = session?.IsArtboardSelected(board.Id) == true;
         var expanded = ArtboardIsExpanded(board.Id);
         var state = (board.Name, expanded, copying, selected);
         if (host.Header is { } existing && host.ArtboardState is { } old)
@@ -120,23 +121,23 @@ public sealed partial class LayersPanel
         {
             if (!e.GetCurrentPoint(header).Properties.IsLeftButtonPressed ||
                 e.Source is Button || (e.Source as Visual)?.FindAncestorOfType<Button>() != null) return;
-            SelectBoard();
+            SelectBoard(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             e.Handled = true;
         };
         header.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter || e.Source != header) return;
-            SelectBoard();
+            SelectBoard(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             e.Handled = true;
         };
         host.Child = header;
         host.Header = new(header, grid, toggle, name);
 
-        void SelectBoard()
+        void SelectBoard(bool extend)
         {
             if (session is not { } current) return;
             finishRename?.Invoke(true);
-            current.FocusArtboard(entry.Board.Id);
+            current.FocusArtboard(entry.Board.Id, extend);
         }
     }
 

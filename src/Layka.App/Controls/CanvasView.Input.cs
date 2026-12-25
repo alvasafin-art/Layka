@@ -26,7 +26,10 @@ public sealed partial class CanvasView
 
     /// <summary>True while the pointer is dragging out an edit; commands wait until it finishes.</summary>
     public bool IsDragging => drag is not (Drag.None or Drag.Pan) && !(drag == Drag.Lasso && session?.LassoKind == LassoKind.Polygonal);
+    private bool HasPolygonDraft => polygon.Count != 0 && session is { Tool: Tool.Lasso, LassoKind: LassoKind.Polygonal };
+    private bool PanningDuringEdit => spaceDown && IsDragging;
     private Point pressScreen, cursorScreen;
+    private Vector editPointerOffset;
     private SKPoint pressDocument, currentDocument;
     private bool cursorInside;
     private SelectionMode dragMode;
@@ -359,6 +362,7 @@ public sealed partial class CanvasView
         { Problem?.Invoke(Locale.T("Wait for selection to finish or check the Object Selection connection in AI Settings.")); return; }
         brushCursorPointer = e.Pointer.Type;
         pressScreen = cursorScreen = point.Position;
+        editPointerOffset = default;
         pressTopLevel = e.GetPosition(TopLevel.GetTopLevel(this));
         horizontalDrag = null;
         gapGuides = [];
@@ -444,10 +448,11 @@ public sealed partial class CanvasView
         var placesObject = session.Tool is Tool.Shape or Tool.Text or Tool.VerticalText or Tool.Pen;
         if (session.ActiveArtboard is { } activeBoard &&
             PickArtboard(point.Position, session.Tool == Tool.Move || placesObject, out var title,
-                includeActive: !activeBoard.IsPasteboard && EmptyArtboard(activeBoard)) is { } board)
+                includeActive: !activeBoard.IsPasteboard && (EmptyArtboard(activeBoard) || session.HasMultipleArtboardsSelected)) is { } board)
         {
             // An empty board has no layers to pick with Move. Let its surface act like the title.
-            var movePage = title || !placesObject && EmptyArtboard(board);
+            var movePage = title || !placesObject && (EmptyArtboard(board) ||
+                session.Tool == Tool.Move && session.HasMultipleArtboardsSelected && session.IsArtboardSelected(board.Id));
             if (movePage && alt)
             {
                 BeginArtboardCopy(board, e.Pointer);
@@ -739,11 +744,36 @@ public sealed partial class CanvasView
         }
     }
 
+    // Space can suspend a captured gesture. Move its screen anchors with the canvas
+    // while leaving the document points, the draft and the undo transaction alone.
+    private void PanDuringEdit(Point position, ulong timestamp)
+    {
+        if (drag == Drag.Stroke) sampleTime = timestamp;
+        var delta = position + editPointerOffset - cursorScreen;
+        if (delta == default) return;
+        var before = DisplayOrigin;
+        PanBy(delta);
+        var applied = DisplayOrigin - before;
+        cursorScreen += applied;
+        pressScreen += applied;
+        pressTopLevel += applied;
+        // At the pan limit (or fractional zoom), the viewport can move less
+        // than the mouse. Preserve the last tool point across that difference.
+        editPointerOffset = cursorScreen - position;
+    }
+
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
         if (drag == Drag.Stroke && e.Pointer.Id != strokePointer) return;
         var position = e.GetPosition(this);
+        if (PanningDuringEdit)
+        {
+            PanDuringEdit(position, e.Timestamp);
+            e.Handled = true;
+            return;
+        }
+        if (IsDragging) position += editPointerOffset;
         var delta = position - cursorScreen;
         cursorScreen = position;
         cursorInside = true;
@@ -753,9 +783,7 @@ public sealed partial class CanvasView
         if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
         {
             dragModifiers = e.KeyModifiers;
-            if (drag is Drag.ArtboardCopy or Drag.ArtboardMove)
-                UpdateArtboardOffset(currentDocument);
-            if (drag == Drag.ArtboardCopy) UpdateArtboardCopy();
+            if (drag is Drag.ArtboardCopy or Drag.ArtboardMove) UpdateArtboardTranslation();
             InvalidateCanvas();
             e.Handled = true;
             return;
@@ -801,7 +829,10 @@ public sealed partial class CanvasView
                 break;
             case Drag.Shadow: UpdateShadow(currentDocument); break;
             case Drag.ShapeParameter: UpdateShapeParameter(); break;
-            case Drag.Pan: PanBy(delta); break;
+            case Drag.Pan:
+                PanBy(delta);
+                currentDocument = ToDocument(position);
+                break;
             case Drag.Patch or Drag.MovePixels or Drag.Gradient:
                 // Capture the first direction even if frame coalescing drops this sample.
                 if (drag == Drag.MovePixels) ConstrainTranslation(currentDocument - pressDocument, shift);
@@ -816,7 +847,7 @@ public sealed partial class CanvasView
                 ContinueBrushDrag(e);
                 break;
             case Drag.SelectionBrush:
-                foreach (var p in e.GetIntermediatePoints(this)) session.ContinueSelectionBrush(ToDocument(p.Position));
+                foreach (var p in e.GetIntermediatePoints(this)) session.ContinueSelectionBrush(ToDocument(p.Position + editPointerOffset));
                 break;
             case Drag.Lasso when session.LassoKind == LassoKind.Freehand:
             case Drag.PenLasso:
@@ -896,7 +927,7 @@ public sealed partial class CanvasView
         for (var i = 0; i < points.Count; i++)
         {
             var point = points[i];
-            var position = ToDocument(point.Position);
+            var position = ToDocument(point.Position + editPointerOffset);
             if (shift) position = ConstrainAngle(position, true);
             var timestamp = e.Timestamp - interval * (points.Count - 1 - i);
 #if CANVAS_PERFORMANCE
@@ -922,17 +953,19 @@ public sealed partial class CanvasView
             return;
         }
         if (drag == Drag.None && e.InitialPressMouseButton == MouseButton.Right) return;
+        if (PanningDuringEdit) PanDuringEdit(e.GetPosition(this), e.Timestamp);
+        var offset = IsDragging ? editPointerOffset : default;
+        var releasePosition = e.GetPosition(this) + offset;
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         if (drag is Drag.AiRectangle or Drag.Shape or Drag.ShapeParameter or Drag.PromptRegion)
         {
             // A fast drag can release beyond the last delivered move event.
-            cursorScreen = e.GetPosition(this);
+            cursorScreen = releasePosition;
             currentDocument = ToDocument(cursorScreen);
             if (drag == Drag.ShapeParameter) UpdateShapeParameter();
             else if (drag != Drag.PromptRegion) snapTo = SnapCorner(currentDocument, e.KeyModifiers.HasFlag(KeyModifiers.Control));
         }
-        var releasePosition = e.GetPosition(this);
         if (drag == Drag.Filter) MoveFilterPointer?.Invoke(ToDocument(releasePosition));
         if (drag is Drag.Gradient or Drag.MovePixels or Drag.Patch && (dragUpdateQueued || releasePosition != cursorScreen ||
             drag == Drag.MovePixels && e.KeyModifiers != dragModifiers))
@@ -945,8 +978,8 @@ public sealed partial class CanvasView
         if (drag == Drag.SceneModel && releasePosition != cursorScreen) ContinueModelPointer(ToDocument(releasePosition));
         if (drag == Drag.Harmonize && releasePosition != cursorScreen) ContinueHarmonizePointer(ToDocument(releasePosition));
         if (drag == Drag.SceneCamera && releasePosition != cursorScreen) ContinueCameraPointer(ToDocument(releasePosition));
-        var moved = Distance(pressTopLevel, e.GetPosition(TopLevel.GetTopLevel(this))) > 2;
-        var copyToLibrary = moved && IsOverLibraryCopyTarget(releasePosition);
+        var moved = Distance(pressTopLevel, e.GetPosition(TopLevel.GetTopLevel(this)) + offset) > 2;
+        var copyToLibrary = moved && !PanningDuringEdit && IsOverLibraryCopyTarget(releasePosition);
         var wasOverLibrary = libraryCopyOver;
         ShowLibraryCopyCue(false);
         if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
@@ -980,7 +1013,7 @@ public sealed partial class CanvasView
         }
         if (drag is Drag.PenNode or Drag.TextResize && releasePosition != cursorScreen)
         {
-            cursorScreen = e.GetPosition(this);
+            cursorScreen = releasePosition;
             currentDocument = ToDocument(cursorScreen);
             if (Distance(pressScreen, cursorScreen) > 2)
             {
@@ -989,10 +1022,10 @@ public sealed partial class CanvasView
             }
         }
         if (drag == Drag.Stroke && session.CurrentBrushMode is BrushMode.Paint or BrushMode.Erase
-            && e.GetPosition(this) is var release && release != cursorScreen)
+            && releasePosition != cursorScreen)
         {
-            cursorScreen = release;
-            currentDocument = ToDocument(release);
+            cursorScreen = releasePosition;
+            currentDocument = ToDocument(releasePosition);
             // Button-up can carry a new position and zero pen pressure. Extend it
             // using the latest pressure received while the tip was still down.
             session.ContinueBrushSample(session.BrushInputSample with { Position = ConstrainAngle(currentDocument, shift), Time = e.Timestamp });
@@ -1003,7 +1036,8 @@ public sealed partial class CanvasView
         if (drag == Drag.SceneDepth && lightDrag != SceneDepthPointer.None && moved)
             ContinueDepthPointer(ToDocument(releasePosition));
         var finished = drag;
-        if (!(drag == Drag.Lasso && session.LassoKind == LassoKind.Polygonal)) drag = Drag.None;
+        if (finished == Drag.Pan) currentDocument = ToDocument(releasePosition);
+        drag = finished is Drag.Pan or Drag.Lasso && HasPolygonDraft ? Drag.Lasso : Drag.None;
         var wasTemporaryMove = temporaryMove;
         temporaryMove = false;
         e.Pointer.Capture(null);
@@ -1152,7 +1186,7 @@ public sealed partial class CanvasView
                 UpdateTextCursor(releasePosition);
                 break;
             case Drag.TextResize: guides.Clear(); break;
-            case Drag.Guide: FinishGuideDrag(e.GetPosition(this)); break;
+            case Drag.Guide: FinishGuideDrag(releasePosition); break;
         }
         if (pendingMoveDoubleClick && !moved && (finished is Drag.None or Drag.Transform or Drag.LayoutReorder) && session.Tool == Tool.Move)
         {
@@ -1164,6 +1198,11 @@ public sealed partial class CanvasView
         }
         pendingMoveDoubleClick = false;
         pendingAlignmentAnchor = null;
+        if (offset != default)
+        {
+            cursorScreen = e.GetPosition(this);
+            editPointerOffset = default;
+        }
         if (drag == Drag.None)
         {
             SetModifierHover(e.KeyModifiers.HasFlag(KeyModifiers.Control), alt);
@@ -1196,6 +1235,13 @@ public sealed partial class CanvasView
             return;
         }
         // Losing the pointer mid-drag (the window lost focus, a popup opened) must not leave an edit hanging open.
+        if (drag == Drag.Pan && HasPolygonDraft)
+        {
+            drag = Drag.Lasso;
+            UpdateCursor();
+            InvalidateCanvas();
+            return;
+        }
         if (IsDragging || drag == Drag.Pan) { CancelInteraction(); UpdateCursor(); }
     }
 
@@ -1741,7 +1787,7 @@ public sealed partial class CanvasView
             if (flag == KeyModifiers.None) return;
             dragModifiers = down ? dragModifiers | flag : dragModifiers & ~flag;
             if (flag == KeyModifiers.Shift && !down) horizontalDrag = null;
-            if (drag is Drag.ArtboardMove or Drag.ArtboardCopy) UpdateArtboardOffset(currentDocument);
+            if (drag is Drag.ArtboardMove or Drag.ArtboardCopy) UpdateArtboardTranslation();
             if (drag == Drag.MoveSelection)
                 selectionOffset = SnappedSelectionOffset(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Control));
             if (drag == Drag.WarpNode && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)
@@ -1972,6 +2018,17 @@ public sealed partial class CanvasView
     /// <summary>Tool keys that depend on what the canvas is doing. Returns true when the key was used.</summary>
     public bool HandleKeyDown(KeyEventArgs e)
     {
+        if (e.Key == Key.Space && IsDragging)
+        {
+            if (!spaceDown)
+            {
+                spaceDown = true;
+                ShowLibraryCopyCue(false);
+                UpdateCursor();
+                InvalidateCanvas();
+            }
+            return true;
+        }
         if (sceneModelDraft != null && ModelKey(e)) return true;
         if (geometryHarmonize != null && HarmonizeKey(e)) return true;
         if (cameraPose != null && HandleCameraKey(e)) return true;
@@ -2055,6 +2112,11 @@ public sealed partial class CanvasView
                 }
                 if (drag != Drag.None || polygon.Count > 0) { CancelInteraction(); return true; }
                 if (cropRect != null) { CancelCrop(); return true; }
+                if (session.HasMultipleArtboardsSelected)
+                {
+                    session.FocusArtboard(session.ActiveArtboard!.Id);
+                    return true;
+                }
                 if (session.Tool == Tool.Move && MoveGroupScope is { } scope)
                 {
                     moveGroupScope = session.Document.ParentOf(scope.Id)?.Id;
@@ -2084,7 +2146,9 @@ public sealed partial class CanvasView
             case Key.Left or Key.Right or Key.Up or Key.Down:
                 var step = shift ? 10 : 1;
                 int dx = e.Key == Key.Left ? -step : e.Key == Key.Right ? step : 0, dy = e.Key == Key.Up ? -step : e.Key == Key.Down ? step : 0;
-                if (session.Tool == Tool.Move) session.Nudge(dx, dy);
+                if (session.Tool is Tool.Artboard or Tool.Move && session.HasMultipleArtboardsSelected)
+                    session.MoveSelectedArtboards(dx, dy);
+                else if (session.Tool == Tool.Move) session.Nudge(dx, dy);
                 else if (session.Tool is Tool.Marquee or Tool.Lasso or Tool.Wand && session.Selection != null) session.MoveSelection(dx, dy);
                 else return false;
                 return true;
@@ -2113,6 +2177,7 @@ public sealed partial class CanvasView
         if (e.Key != Key.Space || !spaceDown) return;
         spaceDown = false;
         UpdateCursor();
+        InvalidateCanvas();
     }
 
     private static double NextBrushSize(double size, bool grow, double maximum)

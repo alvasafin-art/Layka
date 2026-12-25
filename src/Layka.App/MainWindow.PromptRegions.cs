@@ -18,6 +18,7 @@ public sealed partial class MainWindow
 {
     private readonly StackPanel promptRegionList = new() { Spacing = 3, IsVisible = false };
     private EditorSession? regionOwner;
+    private Guid? regionArtboard;
     private PromptRegion[] listedRegions = [];
     private readonly Dictionary<int, TextBlock> regionPromptLabels = [];
     private RegionEditor? dockRegionEditor, canvasRegionEditor;
@@ -39,8 +40,10 @@ public sealed partial class MainWindow
     private void RefreshPromptRegions()
     {
         var regions = session?.Document.PromptRegions;
-        if (ReferenceEquals(session,regionOwner) && (regions == null || listedRegions.SequenceEqual(regions))) return;
-        if (ReferenceEquals(session, regionOwner) && regions != null && listedRegions.Length == regions.Count &&
+        var artboard = session?.ActiveArtboard?.Id;
+        var sameTarget = ReferenceEquals(session, regionOwner) && artboard == regionArtboard;
+        if (sameTarget && (regions == null || listedRegions.SequenceEqual(regions))) return;
+        if (sameTarget && regions != null && listedRegions.Length == regions.Count &&
             listedRegions.Zip(regions).All(pair => pair.First.Number == pair.Second.Number && pair.First.Enabled == pair.Second.Enabled))
         {
             // Keep other controls under the pointer in place while finishing an inline text edit.
@@ -48,9 +51,10 @@ public sealed partial class MainWindow
             listedRegions = regions.ToArray();
             return;
         }
-        finishDockRegionEdit?.Invoke(ReferenceEquals(session, regionOwner));
-        if (!ReferenceEquals(session, regionOwner)) finishRegionCard?.Invoke(false);
+        finishDockRegionEdit?.Invoke(sameTarget);
+        if (!sameTarget) finishRegionCard?.Invoke(false);
         regionOwner = session;
+        regionArtboard = artboard;
         listedRegions = regions?.ToArray() ?? [];
         promptRegionList.Children.Clear();
         regionPromptLabels.Clear();
@@ -117,7 +121,7 @@ public sealed partial class MainWindow
                     finishDockRegionEdit = null;
                     group.Children.Remove(editor.Body);
                     card.Background = Brushes.Transparent;
-                    if (save) SaveRegionPrompt(owner, editor.Value);
+                    if (save) SaveRegionPrompt(owner, artboard, editor.Value);
                     else if (editorInToolbar && ReferenceEquals(owner, session)) RefreshAiFloatingUi();
                 }
                 finishDockRegionEdit = Finish;
@@ -179,15 +183,17 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(button, label);
     }
 
-    private void SaveRegionPrompt(EditorSession owner, PromptRegion original)
+    private void SaveRegionPrompt(EditorSession owner, Guid? artboard, PromptRegion original)
     {
-        if (ReferenceEquals(owner, session) && owner.Document.PromptRegions.FirstOrDefault(r => r.Number == original.Number) is { } current)
+        if (ReferenceEquals(owner, session) && owner.ActiveArtboard?.Id == artboard &&
+            owner.Document.PromptRegions.FirstOrDefault(r => r.Number == original.Number) is { } current)
             owner.ChangePromptRegion(current with { Prompt = original.Prompt, IsText = original.IsText, Flux = original.Flux });
     }
 
     private void OpenRegionPrompt(PromptRegion region, Point point)
     {
         if (session is not { } owner) return;
+        var artboard = owner.ActiveArtboard?.Id;
         finishRegionCard?.Invoke(true);
         if (ActiveTutorial is { Id: "02в" } && string.IsNullOrEmpty(region.Prompt) && region.Number is 1 or 2)
         {
@@ -219,7 +225,7 @@ public sealed partial class MainWindow
             finishRegionCard = null;
             canvasRegionEditor = null;
             regionCardLayer.Children.Remove(card);
-            if (save) SaveRegionPrompt(owner, editor.Value);
+            if (save) SaveRegionPrompt(owner, artboard, editor.Value);
             else if (editorInToolbar && ReferenceEquals(owner, session)) RefreshAiFloatingUi();
         }
         finishRegionCard = Finish;

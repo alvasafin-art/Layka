@@ -1144,10 +1144,12 @@ public sealed partial class MainWindow
     public async Task PlacePaths(IEnumerable<string> paths, SKPoint? at)
     {
         if (session is not { } target) return;
+        var artboard = target.ActiveArtboard?.Id;
+        bool SameTarget() => session == target && target.ActiveArtboard?.Id == artboard;
         var placedRaster = false;
         foreach (var path in paths.OrderBy(IsSceneModelPath))
         {
-            if (session != target) return;
+            if (!SameTarget()) return;
             try
             {
                 var name = Path.GetFileNameWithoutExtension(path);
@@ -1164,19 +1166,19 @@ public sealed partial class MainWindow
                 {
                     // Into an existing document, a Photoshop file's layers arrive inside a folder named after it.
                     // The file's layers join what the document already holds, so they get what is left of its budget.
-                    if (await ImportPhotoshop(path, DocumentLimits.DocumentPixelBudget - session.Document.RasterPixels()) is not { } import) continue;
-                    if (target != session) { import.Discard(); continue; }
-                    session.PlacePhotoshop(import, name, at);
+                    if (await ImportPhotoshop(path, target.RemainingRasterBudget) is not { } import) continue;
+                    if (!SameTarget()) { import.Discard(); return; }
+                    target.PlacePhotoshop(import, name, at);
                 }
                 else if (RawImporter.IsRaw(path))
                 {
                     if (await DevelopRaw(path) is not { } developed) continue;
-                    if (target != session) { developed.Dispose(); continue; }
-                    session.AddImageLayer(name, developed, at);
+                    if (!SameTarget()) { developed.Dispose(); return; }
+                    target.AddImageLayer(name, developed, at);
                 }
                 else if (SvgImporter.IsSvg(path))
                 {
-                    var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
+                    var budget = target.RemainingRasterBudget;
                     var revision = target.Revision;
                     var fitting = new SKSizeI(target.Document.Width, target.Document.Height);
                     var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget, fitting)));
@@ -1192,14 +1194,14 @@ public sealed partial class MainWindow
                 else
                 {
                     var pixels = await Task.Run(() => ImageFiles.Load(path, preserveProfile: true));
-                    if (session != target) { pixels.Dispose(); return; }
+                    if (!SameTarget()) { pixels.Dispose(); return; }
                     target.AddImageLayer(name, pixels, at);
                 }
                 placedRaster = true;
             }
             catch (Exception error) { await ShowImageImportProblem(path, "Import couldn't finish", error); }
         }
-        if (placedRaster && session == target && VisibleSceneModel == null) SelectTool(Tool.Move);
+        if (placedRaster && SameTarget() && VisibleSceneModel == null) SelectTool(Tool.Move);
     }
 
     /// <summary>

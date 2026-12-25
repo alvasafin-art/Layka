@@ -137,7 +137,10 @@ public sealed partial class EditorSession
     }
 
     private void NotifyLayerSelection(bool selectionOnly, bool reveal)
-        => NotifyLayerChange(selectionOnly ? LayerChangeKind.Selection : LayerChangeKind.General, reveal: reveal);
+    {
+        additionalArtboards.Clear();
+        NotifyLayerChange(selectionOnly ? LayerChangeKind.Selection : LayerChangeKind.General, reveal: reveal);
+    }
 
     private void NotifyLayerChange(LayerChangeKind change, Layer? strokeLayer = null, bool reveal = false)
     {

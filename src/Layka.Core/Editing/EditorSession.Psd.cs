@@ -17,22 +17,25 @@ public sealed partial class EditorSession
     /// </summary>
     public Layer PlacePhotoshop(PsdImport import, string name, SKPoint? center = null)
     {
-        var incoming = import.Layers;
+        var placed = import.PlacementDocument(out var frame);
         if (!import.Profile.Equals(document.Profile))
         {
-            var contents = new EditorSession(import.ToLayerDocument());
-            contents.ConvertColorProfile(document.Profile, flatten: false); incoming = contents.Document.Layers;
-            if (document.RasterPixels() + contents.Document.RasterPixels() > DocumentLimits.DocumentPixelBudget) throw PsdException.TooLarge();
+            var contents = new EditorSession(placed);
+            contents.ConvertColorProfile(document.Profile, flatten: false);
+            placed = contents.Document;
         }
+        if (placed.RasterPixels() > RemainingRasterBudget) throw PsdException.TooLarge();
+        var incoming = placed.Layers;
         if (document.AllLayers().Count() + Document.Flatten(incoming).Count() + 1 > MaxLayers) throw PsdException.TooLarge();
         var group = Layer.Group(name);
         Apply("Import Photoshop File", () =>
         {
             if (center is { } at)
             {
-                var box = SKRect.Empty;
-                foreach (var leaf in Document.Flatten(incoming).Where(l => l.Pixels != null))
-                    box = box.IsEmpty ? leaf.Bounds : SKRect.Union(box, leaf.Bounds);
+                var box = frame;
+                if (box.IsEmpty)
+                    foreach (var leaf in Document.Flatten(incoming).Where(l => l.Pixels != null))
+                        box = box.IsEmpty ? leaf.Bounds : SKRect.Union(box, leaf.Bounds);
                 if (!box.IsEmpty)
                 {
                     double dx = Math.Round(at.X - box.MidX), dy = Math.Round(at.Y - box.MidY);
