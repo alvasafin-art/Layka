@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Layka.AI;
 using Layka.App.AI;
@@ -141,12 +142,14 @@ public partial class GenerationDockTests
                 Pump();
                 Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
             }
+            MenuFlyout Actions() => Assert.IsType<MenuFlyout>(Visible("AiResultActions").Flyout);
+            MenuItem Delete() => Actions().Items.OfType<MenuItem>().Single(i => i.Name == "AiDeleteOthers");
             await Run("AiRun");
             Assert.Equal(prompt.Text, session.AiVariantGroup!.Name);
             Assert.Same(session.AiVariantGroup, session.Document.Layers[1]);
             Assert.Equal(overlay.Id, session.Document.Layers[^1].Id);
             Assert.True(session.AiVariantGroup.Collapsed);
-            Assert.False(Visible("AiDeleteOthers").IsEffectivelyEnabled);
+            Assert.False(Delete().IsEnabled);
             await Run("AiRepeat");
             Assert.Equal(2, session.AiVariantGroup!.AiVariants().Count);
             Assert.Equal(uploads[0], uploads[1]);
@@ -155,16 +158,23 @@ public partial class GenerationDockTests
             Screenshots.Save(window, "ai-related-properties-" + language);
             void DeleteOthers()
             {
-                var button = Visible("AiDeleteOthers");
+                Assert.True(Visible("AiContinue").IsEffectivelyEnabled);
+                var button = Visible("AiResultActions");
                 Assert.True(button.IsEffectivelyEnabled);
                 var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
                 Pump();
+                var menu = Actions();
+                Assert.True(menu.IsOpen);
+                Assert.Equal(new[] { "AiReturn", "AiDeleteOthers" }, menu.Items.OfType<MenuItem>().Select(i => i.Name));
+                Screenshots.Save(window, "ai-menu-" + (prompt.IsEffectivelyVisible ? "properties-" : "strip-") + language);
+                Assert.True(Delete().IsEnabled);
+                Delete().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                menu.Hide();
+                Pump();
                 Assert.Single(session.AiVariantGroup!.AiVariants());
-                Assert.False(Visible("AiDeleteOthers").IsEffectivelyEnabled);
-                Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible &&
-                    b.Name is "AiResultActions" or "AiContinue" or "AiReturn" or "AiCloseResults");
+                Assert.False(Delete().IsEnabled);
             }
             DeleteOthers();
             session.Undo();
@@ -181,6 +191,10 @@ public partial class GenerationDockTests
             DeleteOthers();
             await Run("AiRepeat");
             Assert.Equal(2, session.AiVariantGroup!.AiVariants().Select(v => v.Name).Distinct().Count());
+            Actions().Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Pump();
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal(ru ? "Красный чайник" : "Red teapot", prompt.Text);
             session.Undo();
             session.Undo();
             Assert.Equal(3, session.AiVariantGroup!.AiVariants().Count);

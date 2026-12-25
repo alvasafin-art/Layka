@@ -521,7 +521,7 @@ public sealed partial class MainWindow
                 aiEngineCombo.Width = double.NaN;
                 aiEngineCombo.MaxWidth = Math.Clamp(aiComposer.Width - 224, 96, 294);
             }
-            bool labels = canvas.Bounds.Width >= 540;
+            bool labels = canvas.Bounds.Width >= 580;
             if (showResultLabels != labels)
             {
                 showResultLabels = labels;
@@ -719,7 +719,7 @@ public sealed partial class MainWindow
             void Fit()
             {
                 glyph.IsVisible = !inspector || inspectorHost.Bounds.Width >= 240;
-                label.IsVisible = inspector || canvas.Bounds.Width >= 540;
+                label.IsVisible = inspector || canvas.Bounds.Width >= 580;
             }
             Fit();
             if (inspector) button.SizeChanged += (_, _) => Fit();
@@ -734,15 +734,30 @@ public sealed partial class MainWindow
         }), again, "Repeat");
         repeat.IsEnabled = state.LastRun?.Group == group.Id;
         ToolTip.SetTip(repeat, Locale.T("Generate more variants from the same source and prompt"));
-        repeat.Background = Palette.Field;
 
         var owner = session;
         var chosen = variants[selected];
-        var delete = ActionButton(AiToolButton("AiDeleteOthers", Icons.Trash, "Delete others", () =>
+        var edit = ActionButton(AiToolButton("AiContinue", Icons.AiEdit, "Edit Image", () =>
+            OpenToolbarPrompt(AiTaskKind.ImageEdit)), Icons.AiEdit, "Edit");
+        edit.Background = Palette.Field;
+        var more = AiToolButton("AiResultActions", Icons.MoreActions, "More", () => { });
+        var menu = AiCommandMenu(inspector ? PlacementMode.BottomEdgeAlignedRight : PlacementMode.TopEdgeAlignedRight);
+        menu.VerticalOffset = inspector ? 4 : -4;
+        var back = new MenuItem { Name = "AiReturn", Header = Locale.T("To prompt"), Icon = Icons.Create(Icons.Undo, 16) };
+        back.Click += (_, _) =>
+        {
+            if (session == owner && !ToolbarBusy && owner.AiVariantGroup == group)
+                OpenToolbarPrompt(state.LastRun is { } last && last.Group == group.Id ? last.Task : EditorTask);
+        };
+        var delete = new MenuItem { Name = "AiDeleteOthers", Header = Locale.T("Delete others"),
+            Icon = Icons.Create(Icons.Trash, 16), IsEnabled = owner.CanDeleteOtherAiVariants(group, chosen) };
+        delete.Click += (_, _) =>
         {
             if (session == owner && !ToolbarBusy) owner.DeleteOtherAiVariants(group, chosen);
-        }), Icons.Trash, "Delete others");
-        delete.IsEnabled = owner.CanDeleteOtherAiVariants(group, chosen);
+        };
+        menu.Items.Add(back);
+        menu.Items.Add(delete);
+        more.Flyout = menu;
         Control result;
         if (inspector)
         {
@@ -750,15 +765,18 @@ public sealed partial class MainWindow
             var head = new Grid { ColumnDefinitions = new("*,Auto") };
             head.Children.Add(title);
             AddAt(head, Ui.Row(5, Ui.Label($"{selected + 1} / {count}", Palette.Secondary, 12), nav), 1);
-            var actions = new Grid { ColumnDefinitions = new("0.82*,1.18*") };
+            var actions = new Grid { ColumnDefinitions = new("*,*") };
             actions.Children.Add(compare);
-            AddAt(actions, delete, 1);
-            result = Ui.Column(5, head, tiles, actions, repeat);
+            AddAt(actions, repeat, 1);
+            var changes = new Grid { ColumnDefinitions = new("*,Auto") };
+            changes.Children.Add(edit);
+            AddAt(changes, more, 1);
+            result = Ui.Column(5, head, tiles, actions, changes);
         }
         else
         {
             var divider = new Border { Width = 1, Height = 20, Background = Palette.Rule, Margin = new Thickness(3, 0) };
-            result = new AiPromptToolbar(row, Ui.Row(2, divider, compare, repeat, delete));
+            result = new AiPromptToolbar(row, Ui.Row(2, divider, compare, repeat, edit, more));
         }
         result.IsEnabled = !ToolbarBusy;
         var holder = inspector ? aiPropertyResults : aiResultBar;
