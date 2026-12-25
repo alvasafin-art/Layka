@@ -153,13 +153,14 @@ public sealed unsafe partial class BrushStroke
     // Uniform full flow only needs the two rounded endpoint masks.
     // Pressure tapers and partial flow use the more general projection below.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    private void SweepVector(Span<ushort> row, int left, int scanline, ref int firstX, ref int lastX, Segment s, int[]? depth, bool endpoint = false)
+    private void SweepVector(Span<ushort> row, int left, int scanline, ref int firstX, ref int lastX, Segment s, int[]? depth, Projection projection, bool deferOpacity = false)
     {
         if (depth != null || s.Start != s.End)
         {
-            SweepDynamic(row, left, scanline, ref firstX, ref lastX, s, depth, endpoint);
+            SweepDynamic(row, left, scanline, ref firstX, ref lastX, s, depth, projection, deferOpacity);
             return;
         }
+        var endpoint = projection == Projection.Forward;
         var centerX = s.A.X;
         var y = scanline + .5f - s.A.Y;
         var vx = s.B.X - s.A.X;
@@ -233,8 +234,9 @@ public sealed unsafe partial class BrushStroke
     // sum of optical depths. Both use the same swept distance as the scalar path.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     private void SweepDynamic(Span<ushort> row, int left, int y, ref int firstX, ref int lastX,
-        Segment s, int[]? depth, bool endpoint)
+        Segment s, int[]? depth, Projection projection, bool deferOpacity)
     {
+        var endpoint = projection == Projection.Forward;
         var d = s.Delta;
         var l2 = d.X * d.X + d.Y * d.Y;
         var length = MathF.Sqrt(l2);
@@ -263,7 +265,7 @@ public sealed unsafe partial class BrushStroke
             var squared = u * u + v * v;
             var dot = u * dx + v * dy;
             var t = one;
-            if (!endpoint && l2 > 0)
+            if (projection == Projection.General && l2 > 0)
             {
                 var numerator = r0 * dot + dr * squared;
                 var denominator = r0 * Vector256.Create(l2) + dr * dot;
@@ -276,7 +278,8 @@ public sealed unsafe partial class BrushStroke
             var b = v - t * dy;
             var r = r0 + t * dr;
             var dist = a * a + b * b;
-            var old = Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i)));
+            var old = depth != null && deferOpacity ? zero :
+                Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i)));
             Vector256<float> next;
             if (depth == null)
             {
@@ -290,7 +293,13 @@ public sealed unsafe partial class BrushStroke
             else
             {
                 Vector256<float> peak, prior;
-                if (doses != null)
+                if (projection == Projection.Tail)
+                {
+                    // The radial mask and feed are both falling over this tile.
+                    // Only the chord integral can add paint.
+                    peak = prior = zero;
+                }
+                else if (doses != null)
                 {
                     peak = OpticalMask(doses, dist, r, hard, scale, limit);
                     prior = l2 > 0 ? OpticalMask(doses, squared, r0, hard, scale, limit) : zero;
@@ -300,15 +309,24 @@ public sealed unsafe partial class BrushStroke
                     // Feed changes along the segment. Project first, then convert
                     // coverage to optical depth, just as in the scalar integrator.
                     var amount = WeightAt(weights, dist, r, hard, scale, limit) * (flow + t * df);
-                    if (s.StartFlow != s.EndFlow || s.Start != s.End)
+                    if (!endpoint && (s.StartFlow != s.EndFlow || s.Start != s.End))
                     {
                         var ex = u - dx;
                         var ey = v - dy;
                         amount = Avx.Max(amount, WeightAt(weights, ex * ex + ey * ey,
                             Vector256.Create(s.End), hard, scale, limit) * Vector256.Create(s.EndFlow));
                     }
-                    peak = Depth(amount);
-                    prior = l2 > 0 ? Depth(WeightAt(weights, squared, r0, hard, scale, limit) * flow) : zero;
+                    var initial = l2 > 0 ? WeightAt(weights, squared, r0, hard, scale, limit) * flow : zero;
+                    if (Avx.MoveMask(Avx.CompareGreaterThan(amount, initial)) == 0)
+                    {
+                        if (!trailing) continue;
+                        peak = prior = zero;
+                    }
+                    else
+                    {
+                        peak = Depth(amount);
+                        prior = Depth(initial);
+                    }
                 }
                 var deposit = Avx.Max(zero, peak - prior);
                 if (trailing && Avx.MoveMask(Avx.CompareLessThan(dot, Vector256.Create(l2))) != 0)
@@ -334,10 +352,29 @@ public sealed unsafe partial class BrushStroke
                 var total = Avx2.Min(Vector256.Create(20 * DepthScale),
                     Vector256.LoadUnsafe(ref cell) + Avx.ConvertToVector256Int32(deposit));
                 total.StoreUnsafe(ref cell);
-                next = Avx.RoundToNearestInteger(Lookup(alpha, Avx.ConvertToVector256Single(total) *
-                    Vector256.Create(DepthOpacity.Scale / (float)DepthScale), Vector256.Create(DepthOpacity.Values.Length - 1)));
+                if (deferOpacity) continue;
+                next = OpacityAt(alpha, total);
             }
             StoreChanges(ref first, i, left, old, Avx.Max(old, next), ref firstX, ref lastX);
+        }
+    }
+
+    private static Vector256<float> OpacityAt(float* alpha, Vector256<int> total) =>
+        Avx.RoundToNearestInteger(Lookup(alpha, Avx.ConvertToVector256Single(total) *
+            Vector256.Create(DepthOpacity.Scale / (float)DepthScale), Vector256.Create(DepthOpacity.Values.Length - 1)));
+
+    // The integrator only reads depth. Convert it to display coverage once
+    // per batch, without quantizing or skipping any individual exposure.
+    private static void ResolveDepth(Span<ushort> row, int left, int y, int[] depth, ref int firstX, ref int lastX)
+    {
+        ref var first = ref row[0];
+        fixed (float* alpha = DepthOpacity.Values)
+        for (int i = 0; i < row.Length; i += 8)
+        {
+            var total = Vector256.LoadUnsafe(ref depth[(y & 63) * 64 + i]);
+            if (Avx.TestZ(total, total)) continue;
+            var old = Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i)));
+            StoreChanges(ref first, i, left, old, Avx.Max(old, OpacityAt(alpha, total)), ref firstX, ref lastX);
         }
     }
 

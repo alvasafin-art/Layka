@@ -161,16 +161,28 @@ public sealed unsafe partial class BrushStroke
     // A tile entirely ahead of a run sees a monotonically rising mask:
     // only its start and end caps matter. A tile behind sees no deposit.
     // Straddling tiles retain the exact segment projections, including turns.
+    private enum Projection { General, Forward, Tail, Empty }
+
     private readonly record struct Segment(SKPoint A, SKPoint B, float Start, float End, float StartFlow = 1, float EndFlow = 1)
     {
         internal SKPoint Delta => B - A;
 
         // The derivative of normalized distance has a linear numerator
         // along the segment. Bound it at each end over the whole tile.
-        internal int Direction(int left, int top, int right, int bottom, bool trailing)
+        internal Projection Classify(int left, int top, int right, int bottom, float support, bool trailing)
         {
             var d = Delta;
             var dr = End - Start;
+            var reach = Math.Max(Start, End);
+            if (trailing)
+            {
+                // Distance between the tile and the bounding box of the centreline.
+                // Include the antialias rim, even for a completely hard tip.
+                var gapX = Math.Max(0, Math.Max(Math.Min(A.X, B.X) - right, left - Math.Max(A.X, B.X)));
+                var gapY = Math.Max(0, Math.Max(Math.Min(A.Y, B.Y) - bottom, top - Math.Max(A.Y, B.Y)));
+                var outer = reach * support + 1;
+                if (gapX * gapX + gapY * gapY > outer * outer) return Projection.Empty;
+            }
             var x = d.X > 0 ? left : right;
             var y = d.Y > 0 ? top : bottom;
             var near = (x - B.X) * d.X + (y - B.Y) * d.Y;
@@ -187,10 +199,10 @@ public sealed unsafe partial class BrushStroke
             }
             // A partial-flow tail extends at most one radius beyond the
             // closest approach. A rising feed can still affect the rear cap.
-            if (near >= 0) return 1;
-            if (EndFlow > StartFlow || far > 0) return 0;
-            var reach = Math.Max(Start, End);
-            return !trailing || far * far > reach * reach * (d.X * d.X + d.Y * d.Y) ? -1 : 0;
+            if (near >= 0 && EndFlow >= StartFlow) return Projection.Forward;
+            if (EndFlow > StartFlow || far > 0) return Projection.General;
+            return !trailing || far * far > reach * reach * (d.X * d.X + d.Y * d.Y)
+                ? Projection.Empty : Projection.Tail;
         }
     }
 
@@ -264,10 +276,12 @@ public sealed unsafe partial class BrushStroke
                 for (int i = 0; i <= count; i++)
                 {
                     var s = i < count ? segments[i] : default;
-                    var direction = i < count ? s.Direction(x, area.Top, right, area.Bottom, depth != null) : 0;
+                    var projection = i < count
+                        ? s.Classify(x, area.Top, right, area.Bottom, profile.Extent, depth != null)
+                        : Projection.Empty;
                     // For partial flow a receding edge still deposits paint.
                     // Only skip the inner projections entirely in the forward half-plane.
-                    if (direction > 0 && s.StartFlow == s.EndFlow)
+                    if (projection == Projection.Forward)
                     {
                         if (run < 0) run = i;
                         continue;
@@ -278,21 +292,27 @@ public sealed unsafe partial class BrushStroke
                         var b = segments[i - 1];
                         var span = new Segment(a.A, b.B, a.Start, b.End, a.StartFlow, b.EndFlow);
                         for (var y = area.Top; y < area.Bottom; y++)
-                            SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, span, depth, endpoint: true);
+                            SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, span, depth, Projection.Forward, deferOpacity: true);
                         run = -1;
                     }
                     if (i == count) break;
-                    if (direction < 0) continue;
+                    if (projection == Projection.Empty) continue;
                     for (var y = area.Top; y < area.Bottom; y++)
-                        SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, s, depth);
+                        SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, s, depth, projection, deferOpacity: true);
                 }
+                if (depth != null)
+                    for (var y = area.Top; y < area.Bottom; y++)
+                        ResolveDepth(coverage.WritableRowSegment(x, y, side), x, y, depth, ref first, ref end);
                 if (first < right && end > first)
                     changed = Geometry.Union(changed, new SKRectI(first, area.Top, Math.Min(right, end), area.Bottom));
             }
             if (!computingCoverage && !changed.IsEmpty) RecomputeBand(changed);
             damage[index] = changed;
         }
-        if (BrushBands(bounds) == 1)
+        // At partial flow each pass integrates exposure. Account for the
+        // complete input batch when deciding whether to parallelize tile rows.
+        var passes = opticalDepth == null ? 1 : count;
+        if (rows == 1 || (long)bounds.Width * bounds.Height * passes < ParallelBrushPixels)
             for (int i = 0; i < rows; i++) Render(i);
         else Parallel.For(0, rows, Render);
         dirty = RecordDamage(damage);
@@ -414,7 +434,7 @@ public sealed unsafe partial class BrushStroke
                     if (vector && row.Length >= 8)
                     {
                         var n = row.Length & ~7;
-                        SweepVector(row[..n], x, y, ref first, ref lastX, segment, depth, endpoint: length2 == 0);
+                        SweepVector(row[..n], x, y, ref first, ref lastX, segment, depth, length2 == 0 ? Projection.Forward : Projection.General);
                         x += n;
                         row = row[n..];
                     }

@@ -624,9 +624,11 @@ public sealed unsafe partial class BrushStroke : IDisposable
         tile.Damage = dirty;
     }
 
+    private const int ParallelBrushPixels = 96_000;
+
     private static int BrushBands(SKRectI rect)
     {
-        if ((long)rect.Width * rect.Height < 96_000) return 1;
+        if ((long)rect.Width * rect.Height < ParallelBrushPixels) return 1;
         var tileRows = (rect.Bottom - 1) / StrokeCoverage.TileSize - rect.Top / StrokeCoverage.TileSize + 1;
         return Math.Min(tileRows, Math.Min(Environment.ProcessorCount, 8));
     }

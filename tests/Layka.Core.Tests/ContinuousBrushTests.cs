@@ -124,6 +124,30 @@ public class ContinuousBrushTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Entering_the_canvas_at_low_flow_preserves_exposure_across_batches(bool pressureFlow)
+    {
+        using var original = Pixels.NewColor(384, 192);
+        var settings = BrushSettings.PaintDefaults with
+            { Size = 160, Hardness = .8, Flow = .12, PressureFlow = pressureFlow };
+        using var batch = new BrushStroke(original, settings, BrushMode.Paint, SKColors.Black);
+        using var single = new BrushStroke(original, settings, BrushMode.Paint, SKColors.Black);
+        using var actual = batch.Working;
+        using var expected = single.Working;
+        batch.AddPoint(new(-118, 95));
+        single.AddPoint(new(-118, 95));
+        var path = Enumerable.Range(1, 128).Select(i =>
+            new BrushSample(new(-118 + 4 * i, 95 + 10 * MathF.Sin(.07f * i)), 1 - i / 512f)).ToArray();
+        foreach (var chunk in path.Chunk(16)) batch.AddPoints(chunk);
+        foreach (var sample in path) single.AddSample(sample);
+        var a = actual.GetPixelSpan();
+        var b = expected.GetPixelSpan();
+        for (int i = 3; i < a.Length; i += 4) Assert.InRange(Math.Abs(a[i] - b[i]), 0, 1);
+        Assert.InRange(actual.GetPixel(10, 95).Alpha, 1, 60);
+    }
+
+    [Theory]
     [InlineData(.1)]
     [InlineData(.42)]
     public void Small_changes_in_pressure_cannot_switch_off_flow_buildup(double flow)
