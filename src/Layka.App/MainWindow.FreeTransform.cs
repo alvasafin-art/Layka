@@ -15,6 +15,7 @@ public sealed partial class MainWindow
         if (session == null || IsDragging) return;
         canvas.ShowTransformControls = true;
         SelectTool(Tool.Move);
+        BeginManualEditing();
         canvas.TargetTransformSelection();
         canvas.FreeMode = TransformMode.Scale;
         session.BeginFreeTransform();

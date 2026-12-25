@@ -19,7 +19,7 @@ using System.Text.Json.Nodes;
 
 namespace Layka.App.Tests;
 
-public class GenerationDockTests
+public partial class GenerationDockTests
 {
     private static void ClickToolbar(MainWindow window, string name)
     {
@@ -2049,7 +2049,7 @@ public class GenerationDockTests
     }
 
     [AvaloniaFact]
-    public void Toolbar_close_restores_selection_context_while_collapse_keeps_the_manual_task()
+    public void Toolbar_close_and_collapse_hide_context_and_preserve_operation_drafts()
     {
         var language = Locale.Language;
         Locale.Language = "ru";
@@ -2057,7 +2057,7 @@ public class GenerationDockTests
         var owner = EditorSession.NewCanvas(520, 340, SKColors.CornflowerBlue);
         try
         {
-            window.Settings.AiShowContextBounds = true;
+            window.Settings.AiContextMode = AiContextDisplay.Preparing;
             window.Settings.RememberAiPrompts = true;
             window.Show();
             window.AddSession(owner);
@@ -2094,6 +2094,11 @@ public class GenerationDockTests
             Create();
             prompt.Text = "Создать градиент";
             Pump();
+            window.SelectTool(Tool.Text);
+            Pump();
+            Assert.False(prompt.IsEffectivelyVisible);
+            ClickToolbar(window, "AiResumeDraft");
+            Assert.Equal("Создать градиент", prompt.Text);
             Create("AiMoreTools");
             Assert.False(prompt.IsEffectivelyVisible);
             Create("AiMoreTools");
@@ -2103,7 +2108,8 @@ public class GenerationDockTests
             {
                 ClickToolbar(window, collapse ? "CollapseAiPrompt" : "CloseAiPrompt");
                 Assert.False(prompt.IsEffectivelyVisible);
-                Assert.Equal(!collapse, window.Canvas.AiContextBounds.HasValue);
+                Assert.Null(window.Canvas.AiContextBounds);
+                Assert.Equal(collapse ? "Создать градиент" : "Заменить выделение", prompt.Text);
                 Assert.True(Screenshots.Save(window, collapse ? "ux-toolbar-minimized" : "ux-toolbar-closed"));
                 ClickToolbar(window, "AiPrimary");
                 Assert.Equal("Заменить выделение", prompt.Text);

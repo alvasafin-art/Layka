@@ -108,6 +108,8 @@ public sealed partial class CanvasView : Decorator
             ResetFrameScheduler(detach: true);
             if (drag == Drag.Stroke) CancelInteraction();
             antsTimer.Stop();
+            aiLabelTimer?.Dispose();
+            aiLabelTimer = null;
             navigationPreview?.Stop();
             viewportSurface = new(); // Pending playback retains the old surface until its last operation finishes.
             antsRedrawPending = false;
@@ -159,10 +161,29 @@ public sealed partial class CanvasView : Decorator
     public double Zoom => zoom;
     private SKRectI? aiContextBounds;
     private (int Width, int Height) observedCanvasSize;
+    private IDisposable? aiLabelTimer;
+    internal bool AiContextLabelVisible => aiLabelTimer != null && drag != Drag.SelectionBrush;
     public SKRectI? AiContextBounds
     {
         get => aiContextBounds;
-        set { if (aiContextBounds == value) return; aiContextBounds = value; InvalidateCanvas(); }
+        set => SetAiContext(value);
+    }
+
+    internal void SetAiContext(SKRectI? bounds, bool explain = false)
+    {
+        if (bounds == aiContextBounds && !explain) return;
+        // Moving the contour must not keep restarting the caption.
+        if (bounds == null || aiContextBounds == null || explain)
+        {
+            aiLabelTimer?.Dispose();
+            aiLabelTimer = bounds == null ? null : DispatcherTimer.RunOnce(() =>
+            {
+                aiLabelTimer = null;
+                InvalidateCanvas();
+            }, TimeSpan.FromSeconds(2));
+        }
+        aiContextBounds = bounds;
+        InvalidateCanvas();
     }
 
     private SKPoint? libraryDropPoint;

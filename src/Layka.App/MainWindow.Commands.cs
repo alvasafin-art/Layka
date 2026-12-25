@@ -260,6 +260,7 @@ public sealed partial class MainWindow
             aiRelightEntry,
             Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => session != null && !ToolbarBusy && !localUpscaleBusy),
             aiObjectSelectionEntry,
+            Item("Preview AI context", PreviewSelectionContext, enabled: () => session?.Selection != null && !ToolbarBusy, viewOnly: true),
             Line(),
             Sub("Operation settings", Parameters(AiTaskKind.Harmonize), Parameters(AiTaskKind.RemoveObject),
                 Parameters(AiTaskKind.GenerativeExpand), Parameters(AiTaskKind.DecomposeImage)),

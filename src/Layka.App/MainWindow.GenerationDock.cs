@@ -110,6 +110,10 @@ public sealed partial class MainWindow
         {
             if (presentedTask is { } task) RememberDocumentAiPrompt(presentedPromptDocument, task, aiFloatingPrompt.Text ?? "");
         };
+        aiFloatingPrompt.GotFocus += (_, _) => ResumePromptContext();
+        aiFloatingPrompt.AddHandler(PointerPressedEvent, (_, _) => ResumePromptContext(),
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        aiFloatingPrompt.TextInput += (_, _) => ResumePromptContext();
         aiFloatingPrompt.TextChanged += (_, _) =>
         {
             if (editorInToolbar || editorInDock && EditorTask == AiTaskKind.GenerateImage) RefreshAiFloatingUi();
@@ -165,10 +169,17 @@ public sealed partial class MainWindow
             if (placementChanged) RefreshEditorModels();
             return;
         }
+        // A selection made while composing an edit refines its scope. Seed only an
+        // empty Fill draft in this same document, and leave the original edit intact.
+        var draft = DocumentAiPrompt(session, task);
+        if (useToolbar && aiComposer.IsVisible && settings.RememberAiPrompts && ActiveTutorial == null &&
+            presentedPromptDocument == session && presentedTask == AiTaskKind.ImageEdit &&
+            task == AiTaskKind.GenerativeFill && draft.Length == 0 && !ToolbarState.ContextPaused)
+            draft = aiFloatingPrompt.Text ?? "";
         presentedTask = task;
         presentedPromptDocument = session;
         RefreshPanelReferences();
-        aiFloatingPrompt.Text = DocumentAiPrompt(session, task);
+        aiFloatingPrompt.Text = draft;
         dockOperationName.Text = Locale.T(DockTaskName(task));
         ToolTip.SetTip(aiFloatingMore!, $"{Locale.T("More AI operations")} · {Locale.T(task.DisplayName())}");
         AutomationProperties.SetName(dockOperation, Locale.Message("Choose AI operation · " + dockOperationName.Text));

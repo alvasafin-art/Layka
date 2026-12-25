@@ -187,6 +187,10 @@ public class AiEditableOutputTests
             w.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiToolsToggle")
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             s.SelectRect(new SKRect(250,160,330,240));
+            Assert.Null(w.Canvas.AiContextBounds);
+            Dispatcher.UIThread.RunJobs();
+            w.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiPrimary" && b.IsEffectivelyVisible)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(AutomaticAiMask.Geometry(new(250,160,330,240),s.Document.Bounds).Bounds,w.Canvas.AiContextBounds);
             Assert.True(Screenshots.Save(w,"ai-context-bounds"));
             async Task SetContext(int percent, bool save, bool reset = false)
@@ -243,8 +247,8 @@ public class AiEditableOutputTests
             Assert.True(w.Canvas.AiContextBounds!.Value.Width > defaultBounds.Width);
             await SetContext(200, save: true, reset: true);
             Assert.Equal(defaultBounds, w.Canvas.AiContextBounds);
-            w.Settings.AiShowContextBounds = false; w.AiTasks.SetConnectedForTests(); Dispatcher.UIThread.RunJobs(); Assert.Null(w.Canvas.AiContextBounds);
-            w.Settings.AiShowContextBounds = true; w.AiTasks.SetConnectedForTests(); Dispatcher.UIThread.RunJobs(); Assert.NotNull(w.Canvas.AiContextBounds);
+            w.Settings.AiContextMode = AiContextDisplay.Never; w.AiTasks.SetConnectedForTests(); Dispatcher.UIThread.RunJobs(); Assert.Null(w.Canvas.AiContextBounds);
+            w.Settings.AiContextMode = AiContextDisplay.Preparing; w.AiTasks.SetConnectedForTests(); Dispatcher.UIThread.RunJobs(); Assert.NotNull(w.Canvas.AiContextBounds);
             s.CropRatio = "1:1"; w.SelectTool(Tool.Crop); s.Crop(new(-11,-7,691,451),"Expand Canvas");
             Assert.Equal(new SKRect(0,0,702,458),w.Canvas.CropRect); s.Undo(); Assert.Equal(new SKRect(0,0,641,423),w.Canvas.CropRect);
             var pending = AiDialogs.Advanced(w,w.Settings,w.AiTasks,AiTaskKind.GenerateImage); Dispatcher.UIThread.RunJobs();

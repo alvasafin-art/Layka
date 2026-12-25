@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Collapse the AI prompt when switching to manual editing while keeping drafts and references available. An open edit can seed an empty fill prompt when you make a selection.
+- Show the AI context frame during local generation setup, with a brief caption. Choose when to show it in Editor settings or preview it from the AI menu.
+
 ## [1.2.3] - 2026-12-24
 
 - Choose the configured Direct API for Nano Banana 3 instead of a hidden or disconnected ComfyUI route. Keep explicit model choices when providers share a name.

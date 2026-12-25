@@ -134,7 +134,7 @@ public static partial class AiDialogs
 
     public static async Task<bool> SettingsDialog(Window owner, Settings settings, AiTaskService service, int page = 0,
         string? focusField = null, AiTaskKind? initialOperation = null, bool firstRun = false, Action? firstRunBack = null,
-        IReleaseSource? comfyReleases = null)
+        IReleaseSource? comfyReleases = null, Action<int>? previewPadding = null)
     {
         const string contextPaddingLabel = "Selection context padding";
         var live = service;
@@ -152,9 +152,21 @@ public static partial class AiDialogs
         });
         resetAdvice.Name = "ResetFirstUseTips";
         resetAdvice.Click += (_, _) => resetAdvice.Content = Translated("Советы вернутся после сохранения", "Tips will reset when you save");
-        var showContext = new Controls.EditorSwitch { Content = Locale.T("Show AI context bounds after selection"), IsChecked = settings.AiShowContextBounds };
+        const string contextLabel = "AI context display";
+        var contextMode = settings.AiContextMode;
+        var showContext = Ui.Combo(Enum.GetValues<AiContextDisplay>(), contextMode, mode => mode switch
+        {
+            AiContextDisplay.Always => "Always with a selection",
+            AiContextDisplay.Never => "Never",
+            _ => "When preparing generation"
+        }, value => contextMode = value, double.NaN);
+        showContext.Name = "AiContextMode";
+        Avalonia.Automation.AutomationProperties.SetName(showContext, Locale.T(contextLabel));
         var contextPercent = Ui.Number(settings.AiSelectionContextPercent, AutomaticAiMask.MinimumContextPercent,
-            AutomaticAiMask.MaximumContextPercent, _ => { }, step: 5, width: 130);
+            AutomaticAiMask.MaximumContextPercent, value =>
+            {
+                if (contextMode != AiContextDisplay.Never) previewPadding?.Invoke((int)value);
+            }, step: 5, width: 130);
         contextPercent.Name = "AiSelectionContextPercent";
         contextPercent.CornerRadius = Palette.FieldRadius;
         contextPercent.Padding = GenerationCapsulePadding;
@@ -923,7 +935,9 @@ public static partial class AiDialogs
         var resultsBelow = ToolbarOption("AiResultsBelow", "Show variants instead of the prompt", settings.AiResultsBelow);
         var keepPrompt = ToolbarOption("AiKeepPrompt", "Keep prompt open after generation", settings.AiKeepPrompt);
         var shiftCanvas = ToolbarOption("AiShiftCanvas", "Make room for the prompt on the canvas", settings.AiShiftCanvas);
-        var toolbarOptions = Ui.Column(10, labels, resultsBelow, keepPrompt, shiftCanvas);
+        const string collapseLabel = "Collapse prompt when switching to manual editing";
+        var collapseOnEdit = ToolbarOption("AiCollapseOnEdit", collapseLabel, settings.AiCollapseOnEdit);
+        var toolbarOptions = Ui.Column(10, labels, resultsBelow, keepPrompt, collapseOnEdit, shiftCanvas);
         void SyncToolbarOptions() => keepPrompt.IsEnabled = resultsBelow.IsChecked != true;
         resultsBelow.IsCheckedChanged += (_, _) => SyncToolbarOptions();
         SyncToolbarOptions();
@@ -1124,7 +1138,8 @@ public static partial class AiDialogs
                     Field("Icon style", SetupInput(iconPicker))),
                 EditorFields(Field("Workspace layout", SetupInput(layoutPicker)), accentOptions)),
             SettingsPair(
-                SettingsGroup(Ui.Column(14, SettingsTitle("AI tools"), toolbarOptions, showContext, rememberPrompts)),
+                SettingsGroup(Ui.Column(14, SettingsTitle("AI tools"), toolbarOptions, rememberPrompts,
+                    Field(contextLabel, SetupInput(showContext)))),
                 SettingsGroup(Ui.Column(14, SettingsTitle(Translated("Панели и файлы", "Panels and files")), groupedPanels, linkedSources, updates)), 720),
             SettingsGroup(Ui.Column(12, SettingsTitle(Translated("Подсказки", "Tips")), showTips, animateTips, resetAdvice)));
         Control GenerationRow(string title, string help, Control field)
@@ -1441,7 +1456,8 @@ public static partial class AiDialogs
             ("Operations", "назначение модель default", 6, operationTable, null, null),
             ("Models", "checkpoint vae encoder файлы веса", 1, models, null, null),
             ("First-use tips", "подсказки советы обучение подсветка tips help", 3, showTips, null, null),
-            ("Show AI context bounds", "output selection выделение контекст", 3, showContext, null, null),
+            (contextLabel, "output selection bounds выделение контекст рамка", 3, showContext, null, null),
+            (collapseLabel, "prompt collapse manual свернуть промпт запрос вручную", 3, collapseOnEdit, null, null),
             (contextPaddingLabel, "generations margin area выделение контекст отступ генерация", GenerationsPageIndex, contextPercent, null, null),
             ("Prompt provider", "улучшение промт cli api", 2, provider, null, null),
             ("Text model", "chatgpt luna comfy credits", 2, provider, null, null),
@@ -2451,7 +2467,8 @@ public static partial class AiDialogs
             settings.LearnedTips.Clear();
             if (owner is MainWindow editorWindow) editorWindow.ResetAdviceSession();
         }
-        settings.AiShowContextBounds = showContext.IsChecked == true;
+        settings.AiContextMode = contextMode;
+        settings.AiCollapseOnEdit = collapseOnEdit.IsChecked == true;
         settings.AiSelectionContextPercent = (int)(contextPercent.Value ?? AutomaticAiMask.DefaultContextPercent);
         settings.AiReferenceMegapixels = referenceSize;
         settings.AiVariantMode = execution;
