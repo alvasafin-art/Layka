@@ -599,6 +599,22 @@ public sealed partial class MainWindow
         toolSurface.Clip = geometry;
     }
 
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, VariantPreview> toolbarPreviews = new();
+    private sealed record VariantPreview(SKBitmap? Mask, Layka.ColorManagement.RgbProfile Profile, Avalonia.Media.Imaging.Bitmap Bitmap);
+
+    internal static Avalonia.Media.Imaging.Bitmap CreateVariantPreview(SKBitmap pixels, SKBitmap? mask, Layka.ColorManagement.RgbProfile profile)
+    {
+        // Full-context edits can occupy only a small part of the returned canvas.
+        var bounds = Pixels.ContentBounds(pixels);
+        if (mask != null && mask.Width == pixels.Width && mask.Height == pixels.Height)
+        {
+            var region = SKRectI.Intersect(bounds, Layka.Selections.SelectionMask.Bounds(mask));
+            if (!region.IsEmpty) bounds = region;
+        }
+        using var crop = new SKBitmap();
+        return Ui.ToAvaloniaBitmap(!bounds.IsEmpty && pixels.ExtractSubset(crop, bounds) ? crop : pixels, 176, profile);
+    }
+
     private void RefreshToolbarResults(bool inspector)
     {
         aiResultBar.IsVisible = aiPropertyResults.IsVisible = false;
@@ -628,19 +644,25 @@ public sealed partial class MainWindow
             prev.Padding = default;
             nav.Children.Add(prev);
         }
-        if (!Equals(variantDisplay, DisplayProfile)) { variantPreviews.Clear(); variantDisplay = DisplayProfile; }
         for (int i = state.First; i < Math.Min(count, state.First + 3); i++)
         {
             var index = i;
             var button = Ui.TextButton((index + 1).ToString(), () => Select(index));
             button.Name = "AiVariant" + index;
             if (variants[i].Pixels is { } pixels)
+            {
+                var mask = variants[i] is { MaskEnabled: true, MaskTransform: null } ? variants[i].Mask : null;
+                if (!toolbarPreviews.TryGetValue(pixels, out var preview) || preview.Mask != mask || !Equals(preview.Profile, DisplayProfile))
+                {
+                    preview = new(mask, DisplayProfile, CreateVariantPreview(pixels, mask, DisplayProfile));
+                    toolbarPreviews.AddOrUpdate(pixels, preview);
+                }
                 button.Content = new Border
                 {
-                    ClipToBounds = true, CornerRadius = new CornerRadius(5),
-                    Child = new Image { Source = variantPreviews.GetValue(pixels, p => Ui.ToAvaloniaBitmap(p, 176, DisplayProfile)),
-                        Stretch = Stretch.UniformToFill }
+                    CornerRadius = new CornerRadius(5),
+                    Background = new ImageBrush(preview.Bitmap) { Stretch = Stretch.UniformToFill }
                 };
+            }
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.VerticalContentAlignment = VerticalAlignment.Stretch;
             button.MinWidth = 0;
@@ -714,7 +736,8 @@ public sealed partial class MainWindow
             var changes = new Grid { ColumnDefinitions = new(back == null ? "Auto,*" : "0.85*,1.15*") };
             if (back != null) changes.Children.Add(back);
             AddAt(changes, edit, 1);
-            result = Ui.Column(5, head, tiles, actions, changes);
+            result = Ui.Column(5, head, tiles, actions, changes,
+                new Border { Height = 1, Background = Palette.Rule, Margin = new Thickness(0, 5, 0, 0) });
         }
         else
         {

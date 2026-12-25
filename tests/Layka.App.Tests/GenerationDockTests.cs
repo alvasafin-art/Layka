@@ -21,6 +21,18 @@ namespace Layka.App.Tests;
 
 public class GenerationDockTests
 {
+    [AvaloniaFact]
+    public void VariantPreview_crops_offset_mask_before_downsampling()
+    {
+        using var image = Layka.Rendering.Pixels.NewColor(800, 600);
+        image.Erase(SKColors.White);
+        using var mask = Layka.Rendering.Pixels.NewMask(800, 600);
+        mask.Erase(SKColors.Transparent);
+        mask.Erase(SKColors.White, new SKRectI(530, 410, 730, 510));
+        using var preview = MainWindow.CreateVariantPreview(image, mask, Layka.ColorManagement.RgbProfile.Srgb);
+        Assert.Equal(new PixelSize(176, 88), preview.PixelSize);
+    }
+
     private static void ClickToolbar(MainWindow window, string name)
     {
         var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
