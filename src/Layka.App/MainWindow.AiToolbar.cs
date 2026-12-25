@@ -523,7 +523,7 @@ public sealed partial class MainWindow
                 aiEngineCombo.Width = double.NaN;
                 aiEngineCombo.MaxWidth = Math.Clamp(aiComposer.Width - 224, 96, 294);
             }
-            bool labels = canvas.Bounds.Width >= 638;
+            bool labels = canvas.Bounds.Width >= 720;
             if (showResultLabels != labels)
             {
                 showResultLabels = labels;
@@ -689,7 +689,13 @@ public sealed partial class MainWindow
             button.CornerRadius = new CornerRadius(8);
             button.BorderThickness = new Thickness(1);
             button.BorderBrush = i == selected ? Palette.Foreground : Brushes.Transparent;
-            Locale.Tip(button, $"Variant {index + 1}");
+            var tooltip = Locale.Message($"Variant {index + 1}");
+            if (variants[i].Generation is { } info)
+            {
+                if (info.Model.Length > 0) tooltip += "\n" + info.Model;
+                if (info.Seed is { } seed) tooltip += $"\n{Locale.T("Seed")} · {seed}";
+            }
+            ToolTip.SetTip(button, tooltip);
             AutomationProperties.SetName(button, Locale.Message($"Variant {index + 1}"));
             if (inspector) tiles.Children.Add(button);
             else row.Children.Add(button);
@@ -715,7 +721,7 @@ public sealed partial class MainWindow
             void Fit()
             {
                 glyph.IsVisible = !inspector || inspectorHost.Bounds.Width >= 240;
-                label.IsVisible = inspector || canvas.Bounds.Width >= 638;
+                label.IsVisible = inspector || canvas.Bounds.Width >= 720;
             }
             Fit();
             if (inspector) button.SizeChanged += (_, _) => Fit();
@@ -727,17 +733,22 @@ public sealed partial class MainWindow
         if (state.LastRun is { } run && run.Group == group.Id)
         {
             var again = Icons.Packed("rotate-right");
-            repeat = ActionButton(AiToolButton("AiRepeat", again, "Repeat", () =>
+            repeat = ActionButton(AiToolButton("AiRepeat", again, "Create similar", () =>
             {
                 if (state.LastRun is { } latest && latest.Group == group.Id) _ = LaunchToolbarAi(latest.Count, latest);
-            }), again, "Repeat");
+            }), again, "Create similar");
+            ToolTip.SetTip(repeat, Locale.T("Generate more variants from the same source and prompt"));
+            repeat.Background = Palette.Field;
             if (!aiComposer.IsVisible)
-                back = ActionButton(AiToolButton("AiReturn", Icons.Undo, "Back to prompt", () => OpenToolbarPrompt(run.Task)),
-                    Icons.Undo, "To prompt");
+            {
+                back = AiToolButton("AiReturn", Icons.Undo, "Back to prompt", () => OpenToolbarPrompt(run.Task));
+                if (!inspector) back = ActionButton(back, Icons.Undo, "To prompt");
+            }
         }
         var edit = ActionButton(AiToolButton("AiContinue", Icons.AiEdit, "Edit Image", () =>
             OpenToolbarPrompt(AiTaskKind.ImageEdit)), Icons.AiEdit, "Edit");
-        edit.Background = Palette.Field;
+        var more = AiToolButton("AiResultActions", Icons.MoreActions, "Variant actions", () => { });
+        more.Flyout = VariantActions(session, group, variants[selected], inspector);
         Control result;
         if (inspector)
         {
@@ -745,13 +756,22 @@ public sealed partial class MainWindow
             var head = new Grid { ColumnDefinitions = new("*,Auto") };
             head.Children.Add(title);
             AddAt(head, Ui.Row(5, Ui.Label($"{selected + 1} / {count}", Palette.Secondary, 12), nav), 1);
-            var actions = new UniformGrid { Rows = 1 };
+            var actions = new Grid { ColumnDefinitions = new("0.86*,1.14*,Auto") };
             actions.Children.Add(compare);
-            if (repeat != null) actions.Children.Add(repeat);
-            var changes = new Grid { ColumnDefinitions = new(back == null ? "Auto,*" : "0.85*,1.15*") };
-            if (back != null) changes.Children.Add(back);
-            AddAt(changes, edit, 1);
-            result = Ui.Column(5, head, tiles, actions, changes);
+            AddAt(actions, edit, 1);
+            if (repeat == null)
+            {
+                AddAt(actions, more, 2);
+                result = Ui.Column(5, head, tiles, actions);
+            }
+            else
+            {
+                var create = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
+                if (back != null) create.Children.Add(back);
+                AddAt(create, repeat, 1);
+                AddAt(create, more, 2);
+                result = Ui.Column(5, head, tiles, actions, create);
+            }
         }
         else
         {
@@ -759,6 +779,7 @@ public sealed partial class MainWindow
             if (repeat != null) actions.Children.Add(repeat);
             if (back != null) actions.Children.Add(back);
             actions.Children.Add(edit);
+            actions.Children.Add(more);
             actions.Children.Add(AiToolButton("AiCloseResults", Icons.Close, "Close", () =>
             {
                 state.HideResults = true;
@@ -771,6 +792,26 @@ public sealed partial class MainWindow
         holder.Padding = new Thickness(inspector ? 10 : 6);
         holder.Child = result;
         holder.IsVisible = true;
+    }
+
+    private MenuFlyout VariantActions(EditorSession owner, Layer group, Layer chosen, bool inspector)
+    {
+        var menu = AiCommandMenu(inspector ? PlacementMode.BottomEdgeAlignedRight : PlacementMode.TopEdgeAlignedRight);
+        menu.VerticalOffset = inspector ? 4 : -4;
+        void Add(string name, string title, Icons.Icon icon, bool enabled, Action action)
+        {
+            var item = new MenuItem { Name = name, Header = Locale.T(title), Icon = Icons.Create(icon, 16),
+                IsEnabled = enabled && owner.CanManageVariant(group, chosen) };
+            item.Click += (_, _) =>
+            {
+                if (session == owner && !ToolbarBusy && owner.CanManageVariant(group, chosen)) action();
+            };
+            menu.Items.Add(item);
+        }
+        Add("AiExtract", "Extract variant", Icons.Layers, !owner.PositionLocked(chosen), () => owner.ExtractAiVariant(group, chosen));
+        Add("AiKeep", "Keep only selected", Icons.Trash, group.AiVariants().Count > 1 && !group.AiVariants().Any(owner.IsLocked),
+            () => owner.KeepAiVariant(group, chosen));
+        return menu;
     }
 
     // Retain identifiers, not pixel buffers. Never silently repeat a paid request

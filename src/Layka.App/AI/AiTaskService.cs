@@ -323,7 +323,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 ? request with { RemoveObject = request.RemoveObject with { Dilation = 0, Feather = 0 } } : request;
             if (preparedRequest.UseDefaultAdditionalPrompt)
                 preparedRequest = preparedRequest with { AdditionalPrompt = AdditionalPromptForPack?.Invoke(engine.Id) ?? AdditionalPrompt() };
-            using var inputs = await PrepareInputsAsync(editor.Session, preparedRequest, referenceLimit, linked.Token);
+            using var inputs = await PrepareInputsAsync(editor.Session, preparedRequest, referenceLimit, linked.Token, composite: svg || decompose);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("AI prepare inputs", prepareStart);
 #endif
@@ -580,12 +580,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 else if (pixelPerfect)
                     await ApplyPixelPerfectLayersAsync(editor.Session, request.Task, binding.OutputMode, images, inputs,
                         binding.OutputIsComposited, collectVariants, layerOnly ? null : request.AppendToVariants,
-                        localOutputMask, targetAvailable, artboard, linked.Token);
+                        localOutputMask, targetAvailable, artboard, linked.Token, initialState, initialLayer, request.Generation);
                 else
                     Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
                         variants: collectVariants, appendTo: request.AppendToVariants,
                         localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
-                        upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: nanoUpscale);
+                        upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: nanoUpscale, generation: request.Generation);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI apply document", applyStart);
 #endif
@@ -650,7 +650,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         return changed;
     }
 
-    private static Task<AiTaskInputs> PrepareInputsAsync(EditorSession session, AiTaskRequest request, int maxReferences, CancellationToken token)
+    internal static Task<AiTaskInputs> PrepareInputsAsync(EditorSession session, AiTaskRequest request, int maxReferences, CancellationToken token, bool composite = false)
     {
         // Document.Clone shares immutable committed pixels. The queued operation owns reference handles.
         var snapshot = new EditorSession(session.Document.Clone());
@@ -658,6 +658,17 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             group.Visible = false;
             snapshot.Document.SetActive(request.VariantSourceLayer);
+        }
+        // Work on the queued copy. Hide higher siblings at every nesting level, including
+        // overlays outside the active folder. A variant group is a single editing target.
+        if (!composite && request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject)
+        {
+            var doc = snapshot.Document;
+            for (var layer = snapshot.AiVariantGroup ?? doc.ActiveLayer; layer != null; layer = doc.ParentOf(layer.Id))
+            {
+                var siblings = doc.SiblingsOf(layer.Id)!;
+                for (var i = siblings.IndexOf(layer) + 1; i < siblings.Count; i++) siblings[i].Visible = false;
+            }
         }
         return Task.Run(() => AiTaskInputPreparer.Prepare(snapshot, request, maxReferences), token);
     }
@@ -927,7 +938,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { listening = false; }
     }
 
-    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false, Guid? appendTo = null, bool upscaleLayerOnly = false)
+    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false, Guid? appendTo = null, bool upscaleLayerOnly = false, AiGeneration? generation = null)
     {
         var session = editor.Session;
         if (task == AiTaskKind.GenerativeExpand && inputs?.PreprocessedImage is { } expanded)
@@ -938,7 +949,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (!layerOnly && inputs.ExpansionBounds is { } bounds) target.Crop(bounds, "Expand Canvas");
                 target.InsertAiOutput(task, images.Select((image, index) => new AiOutput(images.Count == 1 ? "AI Generative Expand" : $"AI Generative Expand {index + 1}", image,
                     Mask: localOutputMask == null ? null : Pixels.Clone(localOutputMask),
-                    Bounds: SKRect.Create(origin.X, origin.Y, expanded.Width, expanded.Height))).ToList(), variants: variants, atTop: layerOnly);
+                    Bounds: SKRect.Create(origin.X, origin.Y, expanded.Width, expanded.Height))).ToList(), variants: variants, atTop: true, generation: generation);
             });
             return;
         }
@@ -1073,12 +1084,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
             SKRect? placement = documentSized ? null : new SKRect(targetBounds.Left, targetBounds.Top, targetBounds.Right, targetBounds.Bottom);
             return new AiOutput(images.Count == 1 ? "AI " + task.DisplayName() : $"AI {task.DisplayName()} {index + 1}", image, mask, Bounds: placement);
         }).ToList();
-        session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup, variants: variants, atTop: layerOnly, appendTo: layerOnly ? null : appendTo);
+        session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup, variants: variants, atTop: layerOnly, appendTo: layerOnly ? null : appendTo, generation: generation);
     }
 
     private static async Task ApplyPixelPerfectLayersAsync(EditorSession session, AiTaskKind task, AiOutputMode mode,
         IReadOnlyList<SKBitmap> images, AiTaskInputs inputs, bool outputIsComposited, bool variants, Guid? appendTo,
-        SKBitmap? localOutputMask, Func<bool>? targetAvailable, Guid? artboard, CancellationToken token, bool compareUnaligned = false)
+        SKBitmap? localOutputMask, Func<bool>? targetAvailable, Guid? artboard, CancellationToken token, long initialState, Guid? initialLayer, AiGeneration? generation, bool compareUnaligned = false)
     {
         var outputs = new List<AiOutput>();
         var adopted = false;
@@ -1111,13 +1122,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 }
             }, token);
             await WaitForResultTargetAsync(session, targetAvailable, token, artboard);
-            // The model saw the visible canvas. Place the patch above that
-            // composite so layers above the original selection aren't drawn twice.
+            // Alignment runs off-thread. Check the insertion target again after it finishes.
             if (outputs.Count > 0)
             {
-                var append = appendTo is { } groupId && session.AiVariantGroup?.Id == groupId;
+                var changed = ResultNeedsSeparateLayer(session, initialState, initialLayer);
                 session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup,
-                    variants: variants, atTop: !append, appendTo: appendTo);
+                    variants: variants, atTop: changed, appendTo: changed ? null : appendTo, generation: generation);
                 adopted = true;
             }
             foreach (var image in images) image.Dispose();

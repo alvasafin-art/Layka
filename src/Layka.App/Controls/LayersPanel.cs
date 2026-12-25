@@ -509,7 +509,7 @@ public sealed partial class LayersPanel : UserControl
             Locale.Tip(chevron, layer.Collapsed ? "Expand group" : "Collapse group");
             chevron.Click += (_, _) => { entry.Layer.Collapsed = !entry.Layer.Collapsed; Rebuild(); };
             content.Children.Add(chevron);
-            content.Children.Add(Icons.Create(Icons.Folder, 18, Palette.IconForeground));
+            content.Children.Add(Icons.Create(layer.HasAiVariants ? Icons.AiMark : Icons.Folder, 18, Palette.IconForeground));
         }
         else if (layer.IsAdjustment)
         {

@@ -183,7 +183,7 @@ public sealed partial class LayersPanel
             };
             expand.Click += (_, _) => { entry.Layer.Collapsed = !entry.Layer.Collapsed; Rebuild(); };
             contents.Children.Add(expand);
-            contents.Children.Add(Icons.Create(Icons.Folder, 18));
+            contents.Children.Add(Icons.Create(entry.Layer.HasAiVariants ? Icons.AiMark : Icons.Folder, 18));
         }
         else if (entry.Layer.IsAdjustment) contents.Children.Add(Thumb(Icons.Create(Icons.Adjust, 18), false));
         else if (entry.Layer.Pixels != null)

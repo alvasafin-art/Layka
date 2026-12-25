@@ -1402,7 +1402,7 @@ public sealed partial class MainWindow
             : AiDimensions.FromMegapixels(profile.Megapixels, aspect.Width, aspect.Height);
         AiPromptResult? options = null;
         if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale)
-            options = new(initialPrompt, fallback.Width, fallback.Height, profile.Seed, Variants: runCount);
+            options = new(initialPrompt, fallback.Width, fallback.Height, appendTo == null ? profile.Seed : -1, Variants: runCount);
         else
         {
             var host = new StackPanel { Name = "AiDialogReferences" };
@@ -1495,6 +1495,11 @@ public sealed partial class MainWindow
             var request = new AiTaskRequest
             {
                 Task = task, CollectVariants = collectVariants, AppendToVariants = appendTo, VariantSourceLayer = sourceLayer,
+                Generation = RegionPrompt.Supports(task) || task is AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand
+                    ? new AiGeneration(AiGeneration.ShortTitle(string.IsNullOrWhiteSpace(options.Prompt)
+                        ? regions.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.Prompt))?.Prompt ?? Locale.T(task.DisplayName()) : options.Prompt), chosenModel?.Name ?? engine?.Id ?? "",
+                        direct == null && engine?.PaidApi == false ? seed : null)
+                    : null,
                 Regions = regions,
                 RegionDelivery = delivery,
                 Scene=profile.Scene.Normalized(),

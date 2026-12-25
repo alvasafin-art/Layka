@@ -2132,6 +2132,19 @@ To artboard edges	До границ монтажной области
 Set bounds manually	Указать границы вручную
 Describe every enabled region	Добавьте описание каждой включённой области
 Previous variant	Предыдущий вариант
+Create similar	Создать похожее
+AI Image Edit	ИИ · Редактирование
+AI Generate Image	ИИ · Создание изображения
+AI Generative Fill	ИИ · Генеративная заливка
+AI Generative Expand	ИИ · Расширение холста
+AI Remove Object	ИИ · Удаление объекта
+Choose AI Variant	Выбор варианта ИИ
+Generate more variants from the same source and prompt	Создать ещё варианты с тем же исходником и запросом
+Variant actions	Действия с вариантом
+Extract variant	Извлечь вариант
+Keep only selected	Оставить только выбранный
+Extract AI Variant	Извлечение варианта ИИ
+Keep Selected Variant	Сохранение выбранного варианта
 Next variant	Следующий вариант
 Back to prompt	Вернуться к запросу
 To prompt	К запросу

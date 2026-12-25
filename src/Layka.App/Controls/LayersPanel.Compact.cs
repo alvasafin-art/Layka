@@ -97,7 +97,7 @@ public sealed partial class LayersPanel
             expand.HorizontalAlignment = HorizontalAlignment.Left;
             expand.IsEnabled = !IsFiltering;
             grid.Children.Add(expand);
-            var folder = Icons.Create(Icons.Folder, 20, Palette.Subheading);
+            var folder = Icons.Create(layer.HasAiVariants ? Icons.AiMark : Icons.Folder, 20, Palette.Subheading);
             folder.Margin = new Thickness(14, 0, 0, 0);
             folder.Opacity = hidden ? .4 : 1;
             grid.Children.Add(folder);

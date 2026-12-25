@@ -1928,6 +1928,7 @@ public partial class GenerationDockTests
         };
         var window = new MainWindow(null, _ => server) { Width = 1440, Height = 940 };
         window.Settings.AiToolbarLabels = false;
+        window.Settings.ShowToolTipsOnFirstUse = false;
         window.Settings.AiShiftCanvas = true;
         window.Settings.ComfyServerUrl = server.Address.ToString();
         window.Settings.ComfyAdditionalPromptEnabled = false;

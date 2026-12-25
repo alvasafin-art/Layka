@@ -4,6 +4,22 @@ using SkiaSharp;
 
 namespace Layka.Model;
 
+/// <summary>Small, display-only provenance. No credentials, references or provider configuration.</summary>
+public sealed record AiGeneration(string Title, string Model, long? Seed)
+{
+    public static string ShortTitle(string text)
+    {
+        var title = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var sentence = title.IndexOf(". ", StringComparison.Ordinal);
+        if (sentence > 0) title = title[..sentence];
+        var elements = new System.Globalization.StringInfo(title);
+        if (elements.LengthInTextElements <= 42) return title;
+        var prefix = elements.SubstringByTextElements(0, 41);
+        var space = prefix.LastIndexOf(' ');
+        return (space > 24 ? prefix[..space] : prefix) + "…";
+    }
+}
+
 public enum LayerKind { Raster, Group, Adjustment }
 
 public enum ShapeKind { Rectangle, RoundedRectangle, Ellipse, Line, Path, Polygon, Star }
@@ -516,6 +532,7 @@ public sealed partial class Layer
     public LayerColorLabel ColorLabel { get; set; }
     /// <summary>Optional normalized metadata for templates, automation and assistant layer lookup.</summary>
     public HashSet<string> Tags { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public AiGeneration? Generation { get; set; }
     private HashSet<Guid>? aiVariantIds;
     public bool HasAiVariants => aiVariantIds is { Count: > 0 } && Children.Any(child => ContainsAiVariant(child.Id));
 
@@ -719,7 +736,7 @@ public sealed partial class Layer
         {
             Id = newIds ? Guid.NewGuid() : Id, Name = Name, ColorLabel = ColorLabel, Kind = Kind, Visible = Visible, Opacity = Opacity, FillOpacity = FillOpacity, Blend = Blend,
             Pixels = Pixels, Transform = Transform, Warp = Warp, warpCache = warpCache, warpGeometry = warpGeometry, Mask = Mask, MaskLinked = MaskLinked, MaskFollowsWarp = MaskFollowsWarp, MaskTransform = MaskTransform, MaskDefault = MaskDefault, MaskEnabled = MaskEnabled, MaskDensity = MaskDensity, MaskFeather = MaskFeather, Clipped = Clipped, BlendIf = BlendIf,
-            Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, ArtworkSource = ArtworkSource, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
+            Generation = Generation, Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, ArtworkSource = ArtworkSource, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
             AutoLayout = AutoLayout, AutoLayoutItem = AutoLayoutItem, LayoutFrame = LayoutFrame,
             SharedTextStyle = SharedTextStyle, SharedAppearanceStyle = SharedAppearanceStyle,
             SharedFillStyle = SharedFillStyle, SharedStrokeStyle = SharedStrokeStyle,
