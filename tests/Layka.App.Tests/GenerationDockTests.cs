@@ -2114,7 +2114,9 @@ public partial class GenerationDockTests
             window.SelectTool(Tool.Text);
             Pump();
             Assert.False(prompt.IsEffectivelyVisible);
-            ClickToolbar(window, "AiResumeDraft");
+            Assert.True(Screenshots.Save(window, "ai-collapsed-ru"));
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiResumeDraft" && b.IsEffectivelyVisible);
+            Create("AiMoreTools");
             Assert.Equal("Создать градиент", prompt.Text);
             Create("AiMoreTools");
             Assert.False(prompt.IsEffectivelyVisible);

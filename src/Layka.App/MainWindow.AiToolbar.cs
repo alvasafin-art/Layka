@@ -24,7 +24,7 @@ public sealed partial class MainWindow
 
     private sealed class ToolbarDraft
     {
-        internal bool Prompt, HasSelection, ContextPaused, AutoCollapsed;
+        internal bool Prompt, HasSelection, ContextPaused;
         internal AiTaskKind? Task;
         internal Tool ReturnTool = Tool.Move;
         internal int First;
@@ -66,7 +66,7 @@ public sealed partial class MainWindow
     private readonly Border aiPropertyResults = new();
     private readonly Button aiOperationChoice = new() { Classes = { "flat" }, Name = "AiOperationChoice" };
     private Button aiToggle = null!;
-    private (AiTaskKind Mode, bool Compact, bool Small, Tool Tool, bool Busy, AiTaskKind? Resume)? aiActionLayout;
+    private (AiTaskKind Mode, bool Compact, bool Small, Tool Tool, bool Busy)? aiActionLayout;
     private bool arrangingAi, toolbarPriceReserved;
     private (bool Expanded, bool Text, bool Bottom)? toolbarToggleLayout;
     private bool? showResultLabels;
@@ -158,7 +158,6 @@ public sealed partial class MainWindow
         if (session == null) return;
         ToolbarState.Prompt = false;
         CancelContextPreview();
-        ToolbarState.AutoCollapsed = false;
         if (!collapse) ToolbarState.Task = null;
         if (session.Tool == Tool.PromptRegion) FinishAiRegions();
         RefreshAiUi();
@@ -181,7 +180,6 @@ public sealed partial class MainWindow
         state.ContextPaused = true;
         if (settings.AiCollapseOnEdit && aiComposer.IsVisible)
         {
-            state.AutoCollapsed = true;
             state.Prompt = false;
             RefreshAiUi();
             canvas.Focus();
@@ -197,7 +195,7 @@ public sealed partial class MainWindow
         if (helpOptional) DismissHelp();
         aiToolsOpen = state.Prompt = true;
         CancelContextPreview();
-        state.ContextPaused = state.AutoCollapsed = false;
+        state.ContextPaused = false;
         state.HasSelection = session.Selection != null;
         state.Task = task;
         RefreshAiUi();
@@ -311,8 +309,8 @@ public sealed partial class MainWindow
             if (image)
             {
                 Operation(AiTaskKind.ImageEdit, Icons.AiEdit, "AI edit");
-                if (session.Selection != null) Operation(AiTaskKind.GenerativeFill, Icons.Bucket, "AI fill");
-                Operation(AiTaskKind.RemoveObject, Icons.Eraser, "Remove Object");
+                if (session.Selection != null) Operation(AiTaskKind.GenerativeFill, Icons.AiFill, "AI fill");
+                Operation(AiTaskKind.RemoveObject, Icons.AiRemove, "Remove Object");
                 Add("AI expand", Icons.ExpandImage, () => ExpansionMenu(anchor));
             }
             Divide();
@@ -331,7 +329,7 @@ public sealed partial class MainWindow
             Operation(AiTaskKind.Harmonize, Icons.Harmonize, "Harmonize");
             Operation(AiTaskKind.DecomposeImage, Icons.Layers, "Decompose into layers");
         }
-        Operation(AiTaskKind.GenerateSvg, Icons.Pen, "Create SVG");
+        Operation(AiTaskKind.GenerateSvg, Icons.AiSvg, "Create SVG");
         flyout.ShowAt(anchor);
     }
 
@@ -490,10 +488,10 @@ public sealed partial class MainWindow
 
     private static Icons.Icon OperationIcon(AiTaskKind task) => task switch
     {
-        AiTaskKind.GenerateImage => Icons.CreateImage, AiTaskKind.GenerativeFill => Icons.Bucket,
-        AiTaskKind.ChangeBackground => Icons.Layers, AiTaskKind.GenerateSvg => Icons.Pen,
+        AiTaskKind.GenerateImage => Icons.CreateImage, AiTaskKind.GenerativeFill => Icons.AiFill,
+        AiTaskKind.ChangeBackground => Icons.Layers, AiTaskKind.GenerateSvg => Icons.AiSvg,
         AiTaskKind.Harmonize => Icons.Harmonize, AiTaskKind.GenerativeExpand => Icons.ExpandImage,
-        AiTaskKind.RemoveObject => Icons.Eraser, AiTaskKind.DecomposeImage => Icons.Layers,
+        AiTaskKind.RemoveObject => Icons.AiRemove, AiTaskKind.DecomposeImage => Icons.Layers,
         _ => Icons.AiEdit
     };
 
@@ -528,10 +526,9 @@ public sealed partial class MainWindow
                 if (open && aiResultBar.IsVisible) RefreshToolbarResults(false);
             }
             bool small = canvas.Bounds.Width < 480 || !settings.AiToolbarLabels;
-            var resume = open && ToolbarState.AutoCollapsed && ToolbarState.Task != automaticDockTask ? ToolbarState.Task : null;
-            if (open && aiActionLayout != (automaticDockTask, compact, small, session!.Tool, ToolbarBusy, resume))
+            if (open && aiActionLayout != (automaticDockTask, compact, small, session!.Tool, ToolbarBusy))
             {
-                aiActionLayout = (automaticDockTask, compact, small, session.Tool, ToolbarBusy, resume);
+                aiActionLayout = (automaticDockTask, compact, small, session.Tool, ToolbarBusy);
                 aiQuick.Children.Clear();
                 aiWideActions.Children.Clear();
                 var strip = compact ? aiQuick : aiWideActions;
@@ -550,12 +547,10 @@ public sealed partial class MainWindow
                 }
                 Add("AiPrimary", OperationIcon(automaticDockTask), ShortTask(automaticDockTask),
                     _ => ChooseToolbarOperation(automaticDockTask));
-                if (resume is { } draft)
-                    Add("AiResumeDraft", Icons.Undo, "To prompt", _ => OpenToolbarPrompt(draft));
                 Add("AiRegions", Icons.PromptRegion, "Regions", _ => SelectAiRegions(), session.Tool == Tool.PromptRegion);
                 if (automaticDockTask != AiTaskKind.GenerateImage)
                 {
-                    Add("AiRemove", Icons.Eraser, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
+                    Add("AiRemove", Icons.AiRemove, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
                     Add("AiExpand", Icons.ExpandImage, "AI expand", ExpansionMenu);
                     Add("AiUpscale", Icons.Upscale, "Upscale", _ => ChooseToolbarOperation(AiTaskKind.Upscale));
                 }

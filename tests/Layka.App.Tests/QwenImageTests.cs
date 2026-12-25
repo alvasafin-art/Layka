@@ -353,7 +353,7 @@ public class QwenImageTests
     }
 
     [AvaloniaFact]
-    public async Task Settings_and_advanced_show_Qwen_models_assignments_and_the_fixed_schedule()
+    public async Task Settings_and_advanced_show_Qwen_models_assignments_without_the_fixed_schedule_note()
     {
         var window = new MainWindow { Width = 1280, Height = 1000 }; window.Settings.CheckForUpdates = false; window.Show();
         try
@@ -374,7 +374,7 @@ public class QwenImageTests
             var advanced = AiDialogs.Advanced(window, settings, service, AiTaskKind.Harmonize); Dispatcher.UIThread.RunJobs();
             dialog = Assert.Single(window.OwnedWindows);
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "FLUX denoise");
-            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text?.Contains("fixed 8-step") == true);
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text?.Contains("fixed 8-step") == true);
             Assert.True(Screenshots.Save(dialog, "qwen21-advanced")); dialog.Close(false); Assert.False(await advanced);
         }
         finally { window.Close(); }

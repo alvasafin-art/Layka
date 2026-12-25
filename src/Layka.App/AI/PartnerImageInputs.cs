@@ -144,8 +144,7 @@ internal sealed class PartnerImageInputs : IDisposable
                     node["resolution.aspect_ratio"] = aspect;
                     var background = request.Settings.Values.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
                     node["background"] = request.Task == AiTaskKind.DecomposeImage ? "auto" :
-                        GeminiImageProfile.Backgrounds.Contains(background) ? background :
-                        request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+                        GeminiImageProfile.Backgrounds.Contains(background) ? background : "auto";
                 }
             }
             else

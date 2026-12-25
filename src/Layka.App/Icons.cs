@@ -72,6 +72,10 @@ public static partial class Icons
     internal static readonly Icon RemoveBackground = Packed("remove-background");
     internal static readonly Icon Models = Packed("models");
     internal static readonly Icon CreateImage = Packed("create-image");
+    internal static readonly Icon AiFill = Packed("ai-fill");
+    internal static readonly Icon AiRemove = Packed("ai-remove");
+    internal static readonly Icon AiSvg = Packed("ai-svg");
+    internal static readonly Icon AiSpark = Packed("ai-spark");
     internal static readonly Icon AiEdit = Packed("image-edit");
     internal static readonly Icon MinimizePrompt = new("M5 12H19");
     public static readonly Icon Close = Packed("close");

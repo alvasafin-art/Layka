@@ -17,6 +17,15 @@ internal static class IdeogramWorkflow
     internal static readonly WorkflowModelSlot MagicPromptSlot = new(EngineId, "magicPromptLora", "LoraLoader",
         "lora_name", MagicPromptLora, EngineAssetKind.Lora);
 
+    internal static bool MagicDefault(ComfyServerCapabilities? server, IReadOnlyDictionary<string, string>? choices)
+    {
+        if (server == null) return true;
+        if (!server.NodeTypes.Contains("Ideogram46MagicPrompt") || !server.NodeTypes.Contains(MagicPromptSlot.NodeType)) return false;
+        var name = choices?.GetValueOrDefault(MagicPromptSlot.Key) ?? MagicPromptLora;
+        var files = server.ModelChoices.GetValueOrDefault(MagicPromptSlot.LoaderKey) ?? server.Assets.GetValueOrDefault(EngineAssetKind.Lora);
+        return files?.Contains(name) == true;
+    }
+
     internal static void Bind(JsonObject graph, IReadOnlyDictionary<string, string> files,
         string prompt, long seed, int width, int height, bool scene = false, bool magicPrompt = false, bool snapback = true,
         IReadOnlyDictionary<string, string>? modelFiles = null)
