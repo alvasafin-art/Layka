@@ -22,9 +22,9 @@ public sealed partial class TransformEdit
         List<(Layer Layer, int Width, int Height)>? shapes = null;
         foreach (var (layer, start) in initial.layers)
         {
-            if (layer.Shape == null || layer.Pixels is not { } pixels || layer.HasWarp || !layer.Visible) continue;
+            if (layer.Shape == null || !layer.HasPixels || layer.HasWarp || !layer.Visible) continue;
             int w = Math.Max(1, (int)Math.Round(layer.Transform.Width)), h = Math.Max(1, (int)Math.Round(layer.Transform.Height));
-            if (w == pixels.Width && h == pixels.Height || !DocumentLimits.FitsSurface(w, h, pixels.BytesPerPixel)) continue;
+            if (w == layer.SourceSize.Width && h == layer.SourceSize.Height || !DocumentLimits.FitsSurface(w, h, session.Document.WorkingDepth == ColorDepth.Eight ? 4 : 8)) continue;
             var copy = layer.Clone();
             if (session.FreeTransform?.ScaleStyles == true) ScaleLiveStyle(copy, start);
             (shapes ??= []).Add((copy, w, h));
@@ -46,15 +46,22 @@ public sealed partial class EditorSession
         return new(() =>
         {
             const long budget = 32L * 1024 * 1024;
-            var bytes = shapes.Sum(s => (long)s.Width * s.Height * s.Layer.Pixels!.BytesPerPixel);
+            var bytes = shapes.Sum(s => (long)s.Width * s.Height * (depth == ColorDepth.Eight ? 4 : 8));
             var scale = Math.Min(1, Math.Sqrt((double)budget / bytes));
             foreach (var (layer, width, height) in shapes)
             {
                 var placement = layer.Transform;
                 var w = Math.Max(1, (int)Math.Round(width * scale));
                 var h = Math.Max(1, (int)Math.Round(height * scale));
-                var raster = Layka.Rendering.VectorRenderer.RenderShape(layer.Shape!, width, height, depth, profile, w, h);
-                ReplaceLivePixels(layer, raster);
+                if (layer.IsVector)
+                {
+                    layer.SetVector(new(width, height), layer.Shape, null, depth, profile);
+                    AlignLiveFrame(layer);
+                    if (!snap) layer.Transform = placement;
+                    continue;
+                }
+                layer.Pixels = Layka.Rendering.VectorRenderer.RenderShape(layer.Shape!, width, height, depth, profile, w, h);
+                AlignLiveFrame(layer);
                 if (!snap || w != width || h != height) layer.Transform = placement;
             }
             return shapes.Select(s => s.Layer).ToArray();

@@ -2,8 +2,11 @@
 
 ## [Unreleased]
 
-- Paint and erase with continuous round or oval tips, a broader soft edge and immediate cursor tracking. Soft and Hard keep your current diameter. Right-click a brush to toggle Use preset size, or enable Separate stamps in Advanced settings for spaced marks.
+## [1.2.4] - 2026-12-25
 
+- Shift-select artboards to move them together or Alt-drag to duplicate the selection. Pan with Space during edits and preview rounded corners accurately while resizing shapes.
+- Fill AI variant thumbnails with the edited region for easier comparison.
+- Paint and erase with continuous round or oval tips, a broader soft edge and immediate cursor tracking. Soft and Hard keep your current diameter. Right-click a brush to toggle Use preset size, or enable Separate stamps in Advanced settings for spaced marks.
 - Keep a consistent brush tip when switching pressure, speed, tilt or stamp spacing. Brush Studio and Advanced settings share the same stroke mode. Brush libraries retain the preset size option on export and import.
 - Show short strokes and their cursor together, and reuse native raster pixels when finishing a stroke.
 - Collapse the AI prompt when switching to manual editing while keeping drafts and references available. An open edit can seed an empty fill prompt when you make a selection.
