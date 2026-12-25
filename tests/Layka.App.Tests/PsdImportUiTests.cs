@@ -238,6 +238,44 @@ public class PsdImportUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Svg_open_and_place_keep_the_original_and_editable_geometry_when_a_filter_is_unsupported()
+    {
+        var window = new MainWindow { Width = 1024, Height = 720 };
+        window.Show();
+        var path = Path.Combine(Path.GetTempPath(), $"layka-{Guid.NewGuid():N}.svg");
+        File.WriteAllText(path, """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100">
+              <defs><filter id="complex"><feConvolveMatrix order="3" kernelMatrix="0 1 0 1 -4 1 0 1 0"/></filter></defs>
+              <g filter="url(#complex)"><circle cx="42" cy="40" r="30" fill="red"/></g>
+              <line x1="10" x2="150" y1="80" y2="80" stroke="black"/>
+            </svg>
+            """);
+        try
+        {
+            var source = File.ReadAllBytes(path);
+            var opening = window.OpenPaths([path]);
+            await Pump(() => opening.IsCompleted);
+            Assert.True(opening.IsCompletedSuccessfully);
+            var session = window.Session!;
+            Assert.Equal(2, session.Document.AllLayers().Count(l => l.Shape?.Path != null));
+            Assert.All(session.Document.Layers, l => Assert.Equal(source, l.OriginalSvg.ToArray()));
+            var placing = window.PlacePaths([path], null);
+            await Pump(() => placing.IsCompleted);
+            Assert.True(placing.IsCompletedSuccessfully);
+            Assert.Equal(source, session.ActiveLayer!.OriginalSvg.ToArray());
+            Assert.Equal(4, session.Document.AllLayers().Count(l => l.Shape?.Path != null));
+            Assert.All(session.Document.AllLayers(), l => Assert.True(l.IsGroup || l.Shape != null));
+            using var project = new MemoryStream();
+            Layka.IO.ProjectFile.Write(session.Document, project);
+            project.Position = 0;
+            Assert.Equal(source, Layka.IO.ProjectFile.Read(project).ActiveLayer!.OriginalSvg.ToArray());
+            session.Undo();
+            Assert.Equal(2, session.Document.Layers.Count);
+        }
+        finally { TempFiles.Delete(path); }
+    }
+
     /// <summary>Opened, an SVG becomes a document at the size it declares; placed, it is drawn to fit the canvas.</summary>
     [AvaloniaFact]
     public async Task An_svg_opens_at_its_declared_size_and_is_placed_fitted_to_the_canvas()

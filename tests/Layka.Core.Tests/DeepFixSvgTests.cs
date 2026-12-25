@@ -126,7 +126,7 @@ public class DeepFixSvgTests
     [Fact]
     public void Unsupported_appearance_is_not_silently_dropped_and_scaled_layers_obey_the_budget()
     {
-        using var filter = new MemoryStream("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><defs><filter id='blur'><feGaussianBlur stdDeviation='2'/></filter></defs><rect width='16' height='16' filter='url(#blur)'/></svg>"u8.ToArray());
+        using var filter = new MemoryStream("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><defs><filter id='blur'><feConvolveMatrix order='3' kernelMatrix='0 1 0 1 -4 1 0 1 0'/><feGaussianBlur stdDeviation='2 4'/></filter></defs><rect width='16' height='16' filter='url(#blur)'/></svg>"u8.ToArray());
         Assert.Null(SvgImporter.ReadVectors(filter));
         using var large = new MemoryStream("<svg viewBox='0 0 16 16'><rect width='16' height='16'/></svg>"u8.ToArray());
         Assert.Throws<InvalidDataException>(() => SvgImporter.ReadVectors(large, 30000, new SKSizeI(160, 160)));

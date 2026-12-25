@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Open and place SVG artwork as editable vector layers. Keep paths, text, masks and supported filters through project saves and SVG export. Recover the original SVG from a top-level imported layer.
+- Choose automatic, vector or pixel previews from the View menu. Choose the RGB profile in New Canvas and the interpolation method in Image Size.
+
 ## [1.2.3] - 2026-12-24
 
 - Choose the configured Direct API for Nano Banana 3 instead of a hidden or disconnected ComfyUI route. Keep explicit model choices when providers share a name.

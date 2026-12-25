@@ -150,27 +150,21 @@ public sealed partial class LaykaTools(MainWindow window, EditorSession? automat
         var center = x is { } cx && y is { } cy ? new SKPoint((float)cx, (float)cy) : (SKPoint?)null;
         if (svg)
         {
-            var artwork = await Task.Run(() =>
+            var approximate = false;
+            var artwork = await Task.Run(() => SvgImporter.LoadEditable(path, out approximate, budget, fit ? canvas : null, scale));
+            try
             {
-                using var stream = File.OpenRead(path);
-                return SvgImporter.ReadVectors(stream, budget, fit ? canvas : null, scale);
-            });
-            if (artwork != null)
-            {
-                try
+                return await OnUi(() =>
                 {
-                    return await OnUi(() =>
-                    {
-                        if (Editable(document) != target) throw new McpException("The target document changed while the SVG was loading.");
-                        var layer = target.PlaceSvg(artwork, Path.GetFileNameWithoutExtension(path), center);
-                        return $"Placed \"{layer.Name}\" ({artwork.Width}×{artwork.Height} px) as editable SVG layers, now active.";
-                    });
-                }
-                catch { foreach (var layer in artwork.AllLayers()) layer.Pixels?.Dispose(); throw; }
+                    if (Editable(document) != target) throw new McpException("The target document changed while the SVG was loading.");
+                    var layer = target.PlaceSvg(artwork, Path.GetFileNameWithoutExtension(path), center);
+                    return $"Placed \"{layer.Name}\" ({artwork.Width}×{artwork.Height} px) as editable SVG layers, now active." +
+                        (approximate ? " Some SVG details were simplified or skipped. The original SVG is retained." : "");
+                });
             }
+            catch { foreach (var layer in artwork.AllLayers()) layer.Pixels?.Dispose(); throw; }
         }
-        var svgFit = new SKSizeI(Math.Max(1, (int)Math.Round(canvas.Width * Math.Min(scale, 1))), Math.Max(1, (int)Math.Round(canvas.Height * Math.Min(scale, 1))));
-        var pixels = await Task.Run(() => svg ? SvgImporter.Render(path, fit ? svgFit : null, budget) : ImageFiles.Load(path, preserveProfile: true));
+        var pixels = await Task.Run(() => ImageFiles.Load(path, preserveProfile: true));
         if (((long)pixels.ByteCount + 3) / 4 > budget)
         {
             pixels.Dispose();
@@ -179,8 +173,7 @@ public sealed partial class LaykaTools(MainWindow window, EditorSession? automat
         return await OnUi(() =>
         {
             var s = Editable(document);
-            // The SVG was already drawn at the scaled size; scaling it again would shrink it twice.
-            var layer = s.AddImageLayer(Path.GetFileNameWithoutExtension(path), pixels, center, fit, svg && fit && scale <= 1 ? 1 : scale);
+            var layer = s.AddImageLayer(Path.GetFileNameWithoutExtension(path), pixels, center, fit, scale);
             var b = layer.Bounds;
             return $"Placed \"{layer.Name}\" ({pixels.Width}×{pixels.Height} px) as a layer at {b.Left:0},{b.Top:0} size {b.Width:0}×{b.Height:0}, now active.";
         });

@@ -10,7 +10,7 @@ public sealed partial class EditorSession
         LayerStyleKind.Text => layer.Text != null,
         LayerStyleKind.Fill => layer.Text != null || layer.Shape is { Kind: not ShapeKind.Line },
         LayerStyleKind.Stroke => layer.Shape != null,
-        _ => !layer.IsAdjustment && (layer.Pixels != null || layer.IsGroup)
+        _ => !layer.IsAdjustment && (layer.HasPixels || layer.IsGroup)
     };
 
     public LayerStyleDefinition? LinkedStyle(Layer layer, LayerStyleKind kind) =>
@@ -208,13 +208,12 @@ public sealed partial class EditorSession
                 SetTextCore(layer, originalText.WithPaint(channel.Color, channel.Gradient, 0, 0), preservePlacement: true);
                 return before != layer.ControlBounds;
             }
-            if (layer.Shape is not { } source || layer.Pixels is not { } image) return false;
+            if (layer.Shape is not { } source || !layer.HasPixels) return false;
             var next = channel.Stroke && source.Kind != ShapeKind.Line
                 ? source with { Stroke = channel.Color, StrokeGradient = channel.Gradient }
                 : source with { Fill = channel.Color, FillGradient = channel.Gradient };
             var bounds = AffectedArea(layer);
-            layer.Pixels = RenderWorkingShape(next, image.Width, image.Height);
-            layer.Shape = next;
+            UpdateShapeSource(layer, next, layer.SourceSize.Width, layer.SourceSize.Height);
             Invalidate(Geometry.Union(bounds, AffectedArea(layer)));
             return false;
         }
@@ -228,14 +227,13 @@ public sealed partial class EditorSession
         }
         if (definition.Appearance is not { } appearance) return false;
         if (fields.HasFlag(StyleFields.Opacity) && layer.Opacity != appearance.Opacity) SetOpacity(layer, appearance.Opacity);
-        if ((fields & StyleFields.Shape) != 0 && appearance.Paint is { } paint && layer.Shape is { } original && layer.Pixels is { } pixels)
+        if ((fields & StyleFields.Shape) != 0 && appearance.Paint is { } paint && layer.Shape is { } original && layer.HasPixels)
         {
             var shape = paint.Apply(original, fields);
             if (shape != original)
             {
                 var area = AffectedArea(layer);
-                layer.Pixels = RenderWorkingShape(shape, pixels.Width, pixels.Height);
-                layer.Shape = shape;
+                UpdateShapeSource(layer, shape, layer.SourceSize.Width, layer.SourceSize.Height);
                 Invalidate(Geometry.Union(area, AffectedArea(layer)));
             }
         }

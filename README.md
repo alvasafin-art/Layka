@@ -8,7 +8,9 @@ Layka is a layer-based image editor for compositing and retouching. It keeps pro
 
 Open legacy .cmps projects in Layka and use Save to create an editable .lk copy. AI weights are available on demand in Settings → Models, where source and license details are shown. Third-party API usage is billed by the connected provider.
 
-Windows Setup and Portable ZIP include ImageMagick for HEIC/HEIF, AVIF, SVG, TIFF and camera RAW through LibRaw. These formats open offline after installation or extraction. On Linux, install [ImageMagick](https://imagemagick.org/download/) with the delegates your formats require. [Windows decoder licenses and source](docs/imagemagick-distribution.md)
+Open or place an SVG to edit its paths, groups and text. Select an imported top-level layer and choose **Layer → Smart Objects → Save Original SVG** to recover the source, including details the editor could not reproduce. [Try the SVG examples](examples/svg/README.md).
+
+Windows Setup and Portable ZIP include ImageMagick for HEIC/HEIF, AVIF, TIFF and camera RAW through LibRaw. These formats open offline after installation or extraction. On Linux, install [ImageMagick](https://imagemagick.org/download/) with the delegates your formats require. [Windows decoder licenses and source](docs/imagemagick-distribution.md)
 
 ![Layka with the AI editing panel open and a region labelled lamb in an alpine meadow](docs/layka-1-2.png)
 

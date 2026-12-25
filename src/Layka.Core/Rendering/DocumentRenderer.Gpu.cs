@@ -70,10 +70,10 @@ public static partial class DocumentRenderer
                 var layer = Resolve(original, options);
                 if (layer.Clipped) return false;
                 if (!layer.Visible || layer.Opacity <= 0) continue;
-                if (!layer.BlendIf.IsIdentity || layer.Warp != null) return false;
+                if (layer.DrawVector || !layer.BlendIf.IsIdentity || layer.Warp != null) return false;
                 if (layer.IsGroup)
                 {
-                    if (layer.Opacity < 1 || layer.Blend != BlendMode.PassThrough || layer.MaskEnabled && layer.Mask != null
+                    if (layer.HasSvgAppearance || layer.Opacity < 1 || layer.Blend != BlendMode.PassThrough || layer.MaskEnabled && layer.Mask != null
                         || layer.VectorMaskEnabled && layer.VectorMask != null || !Collect(layer.Children)) return false;
                     continue;
                 }

@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.App.Dialogs;
+using Layka.ColorManagement;
 using Layka.Editing;
 using Layka.IO;
 using Layka.Model;
@@ -22,6 +23,9 @@ public class ColorDepthUiTests
         var dialog = window.OwnedWindows.Single();
         var precision = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "NewCanvasDepth");
         precision.SelectedIndex = 1;
+        var profile = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "NewCanvasProfile");
+        Assert.Equal(0, profile.SelectedIndex);
+        profile.SelectedIndex = 1;
         var size = dialog.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
         size[0].Value = 8000; size[1].Value = 8000;
         var create = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Create");
@@ -31,6 +35,17 @@ public class ColorDepthUiTests
         Assert.True(Screenshots.Save(dialog, "new-canvas-rgb16"));
         dialog.Close(true); Dispatcher.UIThread.RunJobs();
         Assert.Equal(ColorDepth.Sixteen, request.Result!.Depth);
+        Assert.Equal(RgbProfile.DisplayP3, request.Result.Profile);
+        foreach (var artboard in new[] { false, true })
+        {
+            var options = request.Result with { Width = 16, Height = 16, Fill = (uint)SKColors.Orange, Artboards = artboard };
+            var restored = System.Text.Json.JsonSerializer.Deserialize<NewCanvasOptions>(System.Text.Json.JsonSerializer.Serialize(options))!;
+            var created = restored.CreateSession();
+            Assert.Equal(RgbProfile.DisplayP3, created.Document.Profile);
+            using var frame = created.Flatten();
+            Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(frame));
+            Assert.Equal(RgbProfile.Srgb.ConvertColor(SKColors.Orange, RgbProfile.DisplayP3), frame.GetPixel(4, 4));
+        }
         window.Close();
     }
 

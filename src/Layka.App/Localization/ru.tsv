@@ -3240,7 +3240,8 @@ Page	Страница
 Pages	Страницы
 Import SVG	Импорт SVG
 Pasted Artwork	Вставленная графика
-This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.	Некоторые элементы SVG нельзя преобразовать в редактируемые фигуры. В смарт-объекте сохранён внешний вид SVG.
+Some SVG details were simplified or skipped. Use Save Original SVG on a top-level layer to recover the source.	Часть элементов SVG упрощена или пропущена. Выберите слой верхнего уровня и нажмите «Сохранить исходный SVG…», чтобы получить оригинал.
+The SVG could not be opened as editable layers. Check the file and its dimensions.	Не удалось открыть SVG как редактируемые слои. Проверьте содержимое и размеры файла.
 Import settings	Параметры импорта
 Resolution (PPI)	Разрешение (ppi)
 Loading page preview…	Готовим предпросмотр…
@@ -3253,6 +3254,15 @@ After	После
 Align {0}	Выравнивание: {0}
 Assign	Назначить
 Automatic	Автоматически
+Canvas preview	Предпросмотр холста
+Automatic preview	Автоматический режим
+Vector preview	Векторный режим
+Pixel preview	Пиксельный режим
+Interpolation	Интерполяция
+Nearest neighbor	По соседним пикселям
+Bilinear	Билинейная
+Bicubic	Бикубическая
+Lanczos 3	Ланцош 3
 Blend Mode	Режим наложения
 CLI	Командная строка
 Choose…	Выбрать…

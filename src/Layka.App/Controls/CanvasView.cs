@@ -152,6 +152,22 @@ public sealed partial class CanvasView : Decorator
     /// <summary>The document pixel under the pointer, or null once it leaves the canvas.</summary>
     public event Action<SKPointI?>? PointerAt;
 
+    private CanvasPreviewMode previewMode;
+    public CanvasPreviewMode PreviewMode
+    {
+        get => previewMode;
+        set
+        {
+            if (!Enum.IsDefined(value)) value = CanvasPreviewMode.Automatic;
+            if (previewMode == value) return;
+            previewMode = value;
+            ResetFrameScheduler();
+            ClearVisibilityFrames();
+            reducedCacheOffset = null;
+            InvalidateCanvas();
+        }
+    }
+
     public bool ShowPixelGrid { get; set; } = true;
     public bool ShowTransformControls { get; set; } = true;
     /// <summary>A Move-tool press selects the layer under the pointer. Off, it drags the active layer from anywhere and Ctrl-click picks.</summary>
@@ -697,7 +713,8 @@ public sealed partial class CanvasView : Decorator
         pinnedImage?.Retain();
         var overlay = FilterWorkspaceActive ? null : CaptureOverlay(view);
         var rulers = CaptureRulers((float)Scaling);
-        var grid = ShowPixelGrid && zoom >= 8;
+        var grid = ShowPixelGrid && zoom >= 8 && (PreviewMode == CanvasPreviewMode.Pixel ||
+            PreviewMode == CanvasPreviewMode.Automatic && !session.Document.HasSvgVectors);
         var nearest = gestureImage == null && zoom >= 1;
         var rescaled = rescaledViewportVisible;
         // While the selection is being dragged, the overlay draws it at its new place; the outline it left behind stays hidden.
@@ -815,14 +832,14 @@ public sealed partial class CanvasView : Decorator
         var previousOffset = reducedCacheOffset;
         var shown = Geometry.Intersect(Geometry.RoundOut(inverse.MapRect(new SKRect(0, 0, (float)size.Width, (float)size.Height))), session.Document.Bounds);
         if (shown.IsEmpty) return (null, default, default);
-        // Zoomed in, the cache holds document pixels that are then enlarged crisply, so the screen shows exactly what
-        // an export would contain. Zoomed out, it holds device pixels, and its grid is snapped to the screen's own
-        // pixel grid: drawn at a fractional offset it would be resampled, and fine detail would shimmer while panning.
+        // Keep native pixels for bitmap editing. SVG paths and glyphs need a device-resolution
+        // frame even above 100% so zooming never magnifies a document-sized preview.
         float scale;
         SKPoint viewOrigin;
         int width, height;
         SKRect target, source;
-        if (zoom >= 1)
+        if (zoom == 1 || zoom > 1 && (PreviewMode == CanvasPreviewMode.Pixel ||
+            PreviewMode == CanvasPreviewMode.Automatic && !session.Document.HasVectorArtwork))
         {
             reducedCacheOffset = null;
             scale = 1;

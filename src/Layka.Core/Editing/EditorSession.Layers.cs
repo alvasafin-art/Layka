@@ -686,7 +686,7 @@ public sealed partial class EditorSession
         {
             var bottom = roots[0];
             var area = document.Bounds;
-            foreach (var layer in roots.SelectMany(r => Document.Flatten([r])).Where(l => l.Pixels != null))
+            foreach (var layer in roots.SelectMany(r => Document.Flatten([r])).Where(l => l.HasPixels))
                 area = Geometry.Union(area, Geometry.RoundOut(layer.VisibleBounds));
             area = Geometry.Intersect(area, new SKRectI(-Document.MaxSide, -Document.MaxSide, 2 * Document.MaxSide, 2 * Document.MaxSide));
             // Layers that sprawl far beyond the canvas would need a bitmap the size of a wall; the merge then keeps
@@ -775,7 +775,7 @@ public sealed partial class EditorSession
 
     public bool CanAddMask(Layer layer, bool hideAll = false) =>
         layer.Mask == null && !PixelsLocked(layer) &&
-        (hideAll || document.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _));
+        (hideAll || document.Selection == null || !layer.HasPixels || layer.Matrix.TryInvert(out _));
 
     /// <summary>A black mask leaves the selection intact. An ordinary mask consumes it as coverage.</summary>
     public void AddMask(Layer layer, bool hideAll = false, bool activateLayer = true)
@@ -784,10 +784,10 @@ public sealed partial class EditorSession
         var usesSelection = !hideAll && document.Selection != null;
         Apply("Add Layer Mask", () =>
         {
-            if (layer.Pixels == null)
+            if (!layer.HasPixels)
                 layer.Mask = usesSelection ? Pixels.Clone(document.Selection!) : Pixels.NewLayerMask(document.Width, document.Height, hideAll ? (byte)0 : (byte)255);
             else
-                layer.Mask = (usesSelection ? SelectionInLayerSpace(layer) : null) ?? Pixels.NewLayerMask(layer.Pixels.Width, layer.Pixels.Height, hideAll ? (byte)0 : (byte)255);
+                layer.Mask = (usesSelection ? SelectionInLayerSpace(layer) : null) ?? Pixels.NewLayerMask(layer.SourceSize.Width, layer.SourceSize.Height, hideAll ? (byte)0 : (byte)255);
             layer.MaskEnabled = true;
             layer.MaskDensity = 1; layer.MaskFeather = 0;
             layer.MaskLinked = true; layer.MaskFollowsWarp = !layer.HasWarp; layer.MaskTransform = null; layer.MaskDefault = 0;
@@ -815,12 +815,12 @@ public sealed partial class EditorSession
     /// <summary>Burns the mask into the layer's alpha and removes it.</summary>
     public void ApplyMask(Layer layer)
     {
-        if (PixelsLocked(layer) || EffectiveLocks(layer).HasFlag(LayerLocks.Transparency) || layer.Mask == null || layer.Pixels == null) return;
+        if (PixelsLocked(layer) || EffectiveLocks(layer).HasFlag(LayerLocks.Transparency) || layer.Mask == null || !layer.HasPixels) return;
         if (layer.IsSmartObject) throw new InvalidOperationException("Rasterize the smart object before applying its mask. Keep the mask editable otherwise.");
         if (layer.FilterSource != null || layer.Shape != null || layer.Text != null) throw new InvalidOperationException("Rasterize the live layer before applying its mask. Keep the mask editable otherwise.");
         Apply("Apply Layer Mask", () =>
         {
-            var pixels = Pixels.Clone(layer.Pixels);
+            var pixels = Pixels.Clone(layer.Pixels!);
             using (var canvas = new SKCanvas(pixels))
             using (var paint = new SKPaint { BlendMode = SKBlendMode.DstIn })
                 canvas.DrawBitmap(layer.AlignedRasterMask(ignoreDisabled: true)!, new SKRect(0, 0, pixels.Width, pixels.Height), paint);
@@ -844,7 +844,7 @@ public sealed partial class EditorSession
     {
         if (IsLocked(layer) || layer.Mask == null || layer.MaskLinked == linked) return;
         var matrix = layer.MaskMatrix;
-        if (linked && layer.Pixels != null && !layer.Transform.Matrix(1, 1).TryInvert(out _)) return;
+        if (linked && layer.HasPixels && !layer.Transform.Matrix(1, 1).TryInvert(out _)) return;
         Apply(linked ? "Link Layer Mask" : "Unlink Layer Mask", () =>
         {
             layer.MaskLinked = linked;
@@ -857,8 +857,8 @@ public sealed partial class EditorSession
     /// <summary>The document selection resampled into a layer's own pixel grid.</summary>
     public SKBitmap? SelectionInLayerSpace(Layer layer)
     {
-        if (document.Selection == null || layer.Pixels == null) return null;
-        var mask = Pixels.NewMask(layer.Pixels.Width, layer.Pixels.Height);
+        if (document.Selection == null || !layer.HasPixels) return null;
+        var mask = Pixels.NewMask(layer.SourceSize.Width, layer.SourceSize.Height);
         if (!layer.Matrix.TryInvert(out var inverse)) return mask;
         using var canvas = new SKCanvas(mask);
         canvas.SetMatrix(in inverse);

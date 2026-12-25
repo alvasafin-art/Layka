@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <filter id="ripples" x="0" y="0" width="320" height="200" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".018 .043" numOctaves="3" seed="5" result="field"/>
+      <feDisplacementMap in="SourceGraphic" in2="field" scale="42" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="grain" x="0" y="0" width="320" height="200" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feTurbulence baseFrequency=".08" numOctaves="2" seed="19" stitchTiles="stitch"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+  </defs>
+  <rect width="320" height="200" fill="#10284a"/>
+  <g filter="url(#ripples)">
+    <circle cx="160" cy="100" r="78" fill="#0abbb7"/>
+    <path d="M87 76H233 M84 101H236 M87 126H233" stroke="#fff1cc" stroke-width="12"/>
+  </g>
+  <circle cx="160" cy="100" r="66" opacity=".45" filter="url(#grain)"/>
+</svg>

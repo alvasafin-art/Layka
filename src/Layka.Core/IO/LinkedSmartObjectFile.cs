@@ -74,7 +74,7 @@ public sealed class LinkedSmartObjectFile : IDisposable
             var import = mergedAppearance ? PsdImport.LoadAppearance(path, budget, preserveProfile: true) : PsdImport.Load(path, budget, preserveProfile: true);
             document = import.ToDocument(); conversions = import.Conversions;
         }
-        else if (SvgImporter.IsSvg(path)) document = SvgImporter.LoadSmartObject(path, out _, budget);
+        else if (SvgImporter.IsSvg(path)) document = SvgImporter.LoadEditable(path, out _, budget);
         else
         {
             var pixels = ImageFiles.Load(path, preserveProfile: true);

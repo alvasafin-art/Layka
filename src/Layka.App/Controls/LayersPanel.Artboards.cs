@@ -186,7 +186,7 @@ public sealed partial class LayersPanel
             contents.Children.Add(Icons.Create(Icons.Folder, 18));
         }
         else if (entry.Layer.IsAdjustment) contents.Children.Add(Thumb(Icons.Create(Icons.Adjust, 18), false));
-        else if (entry.Layer.Pixels != null)
+        else if (entry.Layer.HasPixels)
             contents.Children.Add(WithLayerType(Thumb(new Image { Source = state.Pixels, Stretch = Stretch.Uniform }, false), state));
         if (state.Mask != null)
             contents.Children.Add(Thumb(new Image { Source = state.Mask, Stretch = Stretch.Uniform, Opacity = state.MaskEnabled ? 1 : 0.35 }, false, mask: true));

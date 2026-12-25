@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <marker id="dot" markerWidth="8" markerHeight="8" refX="4" refY="4">
+      <circle cx="4" cy="4" r="3" fill="#fbbf24"/>
+    </marker>
+    <marker id="head" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect width="320" height="200" rx="20" fill="#11233b"/>
+  <g stroke="#2dd4bf" stroke-width="5" fill="none" marker-start="url(#head)" marker-end="url(#head)">
+    <path id="route" d="M32 140H128V56H288" style="marker-mid:url(#dot)"/>
+  </g>
+</svg>

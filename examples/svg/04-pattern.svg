@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <defs>
+    <pattern id="tiles" width="40" height="40" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="7" fill="#f97316"/>
+      <path fill="#0d9488" d="M20 30 L30 20 40 30 30 40Z"/>
+    </pattern>
+  </defs>
+  <rect width="320" height="200" rx="20" fill="#fef3c7"/>
+  <rect id="mosaic" x="16" y="16" width="288" height="168" rx="60" fill="url(#tiles)"/>
+</svg>

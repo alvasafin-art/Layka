@@ -37,7 +37,8 @@ public static class ProjectFile
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// Version 25 stores artboards. Version 26 allows artboards inside smart objects and larger or deeper manifests.
     /// </summary>
-    public const int Version = 30; // Explicit AI variant membership.
+    public const int Version = 31; // Live vector frames, independent of cached images.
+    private const int VersionWithVectors = 31;
     private const int VersionWithAiVariants = 30;
     private const int VersionWithPasteboard = 29; // Pasteboard layers outside exportable artboards.
     private const int VersionWithExtendedPaint = 28; // Independent paint styles, gradient text and primitive stroke alignment.
@@ -113,6 +114,8 @@ public static class ProjectFile
     private sealed record CameraRecord(SceneCameraSettings Settings, int Width, int Height, int Revision,
         string Map, string? BackgroundMap, string? SubjectSelection, string? Fill);
 
+    private sealed record VectorFrame(int Width, int Height, LayerTransform.Affine? Map);
+
     private sealed class LayerRecord
     {
         public Guid Id { get; set; }
@@ -173,6 +176,11 @@ public static class ProjectFile
         public LayerStyleBinding? SharedAppearanceStyle { get; set; }
         public List<LayerRecord>? Children { get; set; }
         public string? SmartObject { get; set; }
+        public VectorFrame? Vector { get; set; }
+        public bool? SvgVector { get; set; }
+        public SvgFilter? SvgFilter { get; set; }
+        public VectorPath? SvgClip { get; set; }
+        public SvgCoverage? SvgCoverage { get; set; }
         public string? ArtworkFile { get; set; }
         public string? FontSourceFile { get; set; }
     }
@@ -236,7 +244,10 @@ public static class ProjectFile
         long mapBytes = 0;
         var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         int layerCount = 0;
-        bool hasEmbeddedArtboards = false, hasPasteboard = false, hasAiVariants = false;
+        // Old readers require an image for plain native type layers. Keep that interchange
+        // representation when the document has no other live artwork requiring v31.
+        var legacyType = !document.AllLayers().Any(l => l.HasSvgAppearance || l.SvgVector || l.IsVector && l.Shape != null);
+        bool hasVectors = false, hasEmbeddedArtboards = false, hasPasteboard = false, hasAiVariants = false;
         bool hasDeepGroups = false, hasEffectStack = false, hasExtendedPaint = false;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
@@ -385,6 +396,8 @@ public static class ProjectFile
         {
             var aiVariantIds = layer.SavedAiVariantIds();
             hasAiVariants |= aiVariantIds != null;
+            var typePreview = legacyType && layer.IsVector && layer.Text != null && !layer.SvgVector;
+            hasVectors |= layer.IsVector && !typePreview || layer.HasSvgAppearance;
             // Older readers use a 64-level JSON parser, including collection and embedded-object wrappers.
             hasExtendedPaint |= layer.Text?.HasGradients == true ||
                 layer.Shape is { Kind: not (ShapeKind.Path or ShapeKind.Line), StrokeOptions.Position: not StrokePosition.Center };
@@ -397,9 +410,11 @@ public static class ProjectFile
                 Id = layer.Id, Name = layer.Name, Tags = layer.Tags.Count > 0 ? layer.Tags.Order().ToList() : null,
                 AiVariantIds = aiVariantIds,
                 ColorLabel = layer.ColorLabel == LayerColorLabel.None ? null : layer.ColorLabel,
-                Kind = layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
+                Kind = typePreview ? LayerKind.Raster : layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
                 BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
-                Transform = layer.Pixels != null ? layer.Transform : null,
+                Transform = layer.HasPixels ? layer.Transform : null,
+                Vector = layer.IsVector ? new(layer.SourceSize.Width, layer.SourceSize.Height,
+                    layer.Transform.OriginalMap(layer.SourceSize.Width, layer.SourceSize.Height)) : null,
                 Warp = layer.Warp,
                 SmartMockup = layer.SmartMockup,
                 SmartMockupDepth = layer.SmartMockup?.PhotoDepth is { } surfaceDepth ? StoreDepth(surfaceDepth) : null,
@@ -411,7 +426,7 @@ public static class ProjectFile
                     depth.BrushPlacement, depth.Coverage is { } coverage ? StoreCoverage(coverage) : null,
                     depth.Controls.AdditionalLights.Select(light => light.Mask != null && light.MaskPlacement is { } placement
                         ? new LightMaskRecord(Store(light.Mask, $"{written.Count}.light-mask.png"), placement) : null).ToArray()) : null,
-                ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
+                ImageFile = (!layer.IsVector || typePreview) && layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
                 FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
                 SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters.Select(f =>
                     f.Settings.Kind is FilterKind.Sharpen or FilterKind.LensCorrection && f.Settings.LegacyKernel == null
@@ -434,6 +449,7 @@ public static class ProjectFile
                 SharedTextStyle = layer.SharedTextStyle, SharedAppearanceStyle = layer.SharedAppearanceStyle,
             SharedFillStyle = layer.SharedFillStyle, SharedStrokeStyle = layer.SharedStrokeStyle,
                 Children = layer.IsGroup ? layer.Children.Select(child => Record(child, groupDepth + 1)).ToList() : null,
+                SvgFilter = layer.SvgFilter, SvgClip = layer.SvgClip, SvgCoverage = layer.SvgCoverage, SvgVector = layer.SvgVector ? true : null,
                 ArtworkFile = StoreSvg(layer.ArtworkSource), FontSourceFile = StoreSvg(layer.Text?.FontSource),
                 SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
             };
@@ -485,7 +501,8 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasAiVariants) manifest.Version = VersionWithAiVariants;
+        if (hasVectors) manifest.Version = VersionWithVectors;
+        else if (hasAiVariants) manifest.Version = VersionWithAiVariants;
         else if (hasPasteboard) manifest.Version = VersionWithPasteboard;
         else if (hasExtendedPaint) manifest.Version = VersionWithExtendedPaint;
         else if (hasEffectStack) manifest.Version = VersionWithEffectStack;
@@ -735,7 +752,7 @@ public static class ProjectFile
             return artwork[key] = SvgSource.Read(stream);
         }
 
-        Layer Build(LayerRecord record, int depth, int version)
+        Layer Build(LayerRecord record, int depth, int version, Document owner, bool svgParent = false)
         {
             if (++count > MaxLayers || depth > MaxLayerDepth) throw new InvalidDataException("The project has too many layers.");
             var adjustment = record.Adjustment;
@@ -756,20 +773,43 @@ public static class ProjectFile
                 MaskEnabled = record.MaskEnabled ?? true, Clipped = record.Clipped ?? false, Collapsed = record.Collapsed ?? false, Locks = record.Locks & LayerLocks.All,
                 MaskDensity = double.IsFinite(record.MaskDensity) ? Math.Clamp(record.MaskDensity, 0, 1) : 1,
                 MaskFeather = double.IsFinite(record.MaskFeather) ? Math.Clamp(record.MaskFeather, 0, 1000) : 0,
-                Adjustment = adjustment, Shape = record.Shape?.Clamped(), Text = record.Text?.Clamped(),
+                Adjustment = adjustment, Shape = record.Shape?.Clamped(), Text = record.Text?.Clamped(), SvgVector = record.SvgVector == true,
                 AutoLayout = record.Kind == LayerKind.Group ? record.AutoLayout?.Normalized() : null,
-                AutoLayoutItem = record.Kind == LayerKind.Raster ? record.AutoLayoutItem?.Normalized() : null,
-                LayoutFrame = record.Kind == LayerKind.Raster && record.LayoutFrame is { IsValid: true } frame ? frame : null,
+                AutoLayoutItem = record.Kind is LayerKind.Raster or LayerKind.Vector ? record.AutoLayoutItem?.Normalized() : null,
+                LayoutFrame = record.Kind is LayerKind.Raster or LayerKind.Vector && record.LayoutFrame is { IsValid: true } frame ? frame : null,
                 SharedTextStyle = record.SharedTextStyle, SharedAppearanceStyle = record.SharedAppearanceStyle,
             SharedFillStyle = record.SharedFillStyle, SharedStrokeStyle = record.SharedStrokeStyle,
                 VectorMask = record.VectorMask?.Normalized(), VectorMaskEnabled = record.VectorMaskEnabled ?? true, VectorMaskFollowsWarp = record.VectorMaskFollowsWarp
             };
-            if (record.ArtworkFile != null) layer.ArtworkSource = FetchSvg(record.ArtworkFile);
+            if (layer.IsGroup)
+            {
+                layer.SvgFilter = record.SvgFilter?.Validated();
+                layer.SvgCoverage = record.SvgCoverage;
+                layer.SvgClip = record.SvgClip?.Normalized();
+            }
+            if (record.ArtworkFile != null)
+            {
+                layer.ArtworkSource = FetchSvg(record.ArtworkFile);
+                if (layer.Shape != null || layer.Text != null) layer.SvgVector = true;
+            }
             if (record.FontSourceFile != null && layer.Text is { } live)
                 layer.Text = live with { FontSource = FetchSvg(record.FontSourceFile) };
             if (record.Tags != null)
                 foreach (var tag in record.Tags.Take(64)) if (LayerTags.Normalize(tag) is { } normalized) layer.Tags.Add(normalized);
-            if (record.SmartObject != null)
+            if (record.Kind == LayerKind.Vector)
+            {
+                if (manifest.Version < VersionWithVectors || record.Vector is not { } vectorFrame ||
+                    record.ImageFile != null || record.SmartObject != null || record.FilterSourceFile != null ||
+                    (layer.Text == null) == (layer.Shape == null) || !IsUsable(record.Transform))
+                    throw new InvalidDataException("Invalid vector layer.");
+                layer.SetVector(new(vectorFrame.Width, vectorFrame.Height), layer.Shape, layer.Text, owner.WorkingDepth, owner.Profile);
+                layer.Transform = vectorFrame.Map is { } map
+                    ? LayerTransform.FromVectorMatrix(map.Matrix, vectorFrame.Width, vectorFrame.Height)
+                    : record.Transform!;
+                if (!IsUsable(layer.Transform)) throw new InvalidDataException("Invalid vector placement.");
+                if (record.Effects is { IsEmpty: false } style) layer.Effects = style.Clamped();
+            }
+            else if (record.SmartObject != null)
             {
                 if (record.Kind != LayerKind.Raster || record.Text != null || record.Shape != null)
                     throw new InvalidDataException("A smart object cannot also be a group, adjustment, text or shape layer.");
@@ -780,8 +820,15 @@ public static class ProjectFile
             }
             else if (record.ImageFile != null && record.Kind == LayerKind.Raster)
             {
-                layer.Pixels = Fetch(record.ImageFile, mask: false);
-                layer.Transform = IsUsable(record.Transform) ? record.Transform! : LayerTransform.Identity(layer.Pixels.Width, layer.Pixels.Height);
+                var bitmap = Fetch(record.ImageFile, mask: false);
+                layer.Pixels = bitmap;
+                layer.Transform = IsUsable(record.Transform) ? record.Transform! : LayerTransform.Identity(bitmap.Width, bitmap.Height);
+                if ((layer.SvgVector || svgParent || layer.Text != null && record.Vector != null) && record.FilterSourceFile == null &&
+                    (layer.Shape != null) != (layer.Text != null))
+                {
+                    layer.SetVector(bitmap.Info.Size, layer.Shape, layer.Text, owner.WorkingDepth, owner.Profile);
+                    layer.SvgVector |= svgParent;
+                }
                 if (record.Effects is { } effects && !effects.IsEmpty) layer.Effects = effects.Clamped();
             }
             else if (record.Kind == LayerKind.Raster) throw new InvalidDataException($"Layer \"{record.Name}\" has no image.");
@@ -869,7 +916,8 @@ public static class ProjectFile
             }
             if (record.Kind == LayerKind.Group && record.Children != null)
             {
-                foreach (var child in record.Children) layer.Children.Add(Build(child, depth + 1, version));
+                foreach (var child in record.Children)
+                    layer.Children.Add(Build(child, depth + 1, version, owner, svgParent || layer.ArtworkSource != null));
                 if (record.AiVariantIds != null) layer.RestoreAiVariants(record.AiVariantIds);
                 else if (recoverLegacyAiVariants && manifest.Version < VersionWithAiVariants && layer.Tags.Contains("ai-variants"))
                     layer.RestoreAiVariants(LegacyAiVariantIds(layer));
@@ -893,7 +941,7 @@ public static class ProjectFile
                 Layout = value.CanvasLayout?.Normalized() ?? CanvasLayout.Empty,
                 Depth = value.BitDepth == ColorDepth.Sixteen ? ColorDepth.Sixteen : ColorDepth.Eight,
                 Profile = FetchProfile(value.ColorProfileFile, value.ColorSpace) };
-            foreach (var record in value.Layers) result.Layers.Add(Build(record, 0, value.Version));
+            foreach (var record in value.Layers) result.Layers.Add(Build(record, 0, value.Version, result));
             if (value.SceneCamera is { } camera)
             {
                 if (!DocumentLimits.FitsSurface(camera.Width, camera.Height) || camera.Settings == null || string.IsNullOrEmpty(camera.Map))

@@ -251,7 +251,7 @@ public static partial class CanvasDialogs
         return (Math.Clamp(width, 1, DocumentLimits.MaxSide), Math.Clamp(height, 1, DocumentLimits.MaxSide), anchor);
     }
 
-    public static async Task<(int Width, int Height, double Resolution)?> ImageSize(Window owner, int currentWidth, int currentHeight, double resolution)
+    public static async Task<(int Width, int Height, double Resolution, ImageInterpolation Interpolation)?> ImageSize(Window owner, int currentWidth, int currentHeight, double resolution)
     {
         int width = currentWidth, height = currentHeight;
         string PrintSize(int w, int h, double dpi) => Locale.Message($"{w * 25.4 / dpi:0.#} × {h * 25.4 / dpi:0.#} mm");
@@ -267,11 +267,22 @@ public static partial class CanvasDialogs
             (w, h) => { width = w; height = h; RefreshSize(); });
         var resolutionBox = Ui.Number(resolution, 1, 9600, v => { resolution = v; RefreshSize(); }, width: 80);
         StyleSizeNumber(resolutionBox, "Resolution");
+        var interpolation = ImageInterpolation.Automatic;
+        var sampling = Ui.Combo(Enum.GetValues<ImageInterpolation>(), interpolation, mode => mode switch
+        {
+            ImageInterpolation.Nearest => "Nearest neighbor",
+            ImageInterpolation.Bilinear => "Bilinear",
+            ImageInterpolation.Bicubic => "Bicubic",
+            ImageInterpolation.Lanczos => "Lanczos 3",
+            _ => "Automatic"
+        }, value => interpolation = value, 208);
+        sampling.Name = "ImageInterpolation";
         var body = Ui.Column(12,
             Ui.Label(Locale.Message($"Current size: {currentWidth} × {currentHeight} px"), Palette.Secondary),
-            dimensions.Row, Form(("Resolution", Ui.Row(8, resolutionBox, Ui.Label(Locale.T("ppi"), Palette.Secondary), printSize))));
+            dimensions.Row, Form(("Resolution", Ui.Row(8, resolutionBox, Ui.Label(Locale.T("ppi"), Palette.Secondary), printSize)),
+                ("Interpolation", sampling)));
         if (!await new DialogWindow("Image Size", body).Ask(owner)) return null;
-        return (width, height, resolution);
+        return (width, height, resolution, interpolation);
     }
 
     private static void StyleSizeNumber(NumericUpDown field, string label)

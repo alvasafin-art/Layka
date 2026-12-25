@@ -123,6 +123,7 @@ public sealed partial class MainWindow : StudioWindow
         ScalingChanged += (_, _) => FitWorkspace(Screens.ScreenFromWindow(this) ?? Screens.Primary);
         if (settings.Maximized) WindowState = WindowState.Maximized;
         canvas.ShowPixelGrid = settings.ShowPixelGrid;
+        canvas.PreviewMode = settings.PreviewMode;
         canvas.ShowTransformControls = settings.ShowTransformControls;
         canvas.AutoSelect = settings.AutoSelect;
         canvas.PickIndividualLayers = settings.PickIndividualLayers;
@@ -1048,6 +1049,7 @@ public sealed partial class MainWindow : StudioWindow
     {
         if (Onboarding.LessonSession.Find(session, out _)) return;
         settings.ShowPixelGrid = canvas.ShowPixelGrid;
+        settings.PreviewMode = canvas.PreviewMode;
         settings.ShowTransformControls = canvas.ShowTransformControls;
         settings.AutoSelect = canvas.AutoSelect;
         settings.PickIndividualLayers = canvas.PickIndividualLayers;

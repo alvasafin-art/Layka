@@ -5,6 +5,8 @@ using SkiaSharp;
 
 namespace Layka.Editing;
 
+public enum ImageInterpolation { Automatic, Nearest, Bilinear, Bicubic, Lanczos }
+
 public enum Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
 
 public sealed partial class EditorSession
@@ -22,9 +24,9 @@ public sealed partial class EditorSession
             {
                 layer.TranslateLayout(-rect.Left, -rect.Top);
                 var maskMatrix = layer.MaskMatrix;
-                if (layer.Pixels != null) layer.Transform = layer.Transform.Translated(-rect.Left, -rect.Top);
+                if (layer.HasPixels) layer.Transform = layer.Transform.Translated(-rect.Left, -rect.Top);
                 else if (layer.Mask != null && layer.MaskTransform == null) layer.Mask = RemapDocumentMask(layer.Mask, rect.Width, rect.Height, shift, 255);
-                if (layer.MaskTransform != null && (!layer.MaskLinked || layer.Pixels == null)) layer.PlaceMask(maskMatrix.PostConcat(shift));
+                if (layer.MaskTransform != null && (!layer.MaskLinked || !layer.HasPixels)) layer.PlaceMask(maskMatrix.PostConcat(shift));
             }
             document.Selection = document.Selection == null ? null : SelectionMask.Remap(document.Selection, rect.Width, rect.Height, shift);
             foreach (var key in document.AlphaChannels.Keys.ToArray()) document.AlphaChannels[key] = SelectionMask.Remap(document.AlphaChannels[key], rect.Width, rect.Height, shift) ?? Pixels.NewMask(rect.Width, rect.Height);
@@ -45,7 +47,7 @@ public sealed partial class EditorSession
     private SKRectI RevealedBounds()
     {
         var area = document.Bounds;
-        foreach (var layer in document.AllLayers().Where(l => l.Pixels != null))
+        foreach (var layer in document.AllLayers().Where(l => l.HasPixels))
             area = Geometry.Union(area, Geometry.RoundOut(layer.VisibleBounds));
         return area;
     }
@@ -88,7 +90,11 @@ public sealed partial class EditorSession
 
     /// <summary>Resamples the whole document to a new pixel size.</summary>
     public void ResizeImage(int width, int height, double? resolution = null)
+        => ResizeImage(width, height, resolution, ImageInterpolation.Automatic);
+
+    public void ResizeImage(int width, int height, double? resolution, ImageInterpolation interpolation)
     {
+        if (!Enum.IsDefined(interpolation)) throw new ArgumentOutOfRangeException(nameof(interpolation));
         width = Math.Clamp(width, 1, Document.MaxSide);
         height = Math.Clamp(height, 1, Document.MaxSide);
         ValidateCanvasDepth(width, height, document.WorkingDepth);
@@ -103,12 +109,33 @@ public sealed partial class EditorSession
             var scale = SKMatrix.CreateScale((float)sx, (float)sy);
             foreach (var layer in document.AllLayers())
             {
+                if (layer.Adjustment is Filters.GaussianBlurAdjustment { SvgLinearRgb: not null } blur)
+                    layer.Adjustment = blur with { Radius = Math.Min(Filters.GaussianBlurAdjustment.MaxRadius,
+                        blur.Radius * Math.Sqrt((sx * sx + sy * sy) / 2)) };
+                if (layer.SvgFilter is { } filter) layer.SvgFilter = filter.Resized(scale.ScaleX, scale.ScaleY);
+                if (layer.SvgCoverage is { } coverage) layer.SvgCoverage = coverage with
+                {
+                    X = coverage.X * scale.ScaleX, Y = coverage.Y * scale.ScaleY,
+                    Width = coverage.Width * scale.ScaleX, Height = coverage.Height * scale.ScaleY
+                };
+                if (layer.SvgClip is { } clip)
+                    layer.SvgClip = clip with { Nodes = clip.Nodes.Select(n => n with
+                    {
+                        X = n.X * sx, Y = n.Y * sy, InX = n.InX * sx, InY = n.InY * sy,
+                        OutX = n.OutX * sx, OutY = n.OutY * sy
+                    }).ToArray() };
                 var explicitMask = layer.MaskTransform != null;
                 var maskPlacement = layer.MaskMatrix;
-                if (layer.Pixels is { } pixels)
+                if (layer.HasPixels)
                 {
+                    var pixels = layer.SourceSize;
                     var t = layer.Transform;
-                    if (layer.IsSmartObject || layer.FilterSource != null || layer.VectorMask != null || layer.HasWarp || layer.SceneDepth != null)
+                    if (layer.SvgVector && t.OriginalMap(pixels.Width, pixels.Height) is { } original)
+                    {
+                        layer.Transform = LayerTransform.FromVectorMatrix(original.Matrix.PostConcat(scale), pixels.Width, pixels.Height);
+                    }
+                    else if (layer.SvgVector || layer.IsVector && (t.Rotation != 0 || t.Distort != null || layer.Text != null && Math.Abs(sx - sy) > 1e-6)
+                        || layer.IsSmartObject || layer.FilterSource != null || layer.VectorMask != null || layer.HasWarp || layer.SceneDepth != null)
                     {
                         // Keep original content pixels intact even when the outer canvas is resized.
                         var scaled = t with { X = t.X * sx, Y = t.Y * sy, Width = t.Width * sx, Height = t.Height * sy,
@@ -134,9 +161,10 @@ public sealed partial class EditorSession
                         if (layer.Text is { } text && (text.IsBox || Math.Abs(sx - sy) < 1e-6))
                         {
                             layer.Text = text.Scaled(sx, sy);
-                            var rendered = RenderWorkingText(layer.Text);
-                            (w, h) = (rendered.Width, rendered.Height);
-                            layer.Pixels = rendered;
+                            var layout = new Text.TextLayout(layer.Text);
+                            (w, h) = (layout.Width, layout.Height);
+                            if (layer.IsVector) layer.SetVector(new(w, h), null, layer.Text, document.WorkingDepth, document.Profile);
+                            else layer.Pixels = layout.Render(document.WorkingDepth, document.Profile);
                         }
                         else if (layer.Shape is { } shape)
                         {
@@ -146,14 +174,14 @@ public sealed partial class EditorSession
                                 path = path with { Nodes = path.Nodes.Select(node => node with { CornerRadius = node.CornerRadius * shapeScale }).ToArray() };
                             layer.Shape = shape with { CornerRadius = shape.CornerRadius * shapeScale, Corners = shape.Corners?.Scaled(shapeScale),
                                 LineWidth = shape.LineWidth * shapeScale, StrokeWidth = shape.StrokeWidth * shapeScale, Path = path };
-                            layer.Pixels = RenderWorkingShape(layer.Shape, w, h);
+                            UpdateShapeSource(layer, layer.Shape, w, h);
                         }
                         else
                         {
                             layer.Text = null; // Stretched unevenly, text can no longer be redrawn from its settings.
-                            layer.Pixels = Resample(pixels, w, h);
+                            layer.Pixels = Resample(layer.Pixels!, w, h, interpolation);
                         }
-                        if (!explicitMask && layer.Mask != null) layer.Mask = Resample(layer.Mask, w, h);
+                        if (!explicitMask && layer.Mask != null) layer.Mask = Resample(layer.Mask, w, h, interpolation);
                         layer.Transform = LayerTransform.Identity(w, h) with { X = Math.Round(t.X * sx), Y = Math.Round(t.Y * sy) };
                     }
                     else if (Math.Abs(sx - sy) > 1e-6 && (t.Rotation != 0 || t.Distort != null))
@@ -162,8 +190,8 @@ public sealed partial class EditorSession
                         // the layer is drawn out at its current placement and those pixels are resampled instead.
                         var bounds = Geometry.RoundOut(layer.Bounds);
                         int w = Math.Max(1, (int)Math.Round(bounds.Width * sx)), h = Math.Max(1, (int)Math.Round(bounds.Height * sy));
-                        CheckResampleSize(bounds.Width, bounds.Height, pixels.Info.BytesPerPixel);
-                        CheckResampleSize(w, h, pixels.Info.BytesPerPixel);
+                        CheckResampleSize(bounds.Width, bounds.Height, layer.Pixels!.Info.BytesPerPixel);
+                        CheckResampleSize(w, h, layer.Pixels!.Info.BytesPerPixel);
                         var plain = layer.Clone();
                         plain.Visible = true; plain.Opacity = 1; plain.Blend = BlendMode.Normal; plain.Clipped = false; plain.Mask = null;
                         plain.BlendIf = new();
@@ -180,9 +208,9 @@ public sealed partial class EditorSession
                                 canvas.Concat(in maskMatrix);
                                 canvas.DrawImage(Pixels.ImageOf(layer.Mask), 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
                             }
-                            layer.Mask = Resample(maskDrawn, w, h);
+                            layer.Mask = Resample(maskDrawn, w, h, interpolation);
                         }
-                        layer.Pixels = Resample(drawn, w, h);
+                        layer.Pixels = Resample(drawn, w, h, interpolation);
                         layer.Shape = null;
                         layer.Text = null;
                         layer.Transform = LayerTransform.Identity(w, h) with { X = Math.Round(bounds.Left * sx), Y = Math.Round(bounds.Top * sy) };
@@ -214,14 +242,36 @@ public sealed partial class EditorSession
     }
 
     public static SKBitmap Resample(SKBitmap source, int width, int height)
+        => Resample(source, width, height, ImageInterpolation.Automatic);
+
+    public static SKBitmap Resample(SKBitmap source, int width, int height, ImageInterpolation interpolation)
     {
         CheckResampleSize(width, height, source.Info.BytesPerPixel);
         var result = Pixels.NewLike(source, width, height);
-        var sampling = width < source.Width || height < source.Height
-            ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
-            : new SKSamplingOptions(SKCubicResampler.CatmullRom);
-        if (!source.ScalePixels(result, sampling)) { result.Dispose(); throw new InvalidOperationException("The image could not be resampled."); }
-        return result;
+        try
+        {
+            if (interpolation == ImageInterpolation.Lanczos)
+            {
+                LanczosResampler.Scale(source, result);
+                return result;
+            }
+            var sampling = interpolation switch
+            {
+                ImageInterpolation.Nearest => new SKSamplingOptions(SKFilterMode.Nearest),
+                ImageInterpolation.Bilinear => new SKSamplingOptions(SKFilterMode.Linear),
+                ImageInterpolation.Automatic when width < source.Width || height < source.Height
+                    => new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear),
+                ImageInterpolation.Automatic or ImageInterpolation.Bicubic => new SKSamplingOptions(SKCubicResampler.CatmullRom),
+                _ => throw new ArgumentOutOfRangeException(nameof(interpolation))
+            };
+            if (!source.ScalePixels(result, sampling)) throw new InvalidOperationException("The image could not be resampled.");
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     internal const string ResampleSizeError = "Resizing this image would make a layer exceed the supported dimensions or memory.";
@@ -252,9 +302,9 @@ public sealed partial class EditorSession
             foreach (var layer in document.AllLayers())
             {
                 var maskPlacement = layer.MaskMatrix;
-                if (layer.Pixels != null) layer.Transform = Mirror(layer.Transform, horizontally, horizontally ? document.Width : document.Height);
+                if (layer.HasPixels) layer.Transform = Mirror(layer.Transform, horizontally, horizontally ? document.Width : document.Height);
                 else if (layer.Mask != null && layer.MaskTransform == null) layer.Mask = RemapDocumentMask(layer.Mask, document.Width, document.Height, mirror, 255);
-                if (layer.MaskTransform != null && (!layer.MaskLinked || layer.Pixels == null)) layer.PlaceMask(maskPlacement.PostConcat(mirror));
+                if (layer.MaskTransform != null && (!layer.MaskLinked || !layer.HasPixels)) layer.PlaceMask(maskPlacement.PostConcat(mirror));
             }
             MapPromptRegions(mirror, document.Bounds);
             if (document.Selection != null) document.Selection = SelectionMask.Remap(document.Selection, document.Width, document.Height, mirror);
@@ -277,7 +327,7 @@ public sealed partial class EditorSession
             foreach (var layer in document.AllLayers())
             {
                 var maskPlacement = layer.MaskMatrix;
-                if (layer.Pixels != null)
+                if (layer.HasPixels)
                 {
                     var t = layer.Transform;
                     var center = turn.MapPoint(t.Center);
@@ -287,7 +337,7 @@ public sealed partial class EditorSession
                     layer.Transform = t with { X = center.X - t.Width / 2, Y = center.Y - t.Height / 2, Rotation = rotation };
                 }
                 else if (layer.Mask != null && layer.MaskTransform == null) layer.Mask = RemapDocumentMask(layer.Mask, height, width, turn, 255);
-                if (layer.MaskTransform != null && (!layer.MaskLinked || layer.Pixels == null)) layer.PlaceMask(maskPlacement.PostConcat(turn));
+                if (layer.MaskTransform != null && (!layer.MaskLinked || !layer.HasPixels)) layer.PlaceMask(maskPlacement.PostConcat(turn));
             }
             MapPromptRegions(turn, SKRectI.Create(height, width));
             if (document.Selection != null) document.Selection = SelectionMask.Remap(document.Selection, height, width, turn);
@@ -309,7 +359,7 @@ public sealed partial class EditorSession
         {
             var t = EditingControlTransform(maskLayer); SetMaskTransform(maskLayer, t with { Rotation = (t.Rotation + degrees) % 360 }); return;
         }
-        var layers = SelectedRoots().SelectMany(r => Document.Flatten([r])).Where(l => l.Pixels != null && !PositionLocked(l)).ToList();
+        var layers = SelectedRoots().SelectMany(r => Document.Flatten([r])).Where(l => l.HasPixels && !PositionLocked(l)).ToList();
         if (layers.Count == 0) return;
         Apply("Rotate Layer", () =>
         {
@@ -333,7 +383,7 @@ public sealed partial class EditorSession
             var t = EditingControlTransform(maskLayer);
             SetMaskTransform(maskLayer, Mirror(t, horizontally, horizontally ? 2 * t.X + t.Width : 2 * t.Y + t.Height)); return;
         }
-        var layers = SelectedRoots().SelectMany(r => Document.Flatten([r])).Where(l => l.Pixels != null && !PositionLocked(l)).ToList();
+        var layers = SelectedRoots().SelectMany(r => Document.Flatten([r])).Where(l => l.HasPixels && !PositionLocked(l)).ToList();
         if (layers.Count == 0) return;
         Apply(horizontally ? "Flip Layer Horizontal" : "Flip Layer Vertical", () =>
         {

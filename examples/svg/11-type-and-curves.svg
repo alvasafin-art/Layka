@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <rect width="320" height="200" fill="#fbf6ea"/>
+  <defs><path id="arch" d="M64 98 Q160 -8 256 98"/></defs>
+  <g fill="#192944" text-anchor="middle">
+    <text font-family="Missing SVG Example, Arial, sans-serif" font-size="17" letter-spacing="2"><textPath href="#arch" startOffset="50%">VECTOR</textPath></text>
+    <text x="160" y="112" style="font: bold 44px 'Missing SVG Example', Arial, sans-serif">Контур</text>
+    <text x="160" y="158" font-size="23" font-family="serif" font-style="italic">Aa · 012345</text>
+  </g>
+  <path fill="none" stroke="#0c8583" stroke-width="1.2" d="M22 125H298 M22 180H298"/>
+</svg>

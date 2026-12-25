@@ -6,6 +6,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Layka.App.Controls;
+using Layka.ColorManagement;
 using Layka.Editing;
 using Layka.Model;
 using SkiaSharp;
@@ -19,14 +20,18 @@ public sealed record NewCanvasOptions(int Width, int Height, uint? Fill = null, 
 {
     public CanvasLayout Layout { get; init; } = CanvasLayout.Empty;
     public bool Artboards { get; init; }
+    public string RgbProfileName { get; init; } = RgbProfile.Srgb.Name;
+    [JsonIgnore] public RgbProfile Profile => RgbProfile.BuiltIn.FirstOrDefault(p => p.Name == RgbProfileName) ?? RgbProfile.Srgb;
     [JsonIgnore] public SKColor? Background => Fill is { } color ? new SKColor(color) : null;
     [JsonIgnore] public bool Fits => Enum.IsDefined(Depth) && Enum.IsDefined(ColorMode) && Resolution is >= 1 and <= 9600
         && DocumentLimits.FitsSurface(Width, Height, Depth == ColorDepth.Sixteen ? 16 : 4);
 
     public EditorSession CreateSession()
     {
-        var session = EditorSession.NewCanvas(Width, Height, Background, Depth,
-            artboardName: Artboards ? Locale.Message($"Artboard {1}") : null);
+        var profile = Profile;
+        SKColor? background = Background is { } color ? RgbProfile.Srgb.ConvertColor(color, profile) : null;
+        var session = EditorSession.NewCanvas(Width, Height, background, Depth,
+            artboardName: Artboards ? Locale.Message($"Artboard {1}") : null, profile: profile);
         session.Document.Resolution = Resolution;
         session.Document.ColorMode = ColorMode;
         session.Document.Layout = Layout;
@@ -135,7 +140,7 @@ internal sealed class NewCanvasView : Grid
     private readonly TextBlock printSize = Ui.Label("", Palette.Secondary, 11);
     private readonly TextBlock cmykNote;
     private readonly NumericUpDown width, height, resolution;
-    private readonly ComboBox colorMode, precision;
+    private readonly ComboBox colorMode, precision, profile;
     private readonly EditorSwitch artboards = new() { Name = "NewCanvasArtboards", Inline = true };
     private readonly Controls.ColorSwatch swatch = new() { Width = 13, Height = 13, CornerRadius = new CornerRadius(2) };
     private readonly TextBlock backgroundText = Ui.Label("", size: 12);
@@ -230,6 +235,9 @@ internal sealed class NewCanvasView : Grid
         precision = Ui.Combo(Enum.GetValues<ColorDepth>(), Options.Depth, d => d == ColorDepth.Eight ? "8" : "16",
             depth => Edit(Options with { Depth = depth }), double.NaN);
         precision.Name = "NewCanvasDepth";
+        profile = Ui.Combo(RgbProfile.BuiltIn, Options.Profile, p => p.Name,
+            p => Edit(Options with { RgbProfileName = p.Name }), double.NaN);
+        profile.Name = "NewCanvasProfile";
         artboards.Content = Locale.T("Artboards");
         AutomationProperties.SetName(artboards, Locale.T("Artboards"));
         artboards.IsCheckedChanged += (_, _) => Edit(Options with { Artboards = artboards.IsChecked == true });
@@ -237,6 +245,7 @@ internal sealed class NewCanvasView : Grid
         editor = new CanvasLayoutEditor(layout => Edit(Options with { Layout = layout }));
         var settingsBody = Ui.Column(13, dimensions, artboards,
             Pair(Field("Background", editBackground), Field("Color mode", colorMode)), cmykNote,
+            Field("RGB Profile", profile),
             Pair(Field("Resolution", resolution, "ppi"), Field("Bits per channel", precision)), printSize,
             Ui.Separator(vertical: false), editor);
         Put(this, Pane("Canvas Settings", Scroll(settingsBody, "NewCanvasSettings")), 2);
@@ -330,6 +339,7 @@ internal sealed class NewCanvasView : Grid
         height.Value = Options.Height;
         resolution.Value = (decimal)Options.Resolution;
         colorMode.SelectedIndex = (int)Options.ColorMode;
+        profile.SelectedIndex = RgbProfile.BuiltIn.ToList().IndexOf(Options.Profile);
         precision.SelectedIndex = Options.Depth == ColorDepth.Sixteen ? 1 : 0;
         artboards.IsChecked = Options.Artboards;
         syncing = false;

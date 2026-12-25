@@ -328,6 +328,20 @@ public sealed partial class MainWindow
             Item("Flip Layer Vertical", () => session!.FlipLayers(false)));
         layerCommands = commands.Skip(layerCommandStart).ToArray();
 
+        var previews = new Dictionary<CanvasPreviewMode, MenuItem>();
+        MenuItem Preview(string title, CanvasPreviewMode mode)
+        {
+            var item = Item(title, () =>
+            {
+                canvas.PreviewMode = mode;
+                foreach (var (key, option) in previews) option.IsChecked = key == mode;
+                RememberToolSettings();
+            }, needsDocument: false, viewOnly: true);
+            item.ToggleType = MenuItemToggleType.Radio;
+            item.IsChecked = canvas.PreviewMode == mode;
+            previews.Add(mode, item);
+            return item;
+        }
         var grid = new MenuItem { Header = Locale.T("Pixel Grid (800% and above)"), ToggleType = MenuItemToggleType.CheckBox, IsChecked = canvas.ShowPixelGrid };
         grid.Click += (_, _) => { canvas.ShowPixelGrid = !canvas.ShowPixelGrid; grid.IsChecked = canvas.ShowPixelGrid; canvas.InvalidateCanvas(); RememberToolSettings(); };
         // View options are flags on the session, so a checkmark follows the current tab.
@@ -358,7 +372,8 @@ public sealed partial class MainWindow
             Item("Actual Pixels", () => canvas.ZoomTo(1), Key.D1, ctrl, viewOnly: true),
             Item("Zoom In", canvas.ZoomIn, Key.OemPlus, ctrl, viewOnly: true),
             Item("Zoom Out", canvas.ZoomOut, Key.OemMinus, ctrl, viewOnly: true),
-            Line(), grid,
+            Line(), Sub("Canvas preview", Preview("Automatic preview", CanvasPreviewMode.Automatic),
+                Preview("Vector preview", CanvasPreviewMode.Vector), Preview("Pixel preview", CanvasPreviewMode.Pixel)), grid,
             Item("Show Transform Controls", () => { canvas.ShowTransformControls = !canvas.ShowTransformControls; canvas.InvalidateCanvas(); RebuildOptions(); RememberToolSettings(); }, Key.H, ctrl, viewOnly: true),
             Line(),
             ViewToggle("Rulers", v => v.ShowRulers, v => v with { ShowRulers = !v.ShowRulers }, Key.R, ctrl),
@@ -1025,22 +1040,9 @@ public sealed partial class MainWindow
         }
         else if (SvgImporter.IsSvg(path))
         {
-            var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
-            var name = Path.GetFileNameWithoutExtension(path);
-            var document = contents;
-            if (original != null)
-            {
-                document = new Document(contents.Width, contents.Height);
-                SmartObjectSource source;
-                try { source = SmartObjectSource.Create(contents, originalSvg: original); }
-                catch { DiscardPdfPage(contents); throw; }
-                var layer = Layer.Raster(name, source.Preview);
-                layer.SmartObject = source;
-                document.Layers.Add(layer);
-                document.SetActive(layer.Id);
-            }
-            AddSession(opened = new EditorSession(document) { SuggestedName = name });
-            if (original != null) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+            var (document, approximate) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
+            AddSession(opened = new EditorSession(document) { SuggestedName = Path.GetFileNameWithoutExtension(path) });
+            if (approximate) ShowProblem(Locale.T(SvgImportWarning));
         }
         else
         {
@@ -1120,18 +1122,12 @@ public sealed partial class MainWindow
         }
     }
 
-    private static (Document Contents, byte[]? Original) ReadSvgObject(string path, long budget, SKSizeI? fitting = null)
+    private const string SvgImportWarning = "Some SVG details were simplified or skipped. Use Save Original SVG on a top-level layer to recover the source.";
+
+    private static (Document Contents, bool Approximate) ReadSvgObject(string path, long budget, SKSizeI? fitting = null)
     {
-        using var stable = File.OpenRead(path);
-        var document = SvgImporter.LoadSmartObject(path, out var fallback, budget, fitting);
-        if (!fallback) return (document, null);
-        try
-        {
-            var original = stable.Length <= SmartObjectSource.MaxOriginalSvgBytes ? new byte[stable.Length] : [];
-            stable.ReadExactly(original);
-            return (document, original);
-        }
-        catch { DiscardPdfPage(document); throw; }
+        var document = SvgImporter.LoadEditable(path, out var approximate, budget, fitting);
+        return (document, approximate);
     }
 
     private async Task PlaceImages()
@@ -1179,15 +1175,11 @@ public sealed partial class MainWindow
                     var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
                     var revision = target.Revision;
                     var fitting = new SKSizeI(target.Document.Width, target.Document.Height);
-                    var (contents, original) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget, fitting)));
+                    var (contents, approximate) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget, fitting)));
                     if (target != session || target.Revision != revision) { DiscardPdfPage(contents); continue; }
-                    try
-                    {
-                        if (original == null) target.PlaceSvg(contents, name, at);
-                        else target.PlaceSmartObject(contents, name, center: at, originalSvg: original);
-                    }
+                    try { target.PlaceSvg(contents, name, at); }
                     catch { DiscardPdfPage(contents); throw; }
-                    if (original != null) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+                    if (approximate) ShowProblem(Locale.T(SvgImportWarning));
                 }
                 else
                 {
@@ -2001,7 +1993,7 @@ public sealed partial class MainWindow
     {
         if (session == null) return;
         if (await CanvasDialogs.ImageSize(this, session.Document.Width, session.Document.Height, session.Document.Resolution) is not { } result) return;
-        Busy(() => session.ResizeImage(result.Width, result.Height, result.Resolution));
+        Busy(() => session.ResizeImage(result.Width, result.Height, result.Resolution, result.Interpolation));
         canvas.Fit();
     }
 

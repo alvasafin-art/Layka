@@ -173,25 +173,26 @@ public static partial class SvgImporter
                 {
                     case "text-rendering": case "shape-rendering": case "image-rendering":
                     case "color-rendering": case "pointer-events": case "cursor": case "user-select":
-                    case "enable-background": case "isolation": case "paint-order": case "white-space":
+                    case "enable-background": case "paint-order": case "white-space":
                     case "text-decoration": case "text-decoration-line": case "text-decoration-color":
                     case "text-decoration-style": case "text-decoration-thickness": case "text-underline-offset":
                     case "font-variant": case "font-variant-caps": case "font-variant-ligatures": case "font-variant-numeric":
-                    case "font-feature-settings": case "font-variation-settings": case "font-kerning": case "font-stretch":
+                    case "font-feature-settings": case "font-variation-settings": case "font-stretch":
                     case "line-height": case "word-spacing": case "overflow-wrap": case "word-break": case "direction":
                     case "unicode-bidi": case "writing-mode": case "glyph-orientation-horizontal": case "glyph-orientation-vertical":
-                    case "marker-start": case "marker-mid": case "marker-end": case "marker":
                     case "stroke-dashcorner": case "text-align": case "text-indent":
                         continue;
                     case "fill": case "stroke": case "fill-opacity": case "stroke-opacity":
                     case "stroke-width": case "fill-rule": case "stroke-linecap": case "stroke-linejoin":
                     case "stroke-dasharray": case "stroke-dashoffset": case "stroke-miterlimit":
                     case "color": case "opacity": case "display": case "visibility": case "clip-rule":
-                    case "overflow": case "mix-blend-mode": case "vector-effect": case "dominant-baseline":
+                    case "overflow": case "isolation": case "mix-blend-mode": case "vector-effect": case "dominant-baseline":
                     case "alignment-baseline": case "baseline-shift":
                     case "font-family": case "font-size": case "font-weight": case "font-style":
-                    case "letter-spacing": case "text-anchor": case "stop-color": case "stop-opacity":
-                    case "transform": case "clip-path": case "mask": case "filter":
+                    case "letter-spacing": case "font-kerning": case "text-anchor": case "stop-color": case "stop-opacity":
+                    case "transform": case "clip-path": case "mask": case "mask-type": case "filter":
+                    case "marker-start": case "marker-mid": case "marker-end": case "marker":
+                    case "flood-color": case "flood-opacity": case "color-interpolation-filters": case "lighting-color":
                     case "x": case "y": case "width": case "height": case "cx": case "cy": case "r": case "rx": case "ry":
                         break;
                     default:
@@ -263,7 +264,13 @@ public static partial class SvgImporter
             if (depth > 64) return false;
             foreach (var element in parent.Elements().ToArray())
             {
-                if (element.Name == SvgNamespace + "defs" || element.Name == SvgNamespace + "symbol") continue;
+                if (element.Name == SvgNamespace + "defs")
+                {
+                    foreach (var definition in element.Elements().Where(e => e.Name.LocalName is "clipPath" or "mask" or "pattern" or "marker"))
+                        if (!Expand(definition, depth + 1, currentBase)) return false;
+                    continue;
+                }
+                if (element.Name == SvgNamespace + "symbol") continue;
                 if (element.Name != use)
                 {
                     if (!Expand(element, depth + 1, EffectiveBasePath(element, currentBase))) return false;
@@ -276,7 +283,8 @@ public static partial class SvgImporter
                 string? visitingKey = null;
                 if (href is ['#', ..])
                 {
-                    if (!ids.TryGetValue(href[1..], out var localTarget) || !visiting.Add(href)) return false;
+                    if (!ids.TryGetValue(href[1..], out var localTarget)) continue;
+                    if (!visiting.Add(href)) return false;
                     visitingKey = href;
                     target = new XElement(localTarget);
                 }
@@ -300,19 +308,16 @@ public static partial class SvgImporter
                 var clone = target;
                 if (clone.Name == SvgNamespace + "symbol")
                 {
-                    clone.Name = SvgNamespace + "g";
-                    if (clone.Attribute("viewBox") != null)
+                    // Reuse the nested viewport reader for alignment, clipping and percentage lengths.
+                    clone.Name = SvgNamespace + "svg";
+                    var box = Values((string?)clone.Attribute("viewBox"));
+                    if (box.Length == 4)
                     {
-                        var box = Values((string?)clone.Attribute("viewBox"));
-                        if (box.Length != 4 || box[2] <= 0 || box[3] <= 0) return false;
-                        var w = Length(element, "width", box[2]);
-                        var h = Length(element, "height", box[3]);
-                        var k = Math.Min(w / box[2], h / box[3]);
-                        clone.SetAttributeValue("transform", FormattableString.Invariant(
-                            $"translate({(w - box[2] * k) / 2 - box[0] * k} {(h - box[3] * k) / 2 - box[1] * k}) scale({k})"));
+                        if (clone.Attribute("width") == null) clone.SetAttributeValue("width", box[2]);
+                        if (clone.Attribute("height") == null) clone.SetAttributeValue("height", box[3]);
                     }
                 }
-                else if (clone.Name == SvgNamespace + "svg")
+                if (clone.Name == SvgNamespace + "svg")
                 {
                     if (element.Attribute("width") is { } useWidth) clone.SetAttributeValue("width", useWidth.Value);
                     if (element.Attribute("height") is { } useHeight) clone.SetAttributeValue("height", useHeight.Value);
@@ -320,9 +325,20 @@ public static partial class SvgImporter
                     clone.SetAttributeValue("y", 0);
                     if (externalBase != null) clone.SetAttributeValue(XmlNamespace + "base", externalBase + Path.DirectorySeparatorChar);
                 }
-                var offset = FormattableString.Invariant($"translate({Length(element, "x", 0)} {Length(element, "y", 0)})");
-                element.Name = SvgNamespace + "g";
-                element.SetAttributeValue("transform", (string?)element.Attribute("transform") + " " + offset);
+                // Keep percentage offsets in the instance's viewport until layout.
+                if (new[] { "x", "y" }.Any(key => Attr(element, key, "").TrimEnd().EndsWith('%')))
+                {
+                    element.Name = SvgNamespace + "svg";
+                    element.SetAttributeValue("width", "100%");
+                    element.SetAttributeValue("height", "100%");
+                    element.SetAttributeValue("overflow", "visible");
+                }
+                else
+                {
+                    var offset = FormattableString.Invariant($"translate({Length(element, "x", 0)} {Length(element, "y", 0)})");
+                    element.Name = SvgNamespace + "g";
+                    element.SetAttributeValue("transform", (string?)element.Attribute("transform") + " " + offset);
+                }
                 element.ReplaceNodes(clone);
                 if (!Expand(element, depth + 1, externalBase ?? useBase)) return false;
                 if (visitingKey != null) visiting.Remove(visitingKey);

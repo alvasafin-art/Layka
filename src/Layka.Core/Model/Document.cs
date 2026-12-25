@@ -88,6 +88,9 @@ public sealed class Document
         return copy;
     }
 
+    public bool HasVectorArtwork => AllLayers().Any(layer => layer.DrawVector);
+    public bool HasSvgVectors => AllLayers().Any(layer => layer.SvgVector && layer.DrawVector);
+
     /// <summary>Every layer, depth first, bottom to top.</summary>
     public IEnumerable<Layer> AllLayers() => Flatten(Layers);
 
@@ -205,7 +208,7 @@ public sealed class Document
         {
             if (layer != replacingRaster)
             {
-                if (layer.Pixels != null) into.Add(layer.Pixels);
+                if (layer.CachedPixels is { } cached) into.Add(cached);
                 if (layer.FilterSource != null) into.Add(layer.FilterSource);
                 if (layer.Mask != null) into.Add(layer.Mask);
             }

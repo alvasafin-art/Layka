@@ -25,6 +25,12 @@ public sealed record LayerTransform
     /// <summary>Retains an affine or projective matrix without resampling its source. Corner order includes flips.</summary>
     public static LayerTransform FromMatrix(SKMatrix matrix, int sourceWidth, int sourceHeight)
     {
+        // Recover axis-aligned placement directly. Subtracting the mapped corners
+        // loses fractional widths when the origin is far from a small path.
+        if (matrix.Persp0 == 0 && matrix.Persp1 == 0 && matrix.Persp2 == 1 &&
+            matrix.SkewX == 0 && matrix.SkewY == 0 && matrix.ScaleX > 0 && matrix.ScaleY > 0)
+            return new() { X = matrix.TransX, Y = matrix.TransY,
+                Width = (double)matrix.ScaleX * sourceWidth, Height = (double)matrix.ScaleY * sourceHeight };
         var corners = new[] { matrix.MapPoint(0, 0), matrix.MapPoint(sourceWidth, 0),
             matrix.MapPoint(sourceWidth, sourceHeight), matrix.MapPoint(0, sourceHeight) };
         var a = corners[1] - corners[0]; var b = corners[3] - corners[0];
@@ -48,6 +54,35 @@ public sealed record LayerTransform
             Distort = offsets.All(v => Math.Abs(v) < 1e-7) ? null : offsets };
     }
 
+    // Decomposing a rotated or skewed affine into editor controls and composing it
+    // again is lossy. Retain the six input coefficients while those controls match.
+    internal sealed record Affine(float A, float B, float C, float D, float X, float Y)
+    {
+        internal SKMatrix Matrix => new(A, C, X, B, D, Y, 0, 0, 1);
+    }
+
+    private sealed record Original(Affine Map, int Width, int Height, LayerTransform Controls);
+    private Original? Imported { get; init; }
+
+    internal static LayerTransform FromVectorMatrix(SKMatrix matrix, int w, int h)
+    {
+        var controls = FromMatrix(matrix, w, h);
+        if (matrix.Persp0 != 0 || matrix.Persp1 != 0 || matrix.Persp2 != 1 || controls.Matrix(w, h) == matrix)
+            return controls;
+        var map = new Affine(matrix.ScaleX, matrix.SkewY, matrix.SkewX, matrix.ScaleY, matrix.TransX, matrix.TransY);
+        return controls with { Imported = new(map, w, h, controls) };
+    }
+
+    internal Affine? OriginalMap(int width, int height)
+    {
+        if (Imported is not { } original || original.Width != width || original.Height != height) return null;
+        var t = original.Controls;
+        if (Width != t.Width || Height != t.Height || Rotation != t.Rotation || FlipHorizontal != t.FlipHorizontal ||
+            FlipVertical != t.FlipVertical || !ReferenceEquals(Distort, t.Distort)) return null;
+        if (X == t.X && Y == t.Y) return original.Map;
+        return original.Map with { X = (float)(original.Map.X + (X - t.X)), Y = (float)(original.Map.Y + (Y - t.Y)) };
+    }
+
     public SKPoint Center => new((float)(X + Width / 2), (float)(Y + Height / 2));
 
     public bool IsPureTranslation(int sourceWidth, int sourceHeight) =>
@@ -57,6 +92,7 @@ public sealed record LayerTransform
     /// <summary>Maps source pixel coordinates to document coordinates.</summary>
     public SKMatrix Matrix(int sourceWidth, int sourceHeight)
     {
+        if (OriginalMap(sourceWidth, sourceHeight) is { } map) return map.Matrix;
         var sx = (float)(Width / Math.Max(1, sourceWidth));
         var sy = (float)(Height / Math.Max(1, sourceHeight));
         var m = SKMatrix.CreateScale(sx, sy);

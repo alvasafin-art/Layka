@@ -21,7 +21,7 @@ public class SvgRasterBranchTests
         var path = Path.Combine(Path.GetTempPath(), $"layka-svg-branch-{Guid.NewGuid():N}.svg");
         File.WriteAllText(path, """
             <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
-              <defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs>
+              <defs><filter id="blur"><feComponentTransfer/><feGaussianBlur stdDeviation="2 3"/></filter></defs>
               <path id="plain" d="M10 10h20v20h-20z" fill="#00c000"/>
               <rect id="special" x="60" y="20" width="30" height="20" fill="#ff0000" filter="url(#blur)" opacity=".5"/>
               <circle id="plain-two" cx="30" cy="75" r="10" fill="#0000ff"/>
@@ -56,7 +56,7 @@ public class SvgRasterBranchTests
         var path = Path.Combine(Path.GetTempPath(), $"layka-svg-group-branch-{Guid.NewGuid():N}.svg");
         File.WriteAllText(path, """
             <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
-              <defs><filter id="blur"><feGaussianBlur stdDeviation="1.5"/></filter></defs>
+              <defs><filter id="blur"><feComponentTransfer/><feGaussianBlur stdDeviation="1.5 2"/></filter></defs>
               <path id="plain" d="M10 85h20v15h-20z" fill="#00c000"/>
               <g id="soft-group" filter="url(#blur)" opacity=".6">
                 <rect id="inside-a" x="40" y="20" width="20" height="20" fill="#ff0000"/>
@@ -83,9 +83,8 @@ public class SvgRasterBranchTests
     }
 
     [Fact]
-    public void Bundled_imagemagick_rasterizes_only_a_masked_element()
+    public void Opaque_mask_imports_as_an_editable_vector_without_imagemagick()
     {
-        Assert.NotNull(BundledImageMagick.TryLoad());
         var path = Path.Combine(Path.GetTempPath(), $"layka-svg-mask-branch-{Guid.NewGuid():N}.svg");
         File.WriteAllText(path, """
             <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
@@ -100,8 +99,10 @@ public class SvgRasterBranchTests
             Assert.False(fallback);
             var layers = doc.AllLayers().ToArray();
             Assert.Contains(layers, l => l.Name == "plain" && l.Shape != null);
-            var raster = Assert.Single(layers, l => l.Name == "masked" && l.Pixels != null && l.Shape == null);
-            Assert.True(raster.Bounds.Contains(67, 30));
+            var masked = Assert.Single(layers, l => l.Name == "masked");
+            Assert.NotNull(masked.Shape);
+            Assert.NotNull(masked.VectorMask);
+            Assert.True(masked.Bounds.Contains(67, 30));
             using var image = DocumentRenderer.Flatten(doc);
             Assert.Equal(new SKColor(0, 0xc0, 0), image.GetPixel(20, 20));
             var visible = image.GetPixel(67, 30);
