@@ -88,7 +88,7 @@ public sealed partial class MainWindow
         button.Height = 30;
         button.Padding = new Thickness(6, 0);
         if (caption == null) button.Width = 30;
-        else button.Content = Ui.Row(5, Icons.Create(icon, Icons.AiGlyphSize(icon, 16)), Ui.Label(Locale.T(caption), size: 12));
+        else button.Content = Ui.Row(5, Icons.Create(icon, 16), Ui.Label(Locale.T(caption), size: 12));
         return button;
     }
 
@@ -296,7 +296,7 @@ public sealed partial class MainWindow
         }
         void Add(string title, Icons.Icon icon, Action action, bool enabled = true)
         {
-            var item = new MenuItem { Header = Locale.T(title), Icon = Icons.Create(icon, Icons.AiGlyphSize(icon, 16)), IsEnabled = enabled };
+            var item = new MenuItem { Header = Locale.T(title), Icon = Icons.Create(icon, 16), IsEnabled = enabled };
             item.Click += (_, _) => action();
             flyout.Items.Add(item);
         }
@@ -309,8 +309,8 @@ public sealed partial class MainWindow
             if (image)
             {
                 Operation(AiTaskKind.ImageEdit, Icons.AiEdit, "AI edit");
-                if (session.Selection != null) Operation(AiTaskKind.GenerativeFill, Icons.AiFill, "AI fill");
-                Operation(AiTaskKind.RemoveObject, Icons.AiRemove, "Remove Object");
+                if (session.Selection != null) Operation(AiTaskKind.GenerativeFill, Icons.Bucket, "AI fill");
+                Operation(AiTaskKind.RemoveObject, Icons.Trash, "Remove Object");
                 Add("AI expand", Icons.ExpandImage, () => ExpansionMenu(anchor));
             }
             Divide();
@@ -329,7 +329,7 @@ public sealed partial class MainWindow
             Operation(AiTaskKind.Harmonize, Icons.Harmonize, "Harmonize");
             Operation(AiTaskKind.DecomposeImage, Icons.Layers, "Decompose into layers");
         }
-        Operation(AiTaskKind.GenerateSvg, Icons.AiSvg, "Create SVG");
+        Operation(AiTaskKind.GenerateSvg, Icons.Pen, "Create SVG");
         flyout.ShowAt(anchor);
     }
 
@@ -444,7 +444,7 @@ public sealed partial class MainWindow
             var caption = Ui.Label(Locale.T(ShortTask(EditorTask)), size: 12);
             caption.MaxWidth = 170;
             caption.TextTrimming = TextTrimming.CharacterEllipsis;
-            aiOperationChoice.Content = Ui.Row(5, Icons.Create(OperationIcon(EditorTask), Icons.AiGlyphSize(OperationIcon(EditorTask), 15)), caption, Ui.DropArrow());
+            aiOperationChoice.Content = Ui.Row(5, Icons.Create(OperationIcon(EditorTask), 15), caption, Ui.DropArrow());
             AutomationProperties.SetName(aiOperationChoice, caption.Text);
         }
         var inspector = dock.Presents(dock.Section("Properties"));
@@ -488,10 +488,10 @@ public sealed partial class MainWindow
 
     private static Icons.Icon OperationIcon(AiTaskKind task) => task switch
     {
-        AiTaskKind.GenerateImage => Icons.CreateImage, AiTaskKind.GenerativeFill => Icons.AiFill,
-        AiTaskKind.ChangeBackground => Icons.Layers, AiTaskKind.GenerateSvg => Icons.AiSvg,
+        AiTaskKind.GenerateImage => Icons.CreateImage, AiTaskKind.GenerativeFill => Icons.Bucket,
+        AiTaskKind.ChangeBackground => Icons.Layers, AiTaskKind.GenerateSvg => Icons.Pen,
         AiTaskKind.Harmonize => Icons.Harmonize, AiTaskKind.GenerativeExpand => Icons.ExpandImage,
-        AiTaskKind.RemoveObject => Icons.AiRemove, AiTaskKind.DecomposeImage => Icons.Layers,
+        AiTaskKind.RemoveObject => Icons.Trash, AiTaskKind.DecomposeImage => Icons.Layers,
         _ => Icons.AiEdit
     };
 
@@ -536,7 +536,7 @@ public sealed partial class MainWindow
                 {
                     Button button = null!;
                     button = AiToolButton(name, icon, title, () => click(button), small ? null : title);
-                    var glyph = Icons.CreateRailIcon(icon, Icons.AiGlyphSize(icon, 19));
+                    var glyph = Icons.CreateRailIcon(icon, 19);
                     button.Content = small ? glyph : Ui.Row(5, glyph, Ui.Label(Locale.T(title), size: 12));
                     button.Width = small ? 32 : double.NaN;
                     button.Height = 32;
@@ -550,7 +550,7 @@ public sealed partial class MainWindow
                 Add("AiRegions", Icons.PromptRegion, "Regions", _ => SelectAiRegions(), session.Tool == Tool.PromptRegion);
                 if (automaticDockTask != AiTaskKind.GenerateImage)
                 {
-                    Add("AiRemove", Icons.AiRemove, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
+                    Add("AiRemove", Icons.Trash, "AI remove", _ => ChooseToolbarOperation(AiTaskKind.RemoveObject), session.Tool == Tool.RemoveObject);
                     Add("AiExpand", Icons.ExpandImage, "AI expand", ExpansionMenu);
                     Add("AiUpscale", Icons.Upscale, "Upscale", _ => ChooseToolbarOperation(AiTaskKind.Upscale));
                 }
