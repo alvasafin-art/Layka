@@ -118,6 +118,7 @@ public static class ProjectFile
         public Guid Id { get; set; }
         public string Name { get; set; } = "";
         public List<string>? Tags { get; set; }
+        public AiGeneration? Generation { get; set; }
         public Guid[]? AiVariantIds { get; set; }
         public LayerColorLabel? ColorLabel { get; set; }
         public LayerKind Kind { get; set; }
@@ -395,7 +396,7 @@ public static class ProjectFile
             return new()
             {
                 Id = layer.Id, Name = layer.Name, Tags = layer.Tags.Count > 0 ? layer.Tags.Order().ToList() : null,
-                AiVariantIds = aiVariantIds,
+                Generation = layer.Generation, AiVariantIds = aiVariantIds,
                 ColorLabel = layer.ColorLabel == LayerColorLabel.None ? null : layer.ColorLabel,
                 Kind = layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
                 BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
@@ -867,6 +868,8 @@ public static class ProjectFile
                 layer.SmartFilterMaskY = double.IsFinite(record.SmartFilterMaskY) ? Math.Clamp(record.SmartFilterMaskY, -DocumentLimits.MaxSide, DocumentLimits.MaxSide) : 0;
                 if (record.ImageFile != null) layer.Pixels = Fetch(record.ImageFile, mask: false);
             }
+            if (record.Generation is { Title: not null, Model: not null } generation)
+                layer.Generation = generation;
             if (record.Kind == LayerKind.Group && record.Children != null)
             {
                 foreach (var child in record.Children) layer.Children.Add(Build(child, depth + 1, version));

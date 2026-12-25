@@ -1385,7 +1385,12 @@ Shift-click adds a color, Alt-click takes one away. {0} pixels selected.	Shift +
 Shift-click draws a line	Shift + щелчок рисует прямую
 Show	Показать
 AI context	Контекст ИИ
-Show AI context bounds after selection	Показывать область контекста ИИ после выделения
+AI context display	Отображение контекста ИИ
+Always with a selection	Всегда при наличии выделения
+Never	Никогда
+When preparing generation	При подготовке генерации
+Collapse prompt when switching to manual editing	Сворачивать запрос при переходе к ручному редактированию
+Preview AI context	Показать контекст ИИ
 Generations	Генерации
 Selection context padding (%)	Отступ контекста вокруг выделения (%)
 Selection context settings…	Настройки контекста выделения…
@@ -2127,8 +2132,16 @@ To artboard edges	До границ монтажной области
 Set bounds manually	Указать границы вручную
 Describe every enabled region	Добавьте описание каждой включённой области
 Previous variant	Предыдущий вариант
+AI Image Edit	ИИ · Редактирование
+AI Generate Image	ИИ · Создание изображения
+AI Generative Fill	ИИ · Генеративная заливка
+AI Generative Expand	ИИ · Расширение холста
+AI Remove Object	ИИ · Удаление объекта
+Choose AI Variant	Выбор варианта ИИ
+Generate more variants from the same source and prompt	Создать ещё варианты с тем же исходником и запросом
+Delete others	Удалить остальные
+Delete Other Variants	Удаление остальных вариантов
 Next variant	Следующий вариант
-Back to prompt	Вернуться к запросу
 To prompt	К запросу
 Compare	Сравнить
 Repeat	Повторить

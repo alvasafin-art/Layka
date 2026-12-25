@@ -391,6 +391,7 @@ public sealed partial class MainWindow : StudioWindow
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            CancelContextPreview();
             ClearAiWarning();
             CancelProjectOpening();
             automationCancellation?.Cancel(); assistantServer.Dispose(); aiControl?.Dispose(); imageExchange?.Dispose();
@@ -602,9 +603,14 @@ public sealed partial class MainWindow : StudioWindow
                 Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiUi);
         }
         void Problem(string message) { if (added == session) ShowProblem(message); }
+        var editingMask = added.IsEditingMask;
         void LayersChanged()
         {
+            var enteredMask = !editingMask && added.IsEditingMask;
+            editingMask = added.IsEditingMask;
             if (added != session) return;
+            if (enteredMask && IsManualTool(added.Tool) && !added.IsChangingArtboardFocus && !ToolbarBusy)
+                BeginManualEditing();
             if (workspaceShowsArtboard != (added.ActiveArtboard != null))
             {
                 if (added.Tool is Tool.Crop or Tool.Artboard)
@@ -644,6 +650,10 @@ public sealed partial class MainWindow : StudioWindow
                 return;
             }
             wasPaintingSelection = paintingSelection;
+            CancelContextPreview();
+            if (editorInToolbar && aiComposer.IsVisible && !ToolbarBusy &&
+                added.Tool is Tool.Marquee or Tool.Lasso or Tool.SelectionBrush or Tool.Wand or Tool.ObjectSelectionAi)
+                ToolbarState.ContextPaused = false;
             floatingBoundsMask = null;
             RefreshOpeningsButton();
             // The final target was already refreshed by LayersChanged during artboard navigation.
@@ -696,8 +706,8 @@ public sealed partial class MainWindow : StudioWindow
             if (session.ColorRange != null) session.CommitColorRange();
         }
         var tool = session?.Tool ?? Tool.Move;
-        previewRevision++;
-        previewContext = null;
+        CancelContextPreview();
+        canvas.AiContextBounds = null;
         if (session != next && MockupFor(session) is { } previousDraft)
         {
             session?.ShowMockupViewport(null);
@@ -1497,13 +1507,19 @@ public sealed partial class MainWindow : StudioWindow
         UpdateStatus();
     }
 
-    public void SelectTool(Tool tool)
+    public void SelectTool(Tool tool) => SelectToolCore(tool, returningFromRegions: false);
+
+    private void SelectToolCore(Tool tool, bool returningFromRegions)
     {
         finishColor?.Invoke(true);
         if (session == null) return;
         var changingRegions = (session.Tool == Tool.PromptRegion) != (tool == Tool.PromptRegion);
         if (changingRegions && session.Tool == Tool.PromptRegion) CommitRegionPromptOutside(null);
+        var beginManual = !returningFromRegions && session.Tool != tool && IsManualTool(tool);
+        var removalChanged = (session.Tool == Tool.RemoveObject) != (tool == Tool.RemoveObject);
         session.Tool = tool;
+        if (beginManual) BeginManualEditing();
+        else if (removalChanged) RefreshAiContextBounds();
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();

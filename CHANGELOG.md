@@ -6,6 +6,8 @@
 
 - Keep a consistent brush tip when switching pressure, speed, tilt or stamp spacing. Brush Studio and Advanced settings share the same stroke mode. Brush libraries retain the preset size option on export and import.
 - Show short strokes and their cursor together, and reuse native raster pixels when finishing a stroke.
+- Collapse the AI prompt when switching to manual editing while keeping drafts and references available. An open edit can seed an empty fill prompt when you make a selection.
+- Show the AI context frame during local generation setup, with a brief caption. Choose when to show it in Editor settings or preview it from the AI menu.
 
 ## [1.2.3] - 2026-12-24
 

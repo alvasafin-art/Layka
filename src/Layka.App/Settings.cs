@@ -7,6 +7,7 @@ using Layka.Vision;
 namespace Layka.App;
 
 public enum EditorTheme { Classic, DarkNeutral, LightNeutral }
+public enum AiContextDisplay { Preparing, Always, Never }
 
 // Keep the numeric IDs used by existing settings files. Other old values migrate to Local.
 public enum ObjectSelectionSource { ComfyUI = 3, Local = 7 }
@@ -105,7 +106,8 @@ public sealed class Settings
     public bool UseRasterFilterGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
     public bool LowLatencyCanvas { get; set; }
     public bool UseEditorGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
-    public bool AiShowContextBounds { get; set; } = true;
+    public AiContextDisplay AiContextMode { get; set; }
+    public bool AiCollapseOnEdit { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Layka.AI.AutomaticAiMask.DefaultContextPercent;
     public bool AiFloatingCollapsed { get; set; }
     // Placement isn't a user preference anymore. Never restore a stale false value from a profile.
@@ -473,6 +475,11 @@ public sealed class Settings
         }
         MigrateBrushes(nameof(BrushPresets), value.BrushPresets);
         MigrateBrushes(nameof(EraserPresets), value.EraserPresets);
+        // The old checkbox defaulted to on. Preserve explicit opt-outs.
+        if (!Enum.IsDefined(value.AiContextMode)) value.AiContextMode = AiContextDisplay.Preparing;
+        if (!document.RootElement.TryGetProperty(nameof(AiContextMode), out _) &&
+            document.RootElement.TryGetProperty("AiShowContextBounds", out var showContext) && showContext.ValueKind == JsonValueKind.False)
+            value.AiContextMode = AiContextDisplay.Never;
         if (!document.RootElement.TryGetProperty(nameof(BrushSpacingDefaultsUpdated), out _))
         {
             // The old settings writer stored the factory spacing alongside the customized tip values.

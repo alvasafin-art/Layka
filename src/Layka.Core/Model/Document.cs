@@ -158,10 +158,10 @@ public sealed class Document
     /// <summary>Inserts above the active layer (inside its group), or on top when there is none.</summary>
     public void InsertAboveActive(Layer layer) => InsertAboveActive(layer, SubtreeHeight(layer));
 
-    internal void InsertAboveActive(Layer layer, int height)
+    internal void InsertAboveActive(Layer layer, int height, bool besideGroup = false)
     {
         var active = ActiveLayer;
-        var inside = active is { IsGroup: true, Collapsed: false };
+        var inside = !besideGroup && active is { IsGroup: true, Collapsed: false };
         if (inside || height > 0)
         {
             int depth = 0;

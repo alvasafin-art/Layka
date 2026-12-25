@@ -7,7 +7,11 @@ public sealed partial class MainWindow
     public void StartWarp()
     {
         if (session?.CanWarp != true || IsDragging) return;
-        SelectTool(Tool.Move); canvas.StartWarp(); RebuildOptions(); UpdateStatus();
+        SelectTool(Tool.Move);
+        BeginManualEditing();
+        canvas.StartWarp();
+        RebuildOptions();
+        UpdateStatus();
     }
 
     private bool CommitWarp(EditorSession target)

@@ -100,13 +100,14 @@ public sealed partial class CanvasView
 
         if (aiContextBounds is { } aiBounds && session.Selection != null && drag is Drag.None or Drag.SelectionBrush)
         {
-            var contextLabel = Locale.T("AI context");
+            var contextLabel = AiContextLabelVisible ? Locale.T("AI context") : null;
             var screen = view.MapRect(new SKRect(aiBounds.Left, aiBounds.Top, aiBounds.Right, aiBounds.Bottom));
             steps.Add(canvas =>
             {
                 using var line = new SKPaint { Color = new SKColor(172, 148, 255, 215), StrokeWidth = hair,
                     Style = SKPaintStyle.Stroke, IsAntialias = true, PathEffect = SKPathEffect.CreateDash([5 * hair, 4 * hair], 0) };
                 canvas.DrawRect(screen, line);
+                if (contextLabel == null) return;
                 using var font = new SKFont(SKTypeface.Default, 11 * hair);
                 using var label = new SKPaint { Color = line.Color, IsAntialias = true };
                 var baseline = Math.Max(13 * hair, screen.Top - 4 * hair);
