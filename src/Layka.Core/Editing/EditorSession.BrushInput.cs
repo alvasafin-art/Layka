@@ -10,9 +10,10 @@ public sealed partial class EditorSession
     // No worker reads controls, session state or a live layer bitmap.
     private readonly List<BrushSample> pendingSamples = [];
     private Task<SKRectI>? coverageJob;
+    private bool deferCoverage;
     public bool BrushInputPending => coverageJob != null || pendingSamples.Count != 0;
 
-    public void QueueBrushSamples(ReadOnlySpan<BrushSample> points, Action<Action> dispatch)
+    public void QueueBrushSamples(ReadOnlySpan<BrushSample> points, Action<Action> dispatch, TimeSpan frameBudget = default)
     {
         if (stroke is not { CanSweep: true } current || IsEditingComponent)
         {
@@ -30,8 +31,24 @@ public sealed partial class EditorSession
         if (idle && pendingSamples.Count > 0)
             dispatch(() =>
             {
-                if (stroke == current && coverageJob == null && pendingSamples.Count > 0)
+                if (stroke != current || coverageJob != null || pendingSamples.Count == 0) return;
+                // A bounded batch may finish in the cursor's own compositor
+                // transaction. Never wait for a worker on the input thread.
+                if (frameBudget > TimeSpan.Zero && !deferCoverage &&
+                    current.FitsFrame(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(pendingSamples)))
+                {
+                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    FlushBrushInput();
+                    deferCoverage = System.Diagnostics.Stopwatch.GetElapsedTime(started) > frameBudget;
+#if CANVAS_PERFORMANCE
+                    Rendering.CanvasPerformanceTrace.StageCompleted("inline brush batch", started);
+#endif
+                }
+                else
+                {
+                    deferCoverage = false;
                     StartCoverage(current, dispatch);
+                }
             });
     }
 

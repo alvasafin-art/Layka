@@ -9,15 +9,15 @@ public sealed partial record BrushSettings
     // Procedural tips sweep a continuous path. Explicitly spaced stamps, wet paint
     // and textured or rotating nibs retain their individual deposition events.
     public bool? StampMode { get; init; }
-    // Older files only specify spacing. Respect widely spaced decorative presets
-    // unless the user explicitly chooses a continuous stroke.
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool SeparateStamps => StampMode ?? Spacing > .25;
-    internal bool Sweeps => SupportsSweep && !SeparateStamps;
+    public bool SeparateStamps => StampMode == true || !SupportsSweep;
+    internal bool Sweeps => !SeparateStamps;
+    internal bool VaryingFlow => PressureFlow || SpeedFlow != 0;
+    internal bool SampleDynamics => VaryingFlow || SpeedSize != 0 || TiltSize != 0;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool SupportsSweep => !PressureFlow && Tip == null && Grain == null && Secondary == null &&
-        Pickup == 0 && Dilution == 0 && Depletion == 0 && Scatter == 0 && SizeJitter == 0 && TiltSize == 0 &&
-        Orientation == BrushOrientation.Fixed && RotationJitter == 0 && SpeedSize == 0 && SpeedFlow == 0;
+    public bool SupportsSweep => Tip == null && Grain == null && Secondary == null &&
+        Pickup == 0 && Dilution == 0 && Depletion == 0 && Scatter == 0 && SizeJitter == 0 &&
+        Orientation == BrushOrientation.Fixed && RotationJitter == 0;
 }
 
 // Distance is relative to the nominal radius. The shoulder is a generalized
@@ -76,7 +76,28 @@ public sealed unsafe partial class BrushStroke
     private float lastFlow;
     private bool computingCoverage;
     private readonly Dictionary<int, SKRectI> pendingRows = [];
-    internal bool CanSweep => profile != null;
+    internal bool CanSweep => profile != null && settings.Sweeps;
+
+    // Only the bounded, vectorized, uniform path is suitable for inline work.
+    // A long diagonal, a pressure taper or an extra pass always stays asynchronous.
+    internal bool FitsFrame(ReadOnlySpan<BrushSample> samples)
+    {
+        if (last is not { } start || samples.Length > 32 || lastFlow != 1 || settings.SampleDynamics ||
+            ellipse != null || DocumentClip != null || Selection != null || LockTransparency ||
+            Working.ColorType != SKColorType.Rgba8888 || !WideTip(radius) ||
+            !System.Runtime.Intrinsics.X86.Avx2.IsSupported) return false;
+        var bounds = new SKRect(start.X, start.Y, start.X, start.Y);
+        foreach (var sample in samples)
+        {
+            if (RadiusFor(sample.Pressure) != radius) return false;
+            var p = sample.Position;
+            bounds = new(Math.Min(p.X, bounds.Left), Math.Min(p.Y, bounds.Top),
+                Math.Max(p.X, bounds.Right), Math.Max(p.Y, bounds.Bottom));
+        }
+        var extent = radius * profile!.Extent + 1;
+        return bounds.Width <= extent && bounds.Height <= extent &&
+            (bounds.Width + 2 * extent) * (bounds.Height + 2 * extent) <= 1_000_000;
+    }
 
     internal SKRectI CalculateCoverage(BrushSample[] samples)
     {
@@ -110,7 +131,7 @@ public sealed unsafe partial class BrushStroke
             var offset = i;
             // A directed straight span of constant pressure has one exact swept
             // footprint. Preserve every corner, reversal and pressure change.
-            if (last is { } start && radius == RadiusFor(samples[i].Pressure))
+            if (!settings.SampleDynamics && last is { } start && radius == RadiusFor(samples[i].Pressure))
             {
                 var axis = samples[i].Position - start;
                 while (i + 1 < samples.Length && samples[i + 1].Pressure == samples[i].Pressure)
@@ -121,7 +142,7 @@ public sealed unsafe partial class BrushStroke
                     i++;
                 }
             }
-            if (i == offset && samples.Length - i > 1)
+            if (settings.SpeedSize == 0 && settings.TiltSize == 0 && settings.SpeedFlow == 0 && i == offset && samples.Length - i > 1)
             {
                 // Bound the work per tile and keep short curved runs local.
                 var run = samples.Slice(i, Math.Min(32, samples.Length - i));
@@ -140,13 +161,13 @@ public sealed unsafe partial class BrushStroke
     // A tile entirely ahead of a run sees a monotonically rising mask:
     // only its start and end caps matter. A tile behind sees no deposit.
     // Straddling tiles retain the exact segment projections, including turns.
-    private readonly record struct Segment(SKPoint A, SKPoint B, float Start, float End)
+    private readonly record struct Segment(SKPoint A, SKPoint B, float Start, float End, float StartFlow = 1, float EndFlow = 1)
     {
         internal SKPoint Delta => B - A;
 
         // The derivative of normalized distance has a linear numerator
         // along the segment. Bound it at each end over the whole tile.
-        internal int Direction(int left, int top, int right, int bottom)
+        internal int Direction(int left, int top, int right, int bottom, bool trailing)
         {
             var d = Delta;
             var dr = End - Start;
@@ -164,7 +185,12 @@ public sealed unsafe partial class BrushStroke
                 if (dr < 0) near += shift;
                 else far += shift;
             }
-            return near >= 0 ? 1 : far <= 0 ? -1 : 0;
+            // A partial-flow tail extends at most one radius beyond the
+            // closest approach. A rising feed can still affect the rear cap.
+            if (near >= 0) return 1;
+            if (EndFlow > StartFlow || far > 0) return 0;
+            var reach = Math.Max(Start, End);
+            return !trailing || far * far > reach * reach * (d.X * d.X + d.Y * d.Y) ? -1 : 0;
         }
     }
 
@@ -175,6 +201,7 @@ public sealed unsafe partial class BrushStroke
         consumed = 0;
         dirty = default;
         if (samples.Length < 2 || last is not { } start || lastFlow == 0 || ellipse != null ||
+            (lastFlow < 1 || settings.VaryingFlow) && opticalDepth == null ||
             DocumentClip != null || !WideTip(radius) ||
             !System.Runtime.Intrinsics.X86.Avx2.IsSupported) return false;
         var min = start;
@@ -182,11 +209,14 @@ public sealed unsafe partial class BrushStroke
         var previous = start;
         var extent = profile!.Extent * radius + 1;
         var size = radius;
+        var feed = lastFlow;
         var segments = new Segment[samples.Length];
         int count = 0;
         foreach (var sample in samples)
         {
-            var next = RadiusFor(Math.Clamp(sample.Pressure, 0, 1));
+            var pressure = Math.Clamp(sample.Pressure, 0, 1);
+            var next = RadiusFor(pressure);
+            var flow = FlowAt(pressure);
             if (!WideTip(next)) break;
             var p = sample.Position;
             var lo = new SKPoint(Math.Min(min.X, p.X), Math.Min(min.Y, p.Y));
@@ -195,11 +225,12 @@ public sealed unsafe partial class BrushStroke
             consumed++;
             if (p == previous)
             {
-                if (size != next || lastFlow < 1) return false;
+                if (size != next || feed < 1 || flow != feed) return false;
                 continue;
             }
             extent = Math.Max(extent, profile.Extent * next + 1);
-            segments[count++] = new(previous, p, size, next);
+            segments[count++] = new(previous, p, size, next, feed, flow);
+            feed = flow;
             size = next;
             min = lo;
             max = hi;
@@ -210,6 +241,7 @@ public sealed unsafe partial class BrushStroke
         var bounds = Geometry.Intersect(Geometry.RoundOut(new(min.X - extent, min.Y - extent, max.X + extent, max.Y + extent)),
             new SKRectI(0, 0, width, height));
         radius = size;
+        lastFlow = feed;
         last = previous;
         dabPressure = Math.Clamp(samples[consumed - 1].Pressure, 0, 1);
         if (bounds.IsEmpty) return true;
@@ -232,8 +264,10 @@ public sealed unsafe partial class BrushStroke
                 for (int i = 0; i <= count; i++)
                 {
                     var s = i < count ? segments[i] : default;
-                    var direction = i < count ? s.Direction(x, area.Top, right, area.Bottom) : 0;
-                    if (direction > 0)
+                    var direction = i < count ? s.Direction(x, area.Top, right, area.Bottom, depth != null) : 0;
+                    // For partial flow a receding edge still deposits paint.
+                    // Only skip the inner projections entirely in the forward half-plane.
+                    if (direction > 0 && s.StartFlow == s.EndFlow)
                     {
                         if (run < 0) run = i;
                         continue;
@@ -242,13 +276,13 @@ public sealed unsafe partial class BrushStroke
                     {
                         var a = segments[run];
                         var b = segments[i - 1];
-                        var span = new Segment(a.A, b.B, a.Start, b.End);
+                        var span = new Segment(a.A, b.B, a.Start, b.End, a.StartFlow, b.EndFlow);
                         for (var y = area.Top; y < area.Bottom; y++)
                             SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, span, depth, endpoint: true);
                         run = -1;
                     }
                     if (i == count) break;
-                    if (direction < 0 && (depth == null || s.Start != s.End)) continue;
+                    if (direction < 0) continue;
                     for (var y = area.Top; y < area.Bottom; y++)
                         SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, s, depth);
                 }
@@ -283,7 +317,7 @@ public sealed unsafe partial class BrushStroke
         var columns = (width + 63) / 64;
         return opticalDepth[(y >> 6) * columns + (x >> 6)] ??= new int[4096];
     }
-    private static int Depth(float alpha) => (int)Math.Round(-Math.Log(Math.Max(1e-8, 1d - alpha)) * DepthScale);
+    private static int Depth(float alpha) => (int)MathF.Round(-MathF.Log(Math.Max(1e-8f, 1f - alpha)) * DepthScale);
 
     // The footprint moves along the segment in tip space. The closest point
     // minimizes |p-t*v|² / (r+t*dr)², also for a pressure taper. Only rising
@@ -317,17 +351,17 @@ public sealed unsafe partial class BrushStroke
         var same = dr == 0 && df == 0;
         var hard = hardness >= .995f;
         var narrow = Math.Min(startRadius, radius) * settings.TipRoundness <= 2;
-        var partial = endFlow < 1;
+        var partial = endFlow < 1 || settings.VaryingFlow;
         var vector = System.Runtime.Intrinsics.X86.Avx2.IsSupported && ellipse == null && !HasMappedClip &&
             WideTip(Math.Min(startRadius, radius));
-        var segment = new Segment(from, to, startRadius, radius);
+        var segment = new Segment(from, to, startRadius, radius, startFlow, endFlow);
         var columns = (width + 63) / 64;
         if (partial)
         {
             opticalDepth ??= new int[columns * ((height + 63) / 64)][];
             // Store optical depth at the radial knots once per fixed-flow stroke.
             // The hard rim indexes the same table by linear coverage.
-            if (depthProfile == null && System.Runtime.Intrinsics.X86.Avx2.IsSupported && ellipse == null)
+            if (!settings.VaryingFlow && depthProfile == null && System.Runtime.Intrinsics.X86.Avx2.IsSupported && ellipse == null)
             {
                 depthProfile = new float[shape.Samples.Length];
                 for (int i = 0; i < depthProfile.Length; i++)
@@ -338,27 +372,7 @@ public sealed unsafe partial class BrushStroke
         var unitX = length > 0 ? dx / length : 0;
         var unitY = length > 0 ? dy / length : 0;
 
-        float Weight(float u, float v, float size)
-        {
-            if (hard || size * (1 - hardness) < 1)
-            {
-                var distance = MathF.Sqrt(u * u + v * v);
-                var slope = ellipse?.Slope(u, v, distance) ?? 1;
-                return Math.Clamp((size - distance) / Math.Max(slope, 1e-6f) + .5f, 0, 1);
-            }
-            if (!narrow) return shape.At((u * u + v * v) / (size * size));
-            // Integrate narrow footprints along their steepest axis.
-            var slope2 = ellipse?.MaxSlope ?? 1;
-            var d = MathF.Sqrt(u * u + v * v);
-            var lo = d - .5f * slope2;
-            var sum = 0f;
-            for (var j = 0; j < 8; j++)
-            {
-                var pos = (lo + (j + .5f) * slope2 / 8) / size;
-                sum += shape.At(pos * pos);
-            }
-            return sum / 8;
-        }
+        float Weight(float u, float v, float size) => ProjectedOvalCoverage(ellipse, u, v, size);
 
         void Render(int band)
         {
@@ -430,21 +444,28 @@ public sealed unsafe partial class BrushStroke
                             var rise = length > 0 && same && dot <= 0 ? 0 : Depth(peak);
                             if (length > 0 && rise > 0) rise -= Depth(Weight(u, v, startRadius) * startFlow);
                             var deposit = Math.Max(0, rise);
-                            if (same && length > 0 && dot < length2)
+                            if (length > 0 && dot < length2)
                             {
                                 var along = u * unitX + v * unitY;
                                 var across = v * unitX - u * unitY;
-                                var dose = .5f * endFlow * (1 - endFlow) * Weight(across, 0, radius) * DepthScale;
-                                // Exposure stops when the pixel exits the trailing
-                                // half of the footprint, even in an oblique pass.
-                                var chord = Math.Min(radius, MathF.Sqrt(Math.Max(0, extent * extent - across * across)));
-                                deposit += (int)MathF.Round(dose * (Math.Clamp(length - along, 0, chord) / radius))
-                                    - (int)MathF.Round(dose * (Math.Clamp(-along, 0, chord) / radius));
+                                // Evaluate the chord at the centreline crossing.
+                                // Its radius and feed vary continuously with the pen.
+                                var phase = Math.Clamp(along / length, 0, 1);
+                                var r = startRadius + dr * phase;
+                                var feed = startFlow + df * phase;
+                                var dose = .5f * feed * (1 - feed) * Weight(across, 0, r) * DepthScale;
+                                var edge = shape.Extent * r;
+                                var chord = Math.Min(r, MathF.Sqrt(Math.Max(0, edge * edge - across * across)));
+                                deposit += (int)MathF.Round(dose * (Math.Clamp(length - along, 0, chord) / r))
+                                    - (int)MathF.Round(dose * (Math.Clamp(-along, 0, chord) / r));
                             }
                             if (deposit <= 0) continue;
                             ref var total = ref depth[(y & 63) * 64 + (x & 63)];
                             total = Math.Min(20 * DepthScale, total + deposit);
-                            next = (int)Math.Round(ushort.MaxValue * (1 - Math.Exp(-(double)total / DepthScale)));
+                            var position = total * (DepthOpacity.Scale / (float)DepthScale);
+                            var values = DepthOpacity.Values;
+                            var k = Math.Min((int)position, values.Length - 2);
+                            next = (int)MathF.Round(values[k] + (values[k + 1] - values[k]) * (position - k));
                         }
                         else if (old != 0)
                         {

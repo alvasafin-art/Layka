@@ -4,6 +4,9 @@
 
 - Paint and erase with continuous round or oval tips, a broader soft edge and immediate cursor tracking. Soft and Hard keep your current diameter. Right-click a brush to toggle Use preset size, or enable Separate stamps in Advanced settings for spaced marks.
 
+- Keep a consistent brush tip when switching pressure, speed, tilt or stamp spacing. Brush Studio and Advanced settings share the same stroke mode. Brush libraries retain the preset size option on export and import.
+- Show short strokes and their cursor together, and reuse native raster pixels when finishing a stroke.
+
 ## [1.2.3] - 2026-12-24
 
 - Choose the configured Direct API for Nano Banana 3 instead of a hidden or disconnected ComfyUI route. Keep explicit model choices when providers share a name.

@@ -365,10 +365,11 @@ public sealed partial class CanvasView
                 if (!clip.IntersectsWith(tile.Bounds)) continue;
                 canvas.Save();
                 canvas.ClipRect(tile.Bounds);
-                canvas.DrawRect(tile.Bounds, checker);
+                var opaque = tile.Image.OpaqueImage(tile.Image.Pixels.Info.Size);
+                if (opaque == null) canvas.DrawRect(tile.Bounds, checker);
                 canvas.Translate(frame.Target.Left, frame.Target.Top);
                 canvas.Scale(frame.PixelSize);
-                canvas.DrawImage(tile.Image.Image, tile.Pixels.Left, tile.Pixels.Top, sampling);
+                canvas.DrawImage(opaque ?? tile.Image.Image, tile.Pixels.Left, tile.Pixels.Top, sampling);
                 canvas.Restore();
             }
             canvas.Restore();

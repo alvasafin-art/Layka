@@ -10,7 +10,7 @@ public sealed unsafe partial class BrushStroke
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(side, 5);
         using var blank = Pixels.NewColor(side, side);
-        var extent = settings.Sweeps ? RadialProfile.SupportRadius(settings.Hardness) : 1;
+        var extent = settings.Tip == null ? RadialProfile.SupportRadius(settings.Hardness) : 1;
         using var sample = new BrushStroke(blank, settings with { Size = Math.Clamp(settings.Size, 1, Math.Min(side - 4, (side - 2) / extent)) },
             BrushMode.Paint, ink ?? SKColors.White);
         var center = new SKPoint(side / 2f, side / 2f);
@@ -78,54 +78,26 @@ public sealed unsafe partial class BrushStroke
         return ProjectedOvalCoverage(tip, u, v, radius);
     }
 
-    private float ProjectedOvalCoverage(EllipseTip tip, float u, float v, float radius)
+    // The projected mask is identical for a moving nib, an isolated stamp
+    // and a procedural base under a grain or a secondary mask.
+    private float ProjectedOvalCoverage(EllipseTip? tip, float u, float v, float size)
     {
-        var squared = u * u + v * v;
-        var outer = radius + .75f * tip.MaxSlope;
-        if (squared >= outer * outer) return 0;
-        var inner = radius - .75f * tip.MaxSlope;
-        if (inner > 0 && squared <= inner * inner)
-            return hardness >= .995f ? 1 : SoftCoverage(squared, radius);
-
-        var distance = MathF.Sqrt(squared);
-        var slope = tip.Slope(u, v, distance);
-        // Integrate the profile across a pixel in the local normal direction.
-        // With center sampling alone, narrow soft dabs can miss every pixel.
-        var start = distance - .5f * slope;
-        var end = distance + .5f * slope;
-        if (hardness >= .995f) return Math.Clamp((MathF.Min(end, radius) - MathF.Max(start, -radius)) / slope, 0, 1);
-        return Math.Clamp((IntegratedSoftCoverage(end, radius) - IntegratedSoftCoverage(start, radius)) / slope, 0, 1);
-    }
-
-    private float IntegratedSoftCoverage(float distance, float radius)
-    {
-        var inner = radius * hardness;
-        var length = MathF.Min(MathF.Abs(distance), radius);
-        if (length <= inner) return MathF.CopySign(length, distance);
-        var fade = MathF.Max(1e-6f, radius - inner);
-        var t = Math.Clamp((length - inner) / fade, 0, 1);
-        // Integral of SoftProfile over the fade: the same normalised truncated
-        // Gaussian sampled by the radial table, so oval antialiasing matches it.
-        var area = inner + fade * SoftProfileIntegral(t);
-        return MathF.CopySign(area, distance);
-    }
-
-    private static float SoftProfileIntegral(float t)
-    {
-        if (t <= 0) return 0;
-        if (t >= 1) t = 1;
-        var scale = .5f * MathF.Sqrt(MathF.PI / SoftProfileK) / SoftNorm;
-        var tail = SoftEdge / SoftNorm;
-        return scale * ErrorFunction(MathF.Sqrt(SoftProfileK) * t) - tail * t;
-    }
-
-    // Abramowitz and Stegun 7.1.26, |error| < 1.5e-7.
-    private static float ErrorFunction(float x)
-    {
-        var sign = MathF.Sign(x);
-        x = MathF.Abs(x);
-        var t = 1f / (1f + .3275911f * x);
-        var poly = ((((1.061405429f * t - 1.453152027f) * t + 1.421413741f) * t - .284496736f) * t + .254829592f) * t;
-        return sign * (1 - poly * MathF.Exp(-x * x));
+        var d2 = u * u + v * v;
+        if (hardness >= .995f || size * (1 - hardness) < 1)
+        {
+            var distance = MathF.Sqrt(d2);
+            var slope = tip?.Slope(u, v, distance) ?? 1;
+            return Math.Clamp((size - distance) / Math.Max(slope, 1e-6f) + .5f, 0, 1);
+        }
+        if (size * settings.TipRoundness > 2) return profile!.At(d2 / (size * size));
+        var width = tip?.MaxSlope ?? 1;
+        var lo = MathF.Sqrt(d2) - .5f * width;
+        var sum = 0f;
+        for (var j = 0; j < 8; j++)
+        {
+            var pos = (lo + (j + .5f) * width / 8) / size;
+            sum += profile!.At(pos * pos);
+        }
+        return sum / 8;
     }
 }

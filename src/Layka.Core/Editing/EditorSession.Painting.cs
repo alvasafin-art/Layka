@@ -57,6 +57,7 @@ public sealed partial class EditorSession
                 if (!sample.BeginStroke(new SKPoint(192, 192), out _, mode: BrushMode.Paint, backgroundFrames: true)) continue;
                 var working = sample.stroke!.Working;
                 sample.ContinueStroke(new(205, 193));
+                sample.ContinueBrushSamples([new(new(211, 194)), new(new(216, 197))]);
                 using (var frame = sample.CaptureCanvasRenderFrame(Layka.Rendering.RenderView.Identity, [target.Info.Rect], sample.Document.Profile))
                     frame?.CopyNativeViewport(target);
                 using (var frame = sample.CaptureCanvasRenderFrame())
@@ -596,6 +597,7 @@ public sealed partial class EditorSession
 
     private void CloseStroke(bool reuseLevels = false)
     {
+        deferCoverage = false;
         pendingSamples.Clear();
         coverageJob = null; // Coverage-only jobs own their buffers until retirement.
         if (stroke != null)

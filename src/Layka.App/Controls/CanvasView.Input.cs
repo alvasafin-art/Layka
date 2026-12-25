@@ -871,7 +871,8 @@ public sealed partial class CanvasView
                 var outside = sx * sx + sy * sy > radius * radius;
                 if (outside != brushOutsideArtboard) { brushOutsideArtboard = outside; UpdateCursor(); }
             }
-            InvalidateBrushCursor();
+            if (drag == Drag.Stroke && session.BrushInputPending) QueueStrokeCursor();
+            else InvalidateBrushCursor();
         }
         // Idle cursor changes are handled by the cursor itself. The canvas only
         // needs a new overlay while a gesture or a polygonal outline is changing.
@@ -904,7 +905,8 @@ public sealed partial class CanvasView
             samples[i] = TabletInput.Read(point, position, timestamp, TabletPressure);
         }
         sampleTime = e.Timestamp;
-        session!.QueueBrushSamples(samples, action => Dispatcher.Post(action, Avalonia.Threading.DispatcherPriority.Input));
+        session!.QueueBrushSamples(samples,
+            action => Dispatcher.Post(action, Avalonia.Threading.DispatcherPriority.Render), TimeSpan.FromMilliseconds(3));
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

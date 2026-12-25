@@ -275,11 +275,14 @@ public sealed partial class CanvasView
         frameViewDeferred = false;
     }
 
+    private long nativeCommitVersion = -1;
+
     private void FrameDocumentChanged()
     {
         var previousVersion = frameVersion;
         frameVersion++;
         var strokeEnded = session?.IsCompletingCanvasStroke == true && session.IsStroking != true;
+        if (strokeEnded && session!.IsCommittingNativeRasterStroke) nativeCommitVersion = frameVersion;
         if (frameWork is { } work && work.Capture.IsStroke != (session?.IsStroking == true) && strokeEnded &&
             work.Capture.IsStroke && work.Version == previousVersion)
         {
@@ -365,8 +368,10 @@ public sealed partial class CanvasView
             var gate = BeforeFrameRender;
             // Native rows are already composited. Bound the copy, including
             // repairs, to the same viewport budget as synchronous RGB8 updates.
-            var local = plan.StrokeTiles is { } tiles ? tiles.Scratch.CanRenderLocally(plan) :
-                capture.IsNativeViewport && plan.Regions.Concat(copy).Sum(r => (long)r.Width * r.Height) <= 1_000_000;
+            var rowCopy = capture.IsNativeViewport || nativeCommitVersion == frameVersion &&
+                capture.CanCopyRaster(plan.Mapping, plan.Regions, plan.ViewStamp.Profile);
+            var local = rowCopy && plan.Regions.Concat(copy).Sum(r => (long)r.Width * r.Height) <= 1_000_000 ||
+                plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan);
             if (preparing && gate == null && local)
                 SubmitLocalStroke(work);
             else _ = CompleteCanvasFrame(new(this), this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));

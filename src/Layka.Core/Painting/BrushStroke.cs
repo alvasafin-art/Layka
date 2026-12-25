@@ -35,7 +35,7 @@ public sealed partial record BrushSettings
     public double TipAngle => double.IsFinite(Angle) ? Math.IEEERemainder(Angle, 360) : 0;
     public double PressureRadius(double pressure) => PressureSize ? MinimumSize + (1 - MinimumSize) * (SizeResponse?.Evaluate(pressure) ?? Response(Math.Clamp(pressure, 0, 1), PressureCurve)) : 1;
     public double CursorRadius(double pressure = 1, bool paint = true) => Size / 2 * PressureRadius(pressure) *
-        (Tip != null ? 1 : paint && Sweeps ? FullCursor ? RadialProfile.SupportRadius(Hardness) : RadialProfile.HalfWidth(Hardness)
+        (Tip != null ? 1 : paint ? FullCursor ? RadialProfile.SupportRadius(Hardness) : RadialProfile.HalfWidth(Hardness)
             : FullCursor ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
     public const double DefaultStampSpacing = 0.08;
     public const double DefaultPaintSpacing = 0.01;
@@ -182,7 +182,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
         if (material || dynamics || settings.TipRoundness < 1 && mode is (BrushMode.Paint or BrushMode.Erase))
             ellipse = new EllipseTip(settings, SKMatrix.Identity, 1);
         hardness = (float)Math.Clamp(settings.Hardness, 0, 1);
-        if (settings.Sweeps && mode is BrushMode.Paint or BrushMode.Erase)
+        if (mode is BrushMode.Paint or BrushMode.Erase)
             profile = RadialProfile.For(hardness);
         falloff = profile == null ? new float[FalloffSteps + 1] : [];
         for (var i = 0; i < falloff.Length; i++)
@@ -208,7 +208,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         // Small dabs are cheaper to color in the per-segment path. Both
         // paths publish the combined damage once for the input event.
-        if (profile != null) return FinishDamage(SweepPath(points));
+        if (CanSweep) return FinishDamage(SweepPath(points));
         var stamps = CanBatchStamps && fullRadius >= StrokeCoverage.TileSize
             ? strokeStamps ??= new List<Stamp>(StampsPerBatch) : null;
         var dirty = SKRectI.Empty;
@@ -223,11 +223,14 @@ public sealed unsafe partial class BrushStroke : IDisposable
         var point = sample.Position;
         var pressure = Math.Clamp(sample.Pressure, 0, 1);
         var dirty = SKRectI.Empty;
-        if (profile != null)
+        if (CanSweep)
         {
             var before = radius;
             dabPressure = pressure;
-            radius = RadiusFor(pressure);
+            if (last is { } prior && (settings.SpeedSize != 0 || settings.SpeedFlow != 0))
+                UpdateSpeed(sample.Time - previousSample.Time, (point - prior).Length * strokeScale);
+            previousSample = sample;
+            radius = Math.Max(.5f, RadiusFor(pressure) * speedSize * (float)settings.TiltScale(sample));
             var flow = DabFlow();
             dirty = Sweep(last ?? point, point, last.HasValue ? before : radius, last.HasValue ? lastFlow : flow, flow);
             lastFlow = flow;
@@ -336,6 +339,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
     private float CoverageAt(float dx, float dy, float radius)
     {
+        if (profile != null) return ProjectedOvalCoverage(null, dx, dy, radius);
         var squared = dx * dx + dy * dy;
         var outer = radius + 0.5f;
         if (squared >= outer * outer) return 0;
@@ -362,8 +366,9 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
     private SKRectI StampBounds(SKPoint center)
     {
-        var x = radius * (ellipse?.ExtentX ?? 1);
-        var y = radius * (ellipse?.ExtentY ?? 1);
+        var support = radius * (profile?.Extent ?? 1);
+        var x = support * (ellipse?.ExtentX ?? 1);
+        var y = support * (ellipse?.ExtentY ?? 1);
         if (settings.Tip != null && ellipse is { } box)
         {
             x = radius * box.BoxX;
@@ -377,7 +382,9 @@ public sealed unsafe partial class BrushStroke : IDisposable
         return Geometry.Intersect(bounds, clip);
     }
 
-    private float DabFlow() => speedFlow * (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? (float)(settings.FlowResponse?.Evaluate(dabPressure) ?? BrushSettings.Response(dabPressure, settings.FlowCurve)) : 1);
+    private float DabFlow() => FlowAt(dabPressure);
+
+    private float FlowAt(float pressure) => speedFlow * (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? (float)(settings.FlowResponse?.Evaluate(pressure) ?? BrushSettings.Response(pressure, settings.FlowCurve)) : 1);
 
     // Classic spacing normalisation: each dab deposits the optical dose that
     // raw Flow would deposit over ReferenceSpacing. The dose is capped near 1
@@ -426,7 +433,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             });
             return any != 0 ? rect : SKRectI.Empty;
         }
-        if (ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
+        if (profile == null && ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
             && (painting || mode is BrushMode.Clone or BrushMode.Healing))
         {
             GpuBrushPixels? gpuPixels = !deferColor && painting && selectionPixels == null && !LockTransparency
@@ -466,7 +473,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         if (material) return AccumulateMaterial(rect, center, radius, flow, tip!.Value);
         var changed = false;
-        var outer = radius + .5f;
+        var outer = radius * (profile?.Extent ?? 1) + .5f;
         if (buildsUp && flow <= 0) return false;
         // A positive source-over deposit always advances by at least one 16-bit unit
         // (see the rounding nudge below), so only full coverage is saturated.
@@ -844,7 +851,9 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         using var source = Pixels.NewMask(181, 137);
         var settings = new BrushSettings { Size = 116, Flow = .71, Hardness = .54, StampMode = true };
-        using var stroke = new BrushStroke(source, settings, BrushMode.Paint, SKColors.White);
+        // OpenCL coverage is used by legacy retouch kernels. Procedural paint
+        // uses the radial profile, including for explicit separate stamps.
+        using var stroke = new BrushStroke(source, settings, BrushMode.Clone, SKColors.White);
         using var pixels = stroke.Working;
         var accelerated = new StrokeCoverage(source.Width, source.Height);
         var bounds = source.Info.Rect;

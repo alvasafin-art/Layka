@@ -92,6 +92,14 @@ public sealed partial class EditorSession
         public EditorSession Snapshot { get; }
         public bool IsStroke => update != null;
         public bool IsNativeViewport => update != null && setPlane == null;
+
+        // After commit the immutable document is the source. Use the renderer's
+        // own eligibility check before scheduling a copy on the caller's thread.
+        public bool CanCopyRaster(RenderView view, SKRectI[] regions, ColorManagement.RgbProfile display) =>
+            !IsStroke && committedEffect == null && Snapshot.CanUseRegularViewport &&
+            Snapshot.document is { WorkingDepth: ColorDepth.Eight, SceneCamera: null } doc &&
+            doc.Profile.Equals(display) && regions.Length != 0 &&
+            DocumentRenderer.TryRasterSource(doc, regions.Aggregate(Geometry.Union), view, out _);
         internal long PatchedBytes => update?.PatchedBytes ?? 0;
 
         // A commit can end the stroke without replacing the Document.

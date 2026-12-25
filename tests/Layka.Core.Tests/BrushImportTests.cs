@@ -57,6 +57,23 @@ public class BrushImportTests
     }
 
     [Fact]
+    public void Older_native_library_uses_stamps_without_guessing_from_spacing()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true);
+        writer.Write("LKBR"u8);
+        writer.Write(1);
+        writer.Write(0);
+        var data = """[{"Name":"Dot","Settings":{"Spacing":0.08}}]"""u8;
+        writer.Write(data.Length);
+        writer.Write(data);
+        stream.Position = 0;
+        var brush = Assert.Single(BrushFile.Read(stream));
+        Assert.True(brush.Settings.SeparateStamps);
+        Assert.True(brush.RestoreSize);
+    }
+
+    [Fact]
     public void Native_set_shares_masks_and_round_trips_parameters()
     {
         var mask = new BrushMask(2, 2, [0, 100, 255, 44]);

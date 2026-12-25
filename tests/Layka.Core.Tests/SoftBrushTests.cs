@@ -301,8 +301,8 @@ public class SoftBrushTests
         using var light = new BrushStroke(source, settings, BrushMode.Paint, SKColors.Black);
         full.AddPoint(new SKPoint(32, 32), 1); light.AddPoint(new SKPoint(32, 32), .2f);
         Assert.True(light.Working.GetPixel(32, 32).Alpha < full.Working.GetPixel(32, 32).Alpha / 2);
-        Assert.Equal(10, settings.CursorRadius(.2));
-        Assert.Equal(20, (settings with { FullCursor = true }).CursorRadius(.2));
+        Assert.Equal(15, settings.CursorRadius(.2));
+        Assert.Equal(35, (settings with { FullCursor = true }).CursorRadius(.2));
     }
     [Fact]
     public void Soft_edge_is_monotonic_symmetric_and_original_is_immutable()

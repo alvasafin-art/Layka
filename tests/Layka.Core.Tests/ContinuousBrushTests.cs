@@ -89,10 +89,13 @@ public class ContinuousBrushTests
     [InlineData(1, .12)]
     [InlineData(0, .99)]
     [InlineData(1, 1)]
-    public void Pressure_and_flow_preserve_the_scalar_profile_at_turns_and_tile_edges(double hardness, double flow)
+    [InlineData(0, 1, true)]
+    [InlineData(.8, .42, true)]
+    [InlineData(1, .12, true)]
+    public void Pressure_and_flow_preserve_the_scalar_profile_at_turns_and_tile_edges(double hardness, double flow, bool pressureFlow = false)
     {
         using var source = Pixels.NewColor(431, 321);
-        var brush = BrushSettings.PaintDefaults with { Size = 210, Hardness = hardness, Flow = flow };
+        var brush = BrushSettings.PaintDefaults with { Size = 210, Hardness = hardness, Flow = flow, PressureFlow = pressureFlow };
         using var batch = new BrushStroke(source, brush, BrushMode.Paint, SKColors.Black);
         // A mapped clip spanning the entire image forces per-pixel evaluation
         // without changing which samples fall inside the clip.
@@ -120,6 +123,48 @@ public class ContinuousBrushTests
         }
     }
 
+    [Theory]
+    [InlineData(.1)]
+    [InlineData(.42)]
+    public void Small_changes_in_pressure_cannot_switch_off_flow_buildup(double flow)
+    {
+        byte[] Paint(float jitter)
+        {
+            using var original = Pixels.NewColor(640, 360);
+            using var stroke = new BrushStroke(original, BrushSettings.PaintDefaults with
+                { Size = 200, Hardness = 0, Flow = flow }, BrushMode.Paint, SKColors.Black);
+            using var pixels = stroke.Working;
+            stroke.AddPoint(new(50.5f, 180.5f));
+            var path = Enumerable.Range(1, 108).Select(i =>
+                new BrushSample(new(50.5f + 5 * i, 180.5f), 1 - (i % 2) * jitter)).ToArray();
+            foreach (var batch in path.Chunk(8)) stroke.AddPoints(batch);
+            return Enumerable.Range(0, 360).Select(y => pixels.GetPixel(320, y).Alpha).ToArray();
+        }
+        var steady = Paint(0);
+        var varying = Paint(.0001f);
+        Assert.InRange(steady.Zip(varying, (a, b) => Math.Abs(a - b)).Max(), 0, 1);
+    }
+
+    [Fact]
+    public void Tip_profile_is_independent_of_spacing_stamps_and_dynamics()
+    {
+        var basic = BrushSettings.PaintDefaults with { Size = 100, Hardness = 0 };
+        using var reference = BrushStroke.RenderTip(basic, 192);
+        foreach (var variant in new[] { basic with { Spacing = .26 }, basic with { Spacing = 1 },
+            basic with { PressureFlow = true }, basic with { SpeedSize = .1 }, basic with { SpeedFlow = .2 },
+            basic with { TiltSize = 1 }, basic with { StampMode = true }, basic with { Scatter = 0, RotationJitter = .1 } })
+        {
+            Assert.Equal(basic.CursorRadius(), variant.CursorRadius());
+            using var tip = BrushStroke.RenderTip(variant, 192);
+            var a = reference.GetPixelSpan();
+            var b = tip.GetPixelSpan();
+            for (int i = 3; i < a.Length; i += 4) Assert.InRange(Math.Abs(a[i] - b[i]), 0, 1);
+        }
+        Assert.True((basic with { Spacing = 1 }).Sweeps);
+        Assert.True((basic with { PressureFlow = true, SpeedSize = .01 }).Sweeps);
+        Assert.False((basic with { StampMode = true }).Sweeps);
+    }
+
     [Fact]
     public void Explicit_stamp_mode_preserves_gaps()
     {
@@ -131,6 +176,34 @@ public class ContinuousBrushTests
         stroke.AddPoint(new(190, 45));
         Assert.Equal(255, result.GetPixel(110, 45).Alpha);
         Assert.Equal(0, result.GetPixel(70, 45).Alpha);
+    }
+
+    [Fact]
+    public void Bounded_input_publishes_the_same_pixels_and_can_commit_before_the_next_dispatch()
+    {
+        var session = EditorSession.NewCanvas(360, 280, SKColors.Transparent);
+        session.Tool = Tool.Brush;
+        session.Brush = BrushSettings.PaintDefaults with { Size = 120, Hardness = 0 };
+        var original = session.ActiveLayer!.Pixels!;
+        var start = new SKPoint(150, 140);
+        var path = Enumerable.Range(1, 16).Select(i =>
+            new BrushSample(new(150 + 3 * i, 140 + 8 * MathF.Sin(.2f * i)))).ToArray();
+        var queue = new System.Collections.Concurrent.BlockingCollection<Action>();
+        Assert.True(session.BeginStroke(start, out _, backgroundFrames: true));
+        foreach (var sample in path)
+            session.QueueBrushSamples([sample], queue.Add, TimeSpan.FromMilliseconds(3));
+        Assert.Single(queue);
+        queue.Take()();
+        if (System.Runtime.Intrinsics.X86.Avx2.IsSupported) Assert.False(session.BrushInputPending);
+        session.EndStroke();
+        using var reference = new BrushStroke(original, session.Brush, BrushMode.Paint, session.Foreground);
+        using var expected = reference.Working;
+        reference.AddPoint(start);
+        reference.AddPoints(path);
+        Assert.True(expected.GetPixelSpan().SequenceEqual(session.ActiveLayer.Pixels!.GetPixelSpan()));
+        session.Undo();
+        Assert.Same(original, session.ActiveLayer!.Pixels);
+        session.ReleaseClosedResources([]);
     }
 
     [Fact]

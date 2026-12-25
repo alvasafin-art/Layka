@@ -70,6 +70,21 @@ public sealed partial class CanvasView
 
     // Cursor position belongs to the latest filtered input, independently
     // of when the paint worker publishes its next coherent image.
+    private bool strokeCursorQueued;
+
+    // The cursor and a local stroke share the same render turn. Long jobs
+    // never delay cursor feedback past the dispatcher turn processing input.
+    private void QueueStrokeCursor()
+    {
+        if (strokeCursorQueued) return;
+        strokeCursorQueued = true;
+        Dispatcher.Post(() =>
+        {
+            strokeCursorQueued = false;
+            if (!frameDetached && drag == Drag.Stroke) ApplyCanvasCursor();
+        }, Avalonia.Threading.DispatcherPriority.Render);
+    }
+
     internal void InvalidateBrushCursor() => ApplyCanvasCursor();
 
     internal void PreviewContextBrush(Point? position)

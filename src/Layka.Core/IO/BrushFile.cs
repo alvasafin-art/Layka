@@ -47,8 +47,17 @@ public static class BrushFile
         if (manifest.Length != size) throw Invalid();
         var options = new JsonSerializerOptions { MaxDepth = 12, Converters = { new MaskReference(id =>
             masks.TryGetValue(id, out var mask) ? mask : throw Invalid()) } };
-        var presets = JsonSerializer.Deserialize<List<BrushPreset>>(manifest, options) ?? throw Invalid();
+        using var json = JsonDocument.Parse(manifest, new JsonDocumentOptions { MaxDepth = options.MaxDepth });
+        var presets = json.RootElement.Deserialize<List<BrushPreset>>(options) ?? throw Invalid();
         Check(presets);
+        // Original v1 files predate continuous strokes. Only migrate missing
+        // fields, so a new brush can keep any spacing while in continuous mode.
+        for (int i = 0; i < presets.Count; i++)
+        {
+            var preset = presets[i];
+            if (!json.RootElement[i].GetProperty(nameof(BrushPreset.Settings)).TryGetProperty(nameof(BrushSettings.StampMode), out _))
+                presets[i] = preset with { Settings = preset.Settings with { StampMode = true } };
+        }
         return presets;
     }
 

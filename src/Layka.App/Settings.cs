@@ -461,6 +461,18 @@ public sealed class Settings
                 && !model.Contains("birefnet", StringComparison.OrdinalIgnoreCase))
             value.ObjectSelectionModel = ObjectSelectionSource.Local;
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = PreferencesJson.MaxDepth });
+        void MigrateBrushes(string key, Dictionary<string, BrushSettings> saved)
+        {
+            if (!document.RootElement.TryGetProperty(key, out var presets) || presets.ValueKind != JsonValueKind.Object) return;
+            foreach (var entry in presets.EnumerateObject())
+                if (entry.Value.ValueKind == JsonValueKind.Object &&
+                    entry.Value.TryGetProperty(nameof(BrushSettings.Spacing), out _) &&
+                    !entry.Value.TryGetProperty(nameof(BrushSettings.StampMode), out _) &&
+                    saved.TryGetValue(entry.Name, out var brush))
+                    saved[entry.Name] = brush with { StampMode = true };
+        }
+        MigrateBrushes(nameof(BrushPresets), value.BrushPresets);
+        MigrateBrushes(nameof(EraserPresets), value.EraserPresets);
         if (!document.RootElement.TryGetProperty(nameof(BrushSpacingDefaultsUpdated), out _))
         {
             // The old settings writer stored the factory spacing alongside the customized tip values.

@@ -40,7 +40,7 @@ public sealed partial class MainWindow
             });
             var spacing = Ui.SliderField("Spacing", target.Brush.Spacing * 100, 1, 1000,
                 v => target.Brush = target.Brush with { Spacing = v / 100 }, width: 260, reset: BrushSettings.DefaultPaintSpacing * 100);
-            spacing.IsEnabled = stamps.IsChecked == true || !target.Brush.SupportsSweep;
+            spacing.IsEnabled = target.Brush.SeparateStamps;
             stamps.IsVisible = target.Brush.SupportsSweep;
             stamps.IsCheckedChanged += (_, _) => spacing.IsEnabled = stamps.IsChecked == true;
             var smoothing = Ui.SliderField("Smoothing", target.Brush.Smoothing, 0, 100,
@@ -59,13 +59,7 @@ public sealed partial class MainWindow
                     Ui.Separator(false),
                     Ui.Label(Locale.T("Dynamics"), Palette.Secondary, 11),
                     Ui.Switch("Pressure size", target.Brush.PressureSize, v => target.Brush = target.Brush with { PressureSize = v }),
-                    Ui.Switch("Pressure flow", target.Brush.PressureFlow, v =>
-                    {
-                        target.Brush = target.Brush with { PressureFlow = v };
-                        stamps.IsVisible = target.Brush.SupportsSweep;
-                        spacing.IsEnabled = stamps.IsChecked == true || !stamps.IsVisible;
-                        canvas.InvalidateBrushCursor();
-                    }),
+                    Ui.Switch("Pressure flow", target.Brush.PressureFlow, v => target.Brush = target.Brush with { PressureFlow = v }),
                     Ui.Switch("Full brush outline", target.Brush.FullCursor, v =>
                     {
                         target.Brush = target.Brush with { FullCursor = v };
@@ -275,8 +269,7 @@ public sealed partial class MainWindow
                 }
                 entry.Click += (_, _) =>
                 {
-                    index.Use(id);
-                    target.Brush = index.Resolve(preset, saved, target.Brush);
+                    target.Brush = index.Select(target, preset, saved);
                     BuildTipFields();
                     refreshOptions?.Invoke();
                     RememberToolSettings();
@@ -344,7 +337,7 @@ public sealed partial class MainWindow
                 }
             };
             Refresh();
-            var save = Ui.IconButton(Icons.Disk, "Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target.Brush, eraser); });
+            var save = Ui.IconButton(Icons.Disk, "Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target, target.Brush, eraser); });
             save.Name = "SaveBrushPreset";
             save.Classes.Remove("flat");
             save.CornerRadius = new CornerRadius(17);
@@ -392,7 +385,7 @@ public sealed partial class MainWindow
             button.ContextMenu = new ContextMenu { Items = { SizePolicyItem(index, preset, userPreset, RefreshRows) } };
             button.Click += (_, _) =>
             {
-                apply(index.Resolve(preset, userPreset, target.Brush));
+                apply(index.Select(target, preset, userPreset));
                 RefreshRows();
             };
             UpdateBrushPresetRow(button, status, index.Resolve(preset, userPreset, target.Brush), target.Brush);
@@ -445,7 +438,7 @@ public sealed partial class MainWindow
         status.Text = selected ? "✓" : $"{preset.Size:0} px";
     }
 
-    private async Task SaveBrushPreset(BrushSettings brush, bool eraser)
+    private async Task SaveBrushPreset(EditorSession target, BrushSettings brush, bool eraser)
     {
         var presets = eraser ? settings.EraserPresets : settings.BrushPresets;
         var name = new TextBox { Text = Locale.T(eraser ? "My eraser" : "My brush"), Width = 240, MaxLength = 100 };
@@ -461,7 +454,7 @@ public sealed partial class MainWindow
         };
         if (!await dialog.Ask(this)) return;
         presets[name.Text!.Trim()] = brush;
-        (eraser ? settings.EraserIndex : settings.BrushIndex).Use(BrushLibraryIndex.Key(name.Text.Trim(), true));
+        (eraser ? settings.EraserIndex : settings.BrushIndex).Select(target, new(name.Text.Trim(), brush), true);
         settings.Save();
         RebuildOptions();
     }

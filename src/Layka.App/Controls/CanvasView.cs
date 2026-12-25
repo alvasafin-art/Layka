@@ -729,7 +729,9 @@ public sealed partial class CanvasView : Decorator
             var screenRect = view.MapRect(documentRect);
             var aligned = gestureImage == null && !rescaled && IsDevicePixelCopy(canvas, cacheSource, cacheTarget);
             var visible = SKRect.Create((float)size.Width, (float)size.Height);
-            var covered = artboardOverlay == null && aligned && currentPresentation &&
+            // Nearest sampling cannot introduce transparent edge texels when
+            // the opaque source and its destination cover the entire view.
+            var covered = artboardOverlay == null && (aligned || nearest && !rescaled) && currentPresentation &&
                 cacheTarget.Contains(visible) && screenRect.Contains(visible);
             var opaque = covered && observerGrid is { } gridExtent && presentation != null
                 ? presentation.OpaqueImage(new(gridExtent.Width, gridExtent.Height)) : null;

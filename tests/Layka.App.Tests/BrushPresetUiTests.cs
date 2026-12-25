@@ -15,6 +15,35 @@ namespace Layka.App.Tests;
 public class BrushPresetUiTests
 {
     [Fact]
+    public void Portable_presets_keep_size_policy_across_documents_renames_and_import()
+    {
+        var index = new BrushLibraryIndex();
+        var a = EditorSession.NewCanvas(16, 16);
+        var b = EditorSession.NewCanvas(16, 16);
+        a.Tool = b.Tool = Tool.Brush;
+        var nib = new BrushPreset("Nib", BrushSettings.PaintDefaults with { Size = 125, Spacing = .7, StampMode = false });
+        index.UsePresetSize[BrushLibraryIndex.Key(nib.Name, true)] = false;
+        a.Brush = index.Select(a, nib, true);
+        b.Brush = index.Select(b, BrushPresets.All[2], false);
+        index.Remove("Nib", "Custom");
+        var current = index.ExportCurrent(a, "Single", a.Brush with { Size = 96 });
+        Assert.False(current.RestoreSize);
+        Assert.True(index.ExportCurrent(b, "Other", b.Brush).RestoreSize);
+        using var file = new MemoryStream();
+        Layka.IO.BrushFile.Write(file, [current, index.ExportSaved("Custom", nib.Settings)]);
+        file.Position = 0;
+        var imported = new BrushLibraryIndex();
+        foreach (var item in Layka.IO.BrushFile.Read(file))
+        {
+            var renamed = item with { Name = item.Name + " (2)" };
+            imported.Import(renamed);
+            Assert.False(imported.RestoresSize(new BrushPreset(renamed.Name, renamed.Settings), true));
+            Assert.Equal(83, imported.Resolve(renamed, true, b.Brush with { Size = 83 }).Size);
+            Assert.False(renamed.Settings.SeparateStamps);
+        }
+    }
+
+    [Fact]
     public void Updating_preserves_legacy_and_same_named_user_presets()
     {
         var settings = Settings.FromJson("""

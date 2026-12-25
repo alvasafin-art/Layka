@@ -68,7 +68,8 @@ public sealed unsafe partial class BrushStroke
         var radiusVector = Vector256.Create(radius);
         var radiusSquared = Vector256.Create(radius * radius);
         var edgeStart = Vector256.Create((radius - .5f) * (radius - .5f));
-        var edgeEnd = Vector256.Create((radius + .5f) * (radius + .5f));
+        var support = radius * (profile?.Extent ?? 1);
+        var edgeEnd = Vector256.Create((support + .5f) * (support + .5f));
         var dySquared = Vector256.Create(dy * dy);
         var steps = Vector256.Create((float)FalloffSteps);
         var lastIndex = Vector256.Create(FalloffSteps - 1);
@@ -78,7 +79,7 @@ public sealed unsafe partial class BrushStroke
         var full = Vector256.Create((float)ushort.MaxValue);
         var changed = false;
         ref var start = ref MemoryMarshal.GetReference(row);
-        fixed (float* table = falloff)
+        fixed (float* table = profile?.Samples ?? falloff)
         for (offset = 0; offset + 8 <= row.Length; offset += 8)
         {
             var previous = Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref start, (nuint)offset));
@@ -90,7 +91,9 @@ public sealed unsafe partial class BrushStroke
 
             var position = Avx.Min(steps, squared / radiusSquared * steps);
             var amount = one;
-            if (Avx.MoveMask(Vector256.GreaterThan(position, flat)) != 0)
+            if (profile != null)
+                amount = Lookup(table, squared / radiusSquared * Vector256.Create(profile.Scale), Vector256.Create(profile.Samples.Length - 1));
+            else if (Avx.MoveMask(Vector256.GreaterThan(position, flat)) != 0)
             {
                 var index = Avx2.Min(lastIndex, Avx.ConvertToVector256Int32WithTruncation(position));
                 var lower = Avx2.GatherVector256(table, index, 4);
@@ -98,7 +101,7 @@ public sealed unsafe partial class BrushStroke
                 amount = lower + (upper - lower) * (position - Avx.ConvertToVector256Single(index));
             }
             var inRim = Vector256.GreaterThan(squared, edgeStart);
-            if (Avx.MoveMask(inRim) != 0)
+            if (profile == null && Avx.MoveMask(inRim) != 0)
             {
                 var edge = Avx.Min(one, Avx.Max(zero, radiusVector - Avx.Sqrt(squared) + half));
                 amount = Vector256.ConditionalSelect(inRim, amount * edge, amount);
@@ -239,7 +242,6 @@ public sealed unsafe partial class BrushStroke
         var dy = Vector256.Create(d.Y);
         var dr = Vector256.Create(s.End - s.Start);
         var r0 = Vector256.Create(s.Start);
-        var r1 = Vector256.Create(s.End);
         var v = Vector256.Create(y + .5f - s.A.Y);
         var lanes = Vector256.Create(.5f, 1.5f, 2.5f, 3.5f, 4.5f, 5.5f, 6.5f, 7.5f);
         var hard = hardness >= .995f;
@@ -248,8 +250,9 @@ public sealed unsafe partial class BrushStroke
         var full = Vector256.Create(65535f);
         var scale = Vector256.Create(profile!.Scale);
         var limit = Vector256.Create(profile.Samples.Length - 1);
-        var flow = (float)Math.Clamp(settings.Flow, 0, 1);
-        var trailing = depth != null && !endpoint && length > 0 && s.End == s.Start;
+        var flow = Vector256.Create(settings.VaryingFlow ? s.StartFlow : (float)Math.Clamp(settings.Flow, 0, 1));
+        var df = Vector256.Create(s.EndFlow - s.StartFlow);
+        var trailing = depth != null && !endpoint && length > 0;
         ref var first = ref row[0];
         fixed (float* weights = profile.Samples)
         fixed (float* doses = depthProfile)
@@ -286,8 +289,27 @@ public sealed unsafe partial class BrushStroke
             }
             else
             {
-                var peak = OpticalMask(doses, dist, r, hard, scale, limit);
-                var prior = l2 > 0 ? OpticalMask(doses, squared, r0, hard, scale, limit) : zero;
+                Vector256<float> peak, prior;
+                if (doses != null)
+                {
+                    peak = OpticalMask(doses, dist, r, hard, scale, limit);
+                    prior = l2 > 0 ? OpticalMask(doses, squared, r0, hard, scale, limit) : zero;
+                }
+                else
+                {
+                    // Feed changes along the segment. Project first, then convert
+                    // coverage to optical depth, just as in the scalar integrator.
+                    var amount = WeightAt(weights, dist, r, hard, scale, limit) * (flow + t * df);
+                    if (s.StartFlow != s.EndFlow || s.Start != s.End)
+                    {
+                        var ex = u - dx;
+                        var ey = v - dy;
+                        amount = Avx.Max(amount, WeightAt(weights, ex * ex + ey * ey,
+                            Vector256.Create(s.End), hard, scale, limit) * Vector256.Create(s.EndFlow));
+                    }
+                    peak = Depth(amount);
+                    prior = l2 > 0 ? Depth(WeightAt(weights, squared, r0, hard, scale, limit) * flow) : zero;
+                }
                 var deposit = Avx.Max(zero, peak - prior);
                 if (trailing && Avx.MoveMask(Avx.CompareLessThan(dot, Vector256.Create(l2))) != 0)
                 {
@@ -295,13 +317,16 @@ public sealed unsafe partial class BrushStroke
                     var uy = Vector256.Create(d.Y / length);
                     var along = u * ux + v * uy;
                     var across = v * ux - u * uy;
-                    var weight = hard ? Avx.Min(one, Avx.Max(zero, r1 - Vector256.Abs(across) + Vector256.Create(.5f))) :
-                        Lookup(weights, across * across / (r1 * r1) * scale, limit);
-                    var dose = Vector256.Create(.5f * flow * (1 - flow) * DepthScale) * weight;
-                    var extent = Vector256.Create(profile.Extent * s.End);
-                    var chord = Avx.Min(r1, Avx.Sqrt(Avx.Max(zero, extent * extent - across * across)));
-                    var hi = Avx.Min(chord, Avx.Max(zero, Vector256.Create(length) - along)) / r1;
-                    var lo = Avx.Min(chord, Avx.Max(zero, zero - along)) / r1;
+                    var phase = Avx.Min(one, Avx.Max(zero, along / Vector256.Create(length)));
+                    var local = r0 + phase * dr;
+                    var weight = hard ? Avx.Min(one, Avx.Max(zero, local - Vector256.Abs(across) + Vector256.Create(.5f))) :
+                        Lookup(weights, across * across / (local * local) * scale, limit);
+                    var feed = flow + phase * df;
+                    var dose = Vector256.Create(.5f * DepthScale) * feed * (one - feed) * weight;
+                    var extent = Vector256.Create(profile.Extent) * local;
+                    var chord = Avx.Min(local, Avx.Sqrt(Avx.Max(zero, extent * extent - across * across)));
+                    var hi = Avx.Min(chord, Avx.Max(zero, Vector256.Create(length) - along)) / local;
+                    var lo = Avx.Min(chord, Avx.Max(zero, zero - along)) / local;
                     deposit += Avx.RoundToNearestInteger(dose * hi) - Avx.RoundToNearestInteger(dose * lo);
                 }
                 if (Avx.MoveMask(Avx.CompareGreaterThan(deposit, zero)) == 0) continue;
@@ -315,6 +340,15 @@ public sealed unsafe partial class BrushStroke
             StoreChanges(ref first, i, left, old, Avx.Max(old, next), ref firstX, ref lastX);
         }
     }
+
+    private static Vector256<float> WeightAt(float* table, Vector256<float> d2, Vector256<float> r,
+        bool hard, Vector256<float> scale, Vector256<int> limit) =>
+        hard ? Avx.Max(Vector256<float>.Zero, Avx.Min(Vector256.Create(1f), r - Avx.Sqrt(d2) + Vector256.Create(.5f))) :
+        Lookup(table, d2 / (r * r) * scale, limit);
+
+    private static Vector256<float> Depth(Vector256<float> alpha) =>
+        Avx.RoundToNearestInteger(Vector256.Log(Avx.Max(Vector256.Create(1e-8f), Vector256.Create(1f) - alpha))
+            * Vector256.Create((float)-DepthScale));
 
     private static Vector256<float> OpticalMask(float* table, Vector256<float> d2, Vector256<float> r, bool hard,
         Vector256<float> scale, Vector256<int> limit)
