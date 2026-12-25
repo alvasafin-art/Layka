@@ -25,12 +25,6 @@ public sealed record LayerTransform
     /// <summary>Retains an affine or projective matrix without resampling its source. Corner order includes flips.</summary>
     public static LayerTransform FromMatrix(SKMatrix matrix, int sourceWidth, int sourceHeight)
     {
-        // Recover axis-aligned placement directly. Subtracting the mapped corners
-        // loses fractional widths when the origin is far from a small path.
-        if (matrix.Persp0 == 0 && matrix.Persp1 == 0 && matrix.Persp2 == 1 &&
-            matrix.SkewX == 0 && matrix.SkewY == 0 && matrix.ScaleX > 0 && matrix.ScaleY > 0)
-            return new() { X = matrix.TransX, Y = matrix.TransY,
-                Width = (double)matrix.ScaleX * sourceWidth, Height = (double)matrix.ScaleY * sourceHeight };
         var corners = new[] { matrix.MapPoint(0, 0), matrix.MapPoint(sourceWidth, 0),
             matrix.MapPoint(sourceWidth, sourceHeight), matrix.MapPoint(0, sourceHeight) };
         var a = corners[1] - corners[0]; var b = corners[3] - corners[0];
@@ -66,6 +60,12 @@ public sealed record LayerTransform
 
     internal static LayerTransform FromVectorMatrix(SKMatrix matrix, int w, int h)
     {
+        // Recover axis-aligned placement directly. Subtracting the mapped corners
+        // loses fractional widths when the origin is far from a small path.
+        if (matrix.Persp0 == 0 && matrix.Persp1 == 0 && matrix.Persp2 == 1 &&
+            matrix.SkewX == 0 && matrix.SkewY == 0 && matrix.ScaleX > 0 && matrix.ScaleY > 0)
+            return new() { X = matrix.TransX, Y = matrix.TransY,
+                Width = (double)matrix.ScaleX * w, Height = (double)matrix.ScaleY * h };
         var controls = FromMatrix(matrix, w, h);
         if (matrix.Persp0 != 0 || matrix.Persp1 != 0 || matrix.Persp2 != 1 || controls.Matrix(w, h) == matrix)
             return controls;
