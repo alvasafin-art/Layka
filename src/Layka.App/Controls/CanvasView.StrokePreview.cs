@@ -23,7 +23,7 @@ public sealed partial class CanvasView
         float PixelSize, bool Nearest, StrokePreviewScratch Scratch);
     private sealed record StrokePreviewTile(ViewportImage Image, SKRectI Pixels, SKRect Bounds);
     private sealed record StrokeReceipt(WeakReference<CanvasView> Owner, PresentedFrame Frame, long Generation);
-    private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile>? Tiles, StrokeReceipt Receipt);
+    private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile>? Tiles, SKRect Bounds, StrokeReceipt Receipt);
     private static readonly Dictionary<(int Width, int Height), Stack<SKBitmap>> freeStrokeTiles = [];
     private static int freeTileCount;
     private static readonly Stack<Dictionary<SKPointI, StrokePreviewTile>> freeUpdates = new();
@@ -234,7 +234,8 @@ public sealed partial class CanvasView
     private void PublishStrokeTiles(FrameWork work, Dictionary<SKPointI, StrokePreviewTile> tiles)
     {
         var frame = work.Plan.StrokeTiles!;
-        SendStrokePresentation(work, frame, tiles, work.Plan.StrokeGeneration);
+        var bounds = work.Plan.Regions.Aggregate(Geometry.Union);
+        SendStrokePresentation(work, frame, tiles, bounds, work.Plan.StrokeGeneration);
     }
 
     private bool PublishCommittedStroke(FrameWork work, StrokePreviewFrame frame)
@@ -245,12 +246,12 @@ public sealed partial class CanvasView
         // The retained tiles already contain the exact pixels now in the backing
         // frame. Present them once more with its receipt, without rebuilding the
         // canvas scene just to replace identical pixels.
-        SendStrokePresentation(work, frame, null, strokePreviewGeneration);
+        SendStrokePresentation(work, frame, null, bounds, strokePreviewGeneration);
         return true;
     }
 
     private void SendStrokePresentation(FrameWork work, StrokePreviewFrame frame,
-        Dictionary<SKPointI, StrokePreviewTile>? tiles, long generation)
+        Dictionary<SKPointI, StrokePreviewTile>? tiles, SKRectI bounds, long generation)
     {
 #if CANVAS_PERFORMANCE
         TraceStrokeFrame?.Invoke("tiles", work.Version);
@@ -259,7 +260,7 @@ public sealed partial class CanvasView
         strokePreviewVersion = work.Version;
         var receipt = new StrokeReceipt(new(this),
             new(++frameDrawOrder, work.Version, work.Epoch, work.Plan.ViewStamp, work.InputAt), generation);
-        strokePreview.Send(new StrokePreviewUpdate(frame, tiles, receipt));
+        strokePreview.Send(new StrokePreviewUpdate(frame, tiles, StrokePreviewBounds(frame, bounds), receipt));
     }
 
     private static SKRect StrokePreviewBounds(StrokePreviewFrame frame, SKRectI pixels) =>
@@ -269,69 +270,48 @@ public sealed partial class CanvasView
 
     // The render thread holds an immutable snapshot. Submit it in the same scene
     // update as the brush outline rather than invalidating a second composition visual.
-    private sealed class StrokePreviewSurface : Panel
+    private sealed class StrokePreviewSurface : Control
     {
-        // Keep a small number of independent draw operations. Avalonia damages
-        // a visual's old and new bounds on every update. Recording the entire
-        // trail as one operation makes repaint cost grow with stroke length.
-        private const int GroupSide = 4 * StrokePreviewTileSide;
-        private readonly Dictionary<SKPointI, TileGroup> groups = [];
-        private readonly Stack<TileGroup> spare = [];
-        private readonly HashSet<TileGroup> pending = [];
-        private StrokeReceipt? submitted;
+        private readonly Dictionary<SKPointI, StrokePreviewTile> tiles = [];
+        private StrokePreviewUpdate? latest;
+        private SKRect damage;
         public bool Ready { get; private set; }
 
         public void Send(object message)
         {
             if (message is StrokePreviewUpdate update)
             {
-                if (submitted != null && submitted.Owner.TryGetTarget(out var view) &&
-                    ReferenceEquals(Volatile.Read(ref view.presentedStroke), submitted)) pending.Clear();
                 if (update.Tiles is { } replacements)
                 {
-                    // Expanded tiles can extend beyond a clipped viewport. No
-                    // presentation may depend on drawing an invisible group.
-                    var frame = update.Frame;
-                    var visible = SKRect.Intersect(frame.Screen, SKRect.Create((float)frame.Size.Width, (float)frame.Size.Height));
                     foreach (var (key, tile) in replacements)
                     {
-                        if (!tile.Bounds.IntersectsWith(visible))
-                        {
-                            tile.Image.Release();
-                            continue;
-                        }
-                        var cell = new SKPointI(key.X / GroupSide, key.Y / GroupSide);
-                        if (!groups.TryGetValue(cell, out var group))
-                        {
-                            if (!spare.TryPop(out group))
-                            {
-                                group = new TileGroup { IsHitTestVisible = false };
-                                Children.Add(group);
-                            }
-                            groups.Add(cell, group);
-                        }
-                        group.Replace(key, tile);
-                        pending.Add(group);
+                        if (tiles.Remove(key, out var previous)) previous.Image.Release();
+                        tiles.Add(key, tile);
                     }
                     RecycleStrokeTiles(replacements);
                 }
-                // A commit can reuse all tiles. It still needs a presentation receipt.
-                if (pending.Count == 0) pending.UnionWith(groups.Values);
-                submitted = update.Receipt;
-                var batch = new Presentation(update with { Tiles = null }, pending.Count);
-                foreach (var group in pending) group.Submit(batch);
+                var visible = SKRect.Intersect(update.Frame.Screen, SKRect.Create((float)update.Frame.Size.Width, (float)update.Frame.Size.Height));
+                var changed = SKRect.Intersect(update.Bounds, visible);
+                var delivered = latest != null && latest.Receipt.Owner.TryGetTarget(out var owner) &&
+                    ReferenceEquals(Volatile.Read(ref owner.presentedStroke), latest.Receipt);
+                damage = delivered || damage.IsEmpty ? changed : SKRect.Union(damage, changed);
+                latest = update with { Tiles = null };
             }
             else
             {
-                foreach (var group in groups.Values)
+                foreach (var tile in tiles.Values) tile.Image.Release();
+                tiles.Clear();
+                latest = null;
+                damage = default;
+                // The parent can retire a stroke from Render. Its generation
+                // already suppresses stale operations during this pass.
+                if (message is ClearStroke.ReplacedByViewport)
                 {
-                    group.Clear(message is ClearStroke.ReplacedByViewport);
-                    spare.Push(group);
+                    this.Dispatcher.Post(InvalidateVisual, DispatcherPriority.Render);
+                    return;
                 }
-                groups.Clear();
-                pending.Clear();
-                submitted = null;
             }
+            InvalidateVisual();
         }
 
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -347,104 +327,67 @@ public sealed partial class CanvasView
             base.OnDetachedFromVisualTree(e);
         }
 
-        private sealed class Presentation(StrokePreviewUpdate update, int remaining)
+        public override void Render(Avalonia.Media.DrawingContext context)
         {
-            public StrokePreviewUpdate Update => update;
-            public bool Arrive() => Interlocked.Decrement(ref remaining) == 0;
+            if (latest is not { } update) return;
+#if CANVAS_PERFORMANCE
+            if (update.Receipt.Owner.TryGetTarget(out var source))
+                source.TraceStrokeFrame?.Invoke("recorded", update.Receipt.Frame.Version);
+#endif
+            var recorded = tiles.Values.ToArray();
+            var dirty = damage;
+            var bounds = dirty;
+            foreach (var tile in recorded)
+            {
+                tile.Image.Retain();
+                bounds = bounds.IsEmpty ? tile.Bounds : SKRect.Union(bounds, tile.Bounds);
+            }
+            var extent = new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height).Inflate(2 / update.Frame.Scaling);
+            context.Custom(new DrawOperation(extent.Intersect(new Rect(Bounds.Size)),
+                (canvas, _) => Draw(canvas, recorded, update, dirty),
+                () => { foreach (var tile in recorded) tile.Image.Release(); }));
         }
 
-        private sealed class TileGroup : Control
+        private static void Draw(SKCanvas canvas, StrokePreviewTile[] recorded, StrokePreviewUpdate update, SKRect dirty)
         {
-            private readonly Dictionary<SKPointI, StrokePreviewTile> tiles = [];
-            private Presentation? latest;
-            private SKRect extent;
-            // Only the render thread reads or advances this receipt.
-            private long drawnOrder = -1;
-
-            public void Replace(SKPointI key, StrokePreviewTile tile)
+            var frame = update.Frame;
+            var shown = update.Receipt;
+            if (!shown.Owner.TryGetTarget(out var owner) || Volatile.Read(ref owner.frameEpoch) != shown.Frame.Epoch ||
+                Volatile.Read(ref owner.strokePreviewGeneration) != shown.Generation) return;
+            canvas.Save();
+            canvas.ClipRect(frame.Screen);
+            var sampling = new SKSamplingOptions(frame.Nearest ? SKFilterMode.Nearest : SKFilterMode.Linear);
+            using var shader = CheckerShader(frame.Screen);
+            using var checker = new SKPaint { Shader = shader };
+            var clip = canvas.LocalClipBounds;
+            foreach (var tile in recorded)
             {
-                if (tiles.Remove(key, out var old)) old.Image.Release();
-                tiles.Add(key, tile);
-                extent = extent.IsEmpty ? tile.Bounds : SKRect.Union(extent, tile.Bounds);
-            }
-
-            public void Clear(bool replacing)
-            {
-                foreach (var tile in tiles.Values) tile.Image.Release();
-                tiles.Clear();
-                extent = default;
-                latest = null;
-                if (replacing) Dispatcher.Post(InvalidateVisual, DispatcherPriority.Render);
-                else InvalidateVisual();
-            }
-
-            public void Submit(Presentation batch)
-            {
-                latest = batch;
-                InvalidateVisual();
-            }
-
-            public override void Render(Avalonia.Media.DrawingContext context)
-            {
-                if (latest is not { } batch) return;
-                var update = batch.Update;
-#if CANVAS_PERFORMANCE
-                if (update.Receipt.Owner.TryGetTarget(out var source))
-                    source.TraceStrokeFrame?.Invoke("recorded", update.Receipt.Frame.Version);
-#endif
-                var recorded = tiles.Values.ToArray();
-                foreach (var tile in recorded) tile.Image.Retain();
-                var visible = SKRect.Intersect(update.Frame.Screen, SKRect.Create((float)Bounds.Width, (float)Bounds.Height));
-                var dirty = SKRect.Intersect(extent, visible);
-                var bounds = new Rect(extent.Left, extent.Top, extent.Width, extent.Height).Inflate(2 / update.Frame.Scaling);
-                context.Custom(new DrawOperation(bounds.Intersect(new Rect(Bounds.Size)),
-                    (canvas, _) => Draw(canvas, recorded, batch, dirty),
-                    () => { foreach (var tile in recorded) tile.Image.Release(); }));
-            }
-
-            private void Draw(SKCanvas canvas, StrokePreviewTile[] recorded, Presentation batch, SKRect dirty)
-            {
-                var update = batch.Update;
-                var frame = update.Frame;
-                var shown = update.Receipt;
-                if (!shown.Owner.TryGetTarget(out var owner) || Volatile.Read(ref owner.frameEpoch) != shown.Frame.Epoch ||
-                    Volatile.Read(ref owner.strokePreviewGeneration) != shown.Generation) return;
+                if (!clip.IntersectsWith(tile.Bounds)) continue;
                 canvas.Save();
-                canvas.ClipRect(frame.Screen);
-                var sampling = new SKSamplingOptions(frame.Nearest ? SKFilterMode.Nearest : SKFilterMode.Linear);
-                using var shader = CheckerShader(frame.Screen);
-                using var checker = new SKPaint { Shader = shader };
-                var clip = canvas.LocalClipBounds;
-                foreach (var tile in recorded)
-                {
-                    if (!clip.IntersectsWith(tile.Bounds)) continue;
-                    canvas.Save();
-                    canvas.ClipRect(tile.Bounds);
-                    var opaque = tile.Image.OpaqueImage(tile.Image.Pixels.Info.Size);
-                    if (opaque == null) canvas.DrawRect(tile.Bounds, checker);
-                    canvas.Translate(frame.Target.Left, frame.Target.Top);
-                    canvas.Scale(frame.PixelSize);
-                    canvas.DrawImage(opaque ?? tile.Image.Image, tile.Pixels.Left, tile.Pixels.Top, sampling);
-                    canvas.Restore();
-                }
+                canvas.ClipRect(tile.Bounds);
+                var opaque = tile.Image.OpaqueImage(tile.Image.Pixels.Info.Size);
+                if (opaque == null) canvas.DrawRect(tile.Bounds, checker);
+                canvas.Translate(frame.Target.Left, frame.Target.Top);
+                canvas.Scale(frame.PixelSize);
+                canvas.DrawImage(opaque ?? tile.Image.Image, tile.Pixels.Left, tile.Pixels.Top, sampling);
                 canvas.Restore();
-                if (shown.Frame.Order <= drawnOrder) return;
-                if (!dirty.IsEmpty && !clip.Contains(dirty))
-                {
-                    owner.Dispatcher.Post(() =>
-                    {
-                        if (ReferenceEquals(latest, batch)) InvalidateVisual();
-                    }, DispatcherPriority.Render);
-                    return;
-                }
-                drawnOrder = shown.Frame.Order;
-                if (!batch.Arrive()) return;
-                owner.RecordPresentedFrame(shown.Frame);
-                Volatile.Write(ref owner.presentedStroke, shown);
-#if CANVAS_PERFORMANCE
-                CanvasPerformanceTrace.FrameCompleted();
-#endif
             }
+            canvas.Restore();
+            if (ReferenceEquals(Volatile.Read(ref owner.presentedStroke), shown)) return;
+            if (!dirty.IsEmpty && !clip.Contains(dirty))
+            {
+                owner.Dispatcher.Post(() =>
+                {
+                    if (ReferenceEquals(owner.strokePreview.latest?.Receipt, shown))
+                        owner.strokePreview.InvalidateVisual();
+                }, DispatcherPriority.Render);
+                return;
+            }
+            owner.RecordPresentedFrame(shown.Frame);
+            Volatile.Write(ref owner.presentedStroke, shown);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.FrameCompleted();
+#endif
         }
     }
 
