@@ -1627,9 +1627,13 @@ public partial class GenerationDockTests
                 window.SelectTool(Tool.Brush);
                 Pump();
                 Assert.False(VisibleRegions());
-                Assert.True(prompt.IsEffectivelyVisible);
+                Assert.False(prompt.IsEffectivelyVisible);
+                Assert.Equal(Tool.Brush, session.Tool);
+                Assert.Equal("Красная ручка", session.Document.PromptRegions[1].Prompt);
                 Assert.True(Screenshots.Save(window, "ai-regions-brush-1280"));
                 Click("AiRegions");
+                Assert.True(prompt.IsEffectivelyVisible);
+                Assert.Equal("Mori", prompt.Text);
                 Assert.True(Find("RegionPrompt1").IsEffectivelyVisible);
                 Assert.True(Find("RegionPrompt2").IsEffectivelyVisible);
                 Assert.Equal(["Фильтр из белой бумаги", "Красная ручка"], session.Document.PromptRegions.Select(r => r.Prompt));
