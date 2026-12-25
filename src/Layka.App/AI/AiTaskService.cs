@@ -848,7 +848,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             if (engine.Id == IdeogramWorkflow.EngineId)
                 IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 256, 256,
-                    scene: true, magicPrompt: profile.IdeogramMagicPrompt, modelFiles: choices);
+                    scene: true, magicPrompt: profile.IdeogramMagicPrompt ?? IdeogramWorkflow.MagicDefault(capabilities, choices), modelFiles: choices);
             else if (engine.Id == Flux3Workflow.EngineId)
                 Flux3Workflow.BindScene(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 96, 96);
             else if (engine.Id == QwenImageWorkflow.EngineId)
@@ -870,7 +870,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 TargetBounds = masked ? new(30, 25, 70, 65) : source.Info.Rect, ExpansionBounds = source.Info.Rect };
             var request = new AiTaskRequest { EngineId = engine.Id, Task = task, AlignMaskedEdits = profile.AlignPixels ?? true, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
                  KandinskyCreativity = profile.KandinskyCreativity, UpscaleLayerOnly = profile.UpscaleLayerOnly, UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
-                 IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
+                 IdeogramMagicPrompt = profile.IdeogramMagicPrompt ?? IdeogramWorkflow.MagicDefault(capabilities, choices),
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,
                   Values = new() { ["apiQuality"] = profile.ApiQuality,
                       [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode } } };

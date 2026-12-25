@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-25
+
+- Use a trash can for object removal and a wider Expand button with an AI sparkle. Reopen a collapsed draft through its operation, without a separate back button.
+- Enable Magic Prompt by default on compatible Ideogram 4.6 servers, simplify Qwen settings and use Auto for new Nano Banana 3 background settings.
+
 ## [1.2.4] - 2026-12-25
 
 - Shift-select artboards to move them together or Alt-drag to duplicate the selection. Pan with Space during edits and preview rounded corners accurately while resizing shapes.

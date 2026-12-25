@@ -718,7 +718,7 @@ public sealed record AiOperationSettings
         engine?.Lora.Supported == true && LorasEnabled
             ? Loras.Take(3).Select(lora => new Layka.AI.AiLora(lora.Name, lora.Strength, lora.Enabled)).ToArray() : [];
     public bool LorasEnabled { get; init; }
-    public bool IdeogramMagicPrompt { get; init; }
+    public bool? IdeogramMagicPrompt { get; init; }
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
     public string NanoBananaBackground { get; init; } = "";

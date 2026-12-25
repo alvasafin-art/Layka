@@ -659,6 +659,12 @@ public sealed partial class MainWindow
                 Avalonia.Automation.AutomationProperties.SetName(ratio, Locale.T("Ratio"));
                 var expand = Ui.TextButton(ToolbarAiMode ? "AI expand" : "Generative expand", () => _ = RunAi(AiTaskKind.GenerativeExpand));
                 expand.Name = "AiExpandConfirm";
+                if (ToolbarAiMode)
+                {
+                    var caption = Locale.T("AI expand");
+                    expand.Content = Ui.Row(5, Icons.Create(Icons.AiSpark, 15), Ui.Label(caption, size: 12));
+                    Avalonia.Automation.AutomationProperties.SetName(expand, caption);
+                }
                 generativeExpandButton = expand;
                 Locale.Tip(expand, "Generate image content inside the extended crop frame");
                 Add(ratio);
@@ -674,7 +680,12 @@ public sealed partial class MainWindow
                     action.MinWidth = 0;
                     action.Padding = Palette.CompactCapsulePadding;
                 }
-                if (ToolbarAiMode) toolActions.Children.Add(expand);
+                if (ToolbarAiMode)
+                {
+                    expand.MinWidth = 100;
+                    expand.Padding = new Thickness(12, 0);
+                    toolActions.Children.Add(expand);
+                }
                 toolActions.Children.AddRange([cancel, apply]);
                 if (s.ActiveArtboard == null && !embeddedTabs.ContainsKey(s))
                 {

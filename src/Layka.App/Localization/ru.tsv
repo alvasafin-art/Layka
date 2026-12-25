@@ -3213,9 +3213,8 @@ Limits the size of additional images before sending them.	Ограничивае
 Models without batch support run variants one at a time.	Модели без поддержки пакета выполняют варианты по одному.
 This model has no additional generation settings.	У этой модели нет дополнительных настроек генерации.
 Weight	Вес
-Magic Prompt	Улучшение запроса
-Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.	Переписывает промпт локально в ComfyUI. Описания композиции с координатами областей передаются напрямую.
-Qwen 2.1 Turbo uses a fixed 8-step schedule at full denoise.	Qwen 2.1 Turbo всегда использует 8 шагов с полной силой шумоподавления.
+Magic Prompt	Magic Prompt
+Ideogram Magic Prompt converts plain text into a structured JSON description before generation or editing. Requires the Magic Prompt LoRA in ComfyUI.	Перед генерацией или редактированием Magic Prompt от Ideogram преобразует текст запроса в структурированное JSON-описание. Для работы в ComfyUI нужна LoRA Magic Prompt.
 Cyans	Голубые
 Identity	Без изменений
 Swap Red / Blue	Поменять красный и синий

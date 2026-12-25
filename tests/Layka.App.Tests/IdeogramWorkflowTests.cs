@@ -9,6 +9,16 @@ namespace Layka.App.Tests;
 
 public class IdeogramWorkflowTests
 {
+    [Fact]
+    public void Magic_prompt_defaults_follow_the_connected_server()
+    {
+        Assert.True(IdeogramWorkflow.MagicDefault(null, null));
+        var server = new ComfyServerCapabilities { NodeTypes = ["Ideogram46MagicPrompt", "LoraLoader"] };
+        Assert.False(IdeogramWorkflow.MagicDefault(server, null));
+        server.ModelChoices[IdeogramWorkflow.MagicPromptSlot.LoaderKey] = [IdeogramWorkflow.MagicPromptLora];
+        Assert.True(IdeogramWorkflow.MagicDefault(server, null));
+    }
+
     private static JsonObject Graph()
     {
         var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));

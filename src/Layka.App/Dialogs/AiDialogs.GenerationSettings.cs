@@ -99,8 +99,7 @@ public static partial class AiDialogs
         var interactions = gemini && protocol is null or DirectImageProtocol.GeminiInteractions;
         var gateway = GeminiImageProfile.IsGatewayEngine(engine?.Id);
         var nano = NanoBanana.IsModel(model) || gateway;
-        var background = api != null || GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
-            gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+        var background = api != null || GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground : "auto";
         var rows = new List<(string, Control)>();
         var creativity = Math.Clamp(profile.KandinskyCreativity, 0, 8);
         if (engine?.Id == KandinskySr.Id && task == AiTaskKind.Upscale)
@@ -181,10 +180,11 @@ public static partial class AiDialogs
         }
         if (workflow == null && engine?.Id == IdeogramWorkflow.EngineId)
         {
-            var toggle = Ui.Switch("", magicPrompt, value => magicPrompt = value);
+            var toggle = Ui.Switch("", magicPrompt ?? IdeogramWorkflow.MagicDefault(service?.ServerCapabilities,
+                service?.ConnectedServerUrl is { } url ? service.ModelSelections(url) : null), value => magicPrompt = value);
             toggle.HorizontalAlignment = HorizontalAlignment.Left;
             Avalonia.Automation.AutomationProperties.SetName(toggle, Locale.T("Magic Prompt"));
-            Locale.Tip(toggle, "Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.");
+            Locale.Tip(toggle, "Ideogram Magic Prompt converts plain text into a structured JSON description before generation or editing. Requires the Magic Prompt LoRA in ComfyUI.");
             rows.Add(("Magic Prompt", toggle));
         }
         if (extraRows.Count <= 2) rows.AddRange(extraRows);
@@ -210,12 +210,6 @@ public static partial class AiDialogs
             var loraPanel = GenerationLoras(service, engine, loras, enabled, value => enabled = value);
             if (sections.Children.Count > 0) loraPanel.Margin = new Thickness(0, 30, 0, 0);
             sections.Children.Add(loraPanel);
-        }
-        if (workflow == null && engine?.Id == QwenImageWorkflow.EngineId)
-        {
-            var note = GenerationHelp("Qwen 2.1 Turbo uses a fixed 8-step schedule at full denoise.");
-            if (sections.Children.Count > 0) note.Margin = new Thickness(0, 16, 0, 0);
-            sections.Children.Add(note);
         }
         if (sections.Children.Count == 0) sections.Children.Add(GenerationHelp("This model has no additional generation settings."));
 

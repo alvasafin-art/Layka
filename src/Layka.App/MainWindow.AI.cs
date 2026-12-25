@@ -1529,7 +1529,8 @@ public sealed partial class MainWindow
                     Width = options.Width, Height = options.Height, Seed = seed,
                     Variants = Math.Clamp(options.Variants, 1, 3), VariantMode = settings.AiVariantMode,
                     Loras = profile.ActiveLoras(engine),
-                    IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
+                    IdeogramMagicPrompt = engine?.Id == IdeogramWorkflow.EngineId && (profile.IdeogramMagicPrompt ??
+                        IdeogramWorkflow.MagicDefault(aiTasks.ServerCapabilities, settings.ComfyModelsFor(settings.ComfyServerUrl))),
                     KandinskyCreativity = profile.KandinskyCreativity,
                     UpscaleLayerOnly = profile.UpscaleLayerOnly,
                     UpscaleFactor = profile.UpscaleFactor == 4 ? 4 : 2,
