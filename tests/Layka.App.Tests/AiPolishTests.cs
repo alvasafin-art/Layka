@@ -44,7 +44,7 @@ public class AiPolishTests
                 panel.Resources[Icons.StyleResource] = style;
                 foreach (var size in new[] { 19, 40 })
                     panel.Children.Add(Ui.Row(20, new[] { Icons.AiEdit, Icons.AiFill, Icons.AiRemove, Icons.AiSvg, Icons.ExpandImage, Icons.AiSpark }
-                        .Select(icon => Icons.CreateRailIcon(icon, size)).ToArray()));
+                        .Select(icon => Icons.CreateRailIcon(icon, Icons.AiGlyphSize(icon, size))).ToArray()));
                 var view = new Window { Content = panel, Background = Palette.Panel, SizeToContent = SizeToContent.WidthAndHeight };
                 view.Show();
                 Assert.True(Screenshots.Save(view, "icons-" + style));

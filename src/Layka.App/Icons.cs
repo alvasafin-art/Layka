@@ -72,6 +72,10 @@ public static partial class Icons
     internal static readonly Icon RemoveBackground = Packed("remove-background");
     internal static readonly Icon Models = Packed("models");
     internal static readonly Icon CreateImage = Packed("create-image");
+    // The sparkle occupies a corner of the view box. Match the body to adjacent tools.
+    internal static double AiGlyphSize(Icon icon, double size) =>
+        icon == AiFill || icon == AiRemove || icon == AiSvg ? Math.Round(size * 1.16) : size;
+
     internal static readonly Icon AiFill = Packed("ai-fill");
     internal static readonly Icon AiRemove = Packed("ai-remove");
     internal static readonly Icon AiSvg = Packed("ai-svg");

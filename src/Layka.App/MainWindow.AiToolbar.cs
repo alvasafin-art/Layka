@@ -88,7 +88,7 @@ public sealed partial class MainWindow
         button.Height = 30;
         button.Padding = new Thickness(6, 0);
         if (caption == null) button.Width = 30;
-        else button.Content = Ui.Row(5, Icons.Create(icon, 16), Ui.Label(Locale.T(caption), size: 12));
+        else button.Content = Ui.Row(5, Icons.Create(icon, Icons.AiGlyphSize(icon, 16)), Ui.Label(Locale.T(caption), size: 12));
         return button;
     }
 
@@ -296,7 +296,7 @@ public sealed partial class MainWindow
         }
         void Add(string title, Icons.Icon icon, Action action, bool enabled = true)
         {
-            var item = new MenuItem { Header = Locale.T(title), Icon = Icons.Create(icon, 16), IsEnabled = enabled };
+            var item = new MenuItem { Header = Locale.T(title), Icon = Icons.Create(icon, Icons.AiGlyphSize(icon, 16)), IsEnabled = enabled };
             item.Click += (_, _) => action();
             flyout.Items.Add(item);
         }
@@ -444,7 +444,7 @@ public sealed partial class MainWindow
             var caption = Ui.Label(Locale.T(ShortTask(EditorTask)), size: 12);
             caption.MaxWidth = 170;
             caption.TextTrimming = TextTrimming.CharacterEllipsis;
-            aiOperationChoice.Content = Ui.Row(5, Icons.Create(OperationIcon(EditorTask), 15), caption, Ui.DropArrow());
+            aiOperationChoice.Content = Ui.Row(5, Icons.Create(OperationIcon(EditorTask), Icons.AiGlyphSize(OperationIcon(EditorTask), 15)), caption, Ui.DropArrow());
             AutomationProperties.SetName(aiOperationChoice, caption.Text);
         }
         var inspector = dock.Presents(dock.Section("Properties"));
@@ -536,7 +536,7 @@ public sealed partial class MainWindow
                 {
                     Button button = null!;
                     button = AiToolButton(name, icon, title, () => click(button), small ? null : title);
-                    var glyph = Icons.CreateRailIcon(icon, 19);
+                    var glyph = Icons.CreateRailIcon(icon, Icons.AiGlyphSize(icon, 19));
                     button.Content = small ? glyph : Ui.Row(5, glyph, Ui.Label(Locale.T(title), size: 12));
                     button.Width = small ? 32 : double.NaN;
                     button.Height = 32;
