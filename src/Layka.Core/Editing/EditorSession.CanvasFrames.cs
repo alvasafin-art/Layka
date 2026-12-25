@@ -57,12 +57,12 @@ public sealed partial class EditorSession
         // On the native grid the raster is already the final composite. Freeze
         // only the requested rows in viewport coordinates. No full-layer mirror
         // or live plane is exposed to the render worker.
-        if (viewport is { } view && regions is { Length: > 0 } && !IsEditingChannel && !mask && VisibleRgbChannels == RgbChannels.All &&
+        var all = viewport != null && regions is { Length: > 0 } ? regions.Aggregate(Geometry.Union) : SKRectI.Empty;
+        if (viewport is { } view && regions != null && !all.IsEmpty && !IsEditingChannel && !mask && VisibleRgbChannels == RgbChannels.All &&
             document.SceneCamera == null && SoloLayerId == null && comparisonGroup == null &&
             document.Profile.Equals(display) && document.WorkingDepth == ColorDepth.Eight &&
             ReferenceEquals(owner.Pixels, current.Working) && document.Layers.Count == 1 &&
             ReferenceEquals(document.Layers[0], owner) && owner is { FilterSource: null, SceneDepth: null, SmartObject: null } &&
-            regions.Aggregate(Geometry.Union) is var all &&
             DocumentRenderer.TryRasterSource(document, all, view, out var origin))
         {
             var local = pixels.CaptureViewport(current.Working, regions, new(origin.X - all.Left, origin.Y - all.Top));

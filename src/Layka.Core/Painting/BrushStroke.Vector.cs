@@ -119,6 +119,7 @@ public sealed unsafe partial class BrushStroke
         }
         return changed;
     }
+
     // Blend in exactly the scalar operation order, including normalized
     // coverage and round-half-up for each premultiplied channel.
     private static void BlendVectors(ReadOnlySpan<ushort> row, byte* input, byte* output,
@@ -146,12 +147,24 @@ public sealed unsafe partial class BrushStroke
         }
     }
 
-    // Eight independent pixels of the circular, uniform, full-flow sweep.
-    // Scalar and vector paths round the two endpoint masks before composing.
+    // Uniform full flow only needs the two rounded endpoint masks.
+    // Pressure tapers and partial flow use the more general projection below.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    private static void SweepVector(Span<ushort> row, int left, ref int firstX, ref int lastX, float centerX, float y, float vx, float vy, float inverseLength,
-        float size2, RadialProfile profile, bool hard, bool endpoint = false)
+    private void SweepVector(Span<ushort> row, int left, int scanline, ref int firstX, ref int lastX, Segment s, int[]? depth, bool endpoint = false)
     {
+        if (depth != null || s.Start != s.End)
+        {
+            SweepDynamic(row, left, scanline, ref firstX, ref lastX, s, depth, endpoint);
+            return;
+        }
+        var centerX = s.A.X;
+        var y = scanline + .5f - s.A.Y;
+        var vx = s.B.X - s.A.X;
+        var vy = s.B.Y - s.A.Y;
+        var inverseLength = endpoint ? 0 : 1 / (vx * vx + vy * vy);
+        var size2 = s.End * s.End;
+        var hard = hardness >= .995f;
+        var profile = this.profile!;
         var zero = Vector256<float>.Zero;
         var one = Vector256.Create(1f);
         var full = Vector256.Create(65535f);
@@ -188,29 +201,135 @@ public sealed unsafe partial class BrushStroke
                 }
                 next = Avx.Max(old, next);
             }
-            var changes = (uint)Avx.MoveMask(Avx.CompareGreaterThan(next, old));
-            if (changes == 0) continue;
-            firstX = Math.Min(firstX, left + i + System.Numerics.BitOperations.TrailingZeroCount(changes));
-            lastX = Math.Max(lastX, left + i + 32 - System.Numerics.BitOperations.LeadingZeroCount(changes));
-            var values = Avx.ConvertToVector256Int32(next);
-            Sse41.PackUnsignedSaturate(values.GetLower(), values.GetUpper()).StoreUnsafe(ref first, (nuint)i);
+            StoreChanges(ref first, i, left, old, next, ref firstX, ref lastX);
         }
+    }
 
-        static Vector256<float> Mask(float* table, Vector256<float> squared, bool hard, Vector256<float> edge,
-            Vector256<float> r2, Vector256<float> scale, Vector256<int> end)
+    private static void StoreChanges(ref ushort first, int i, int left, Vector256<float> old,
+        Vector256<float> next, ref int firstX, ref int lastX)
+    {
+        var changes = (uint)Avx.MoveMask(Avx.CompareGreaterThan(next, old));
+        if (changes == 0) return;
+        firstX = Math.Min(firstX, left + i + System.Numerics.BitOperations.TrailingZeroCount(changes));
+        lastX = Math.Max(lastX, left + i + 32 - System.Numerics.BitOperations.LeadingZeroCount(changes));
+        var values = Avx.ConvertToVector256Int32(next);
+        Sse41.PackUnsignedSaturate(values.GetLower(), values.GetUpper()).StoreUnsafe(ref first, (nuint)i);
+    }
+
+    private static Vector256<float> Mask(float* table, Vector256<float> squared, bool hard, Vector256<float> edge,
+        Vector256<float> r2, Vector256<float> scale, Vector256<int> end)
+    {
+        Vector256<float> weight;
+        if (hard)
+            weight = Avx.Max(Vector256<float>.Zero, Avx.Min(Vector256.Create(1f), edge - Avx.Sqrt(squared)));
+        else weight = Lookup(table, squared / r2 * scale, end);
+        return Avx.RoundToNearestInteger(weight * Vector256.Create(65535f));
+    }
+
+    // Pressure changes the projected radius, while partial flow requires a
+    // sum of optical depths. Both use the same swept distance as the scalar path.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    private void SweepDynamic(Span<ushort> row, int left, int y, ref int firstX, ref int lastX,
+        Segment s, int[]? depth, bool endpoint)
+    {
+        var d = s.Delta;
+        var l2 = d.X * d.X + d.Y * d.Y;
+        var length = MathF.Sqrt(l2);
+        var dx = Vector256.Create(d.X);
+        var dy = Vector256.Create(d.Y);
+        var dr = Vector256.Create(s.End - s.Start);
+        var r0 = Vector256.Create(s.Start);
+        var r1 = Vector256.Create(s.End);
+        var v = Vector256.Create(y + .5f - s.A.Y);
+        var lanes = Vector256.Create(.5f, 1.5f, 2.5f, 3.5f, 4.5f, 5.5f, 6.5f, 7.5f);
+        var hard = hardness >= .995f;
+        var zero = Vector256<float>.Zero;
+        var one = Vector256.Create(1f);
+        var full = Vector256.Create(65535f);
+        var scale = Vector256.Create(profile!.Scale);
+        var limit = Vector256.Create(profile.Samples.Length - 1);
+        var flow = (float)Math.Clamp(settings.Flow, 0, 1);
+        var trailing = depth != null && !endpoint && length > 0 && s.End == s.Start;
+        ref var first = ref row[0];
+        fixed (float* weights = profile.Samples)
+        fixed (float* doses = depthProfile)
+        fixed (float* alpha = DepthOpacity.Values)
+        for (int i = 0; i < row.Length; i += 8)
         {
-            Vector256<float> weight;
-            if (hard)
-                weight = Avx.Max(Vector256<float>.Zero, Avx.Min(Vector256.Create(1f), edge - Avx.Sqrt(squared)));
+            var u = Vector256.Create((float)(left + i)) + lanes - Vector256.Create(s.A.X);
+            var squared = u * u + v * v;
+            var dot = u * dx + v * dy;
+            var t = one;
+            if (!endpoint && l2 > 0)
+            {
+                var numerator = r0 * dot + dr * squared;
+                var denominator = r0 * Vector256.Create(l2) + dr * dot;
+                if (!trailing && Avx.MoveMask(Avx.Or(Avx.CompareGreaterThan(numerator, zero),
+                    Avx.CompareLessThanOrEqual(denominator, zero))) == 0) continue;
+                t = Vector256.ConditionalSelect(Avx.CompareGreaterThan(denominator, zero),
+                    Avx.Min(one, Avx.Max(zero, numerator / denominator)), one);
+            }
+            var a = u - t * dx;
+            var b = v - t * dy;
+            var r = r0 + t * dr;
+            var dist = a * a + b * b;
+            var old = Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i)));
+            Vector256<float> next;
+            if (depth == null)
+            {
+                var half = Vector256.Create(.5f);
+                next = Mask(weights, dist, hard, r + half, r * r, scale, limit);
+                var prior = Mask(weights, squared, hard, r0 + half, r0 * r0, scale, limit);
+                var gain = (full - old) * Avx.Max(zero, next - prior) / Avx.Max(one, full - prior);
+                next = Avx.Max(old, Vector256.ConditionalSelect(Avx.CompareGreaterThan(old, prior),
+                    old + Avx.RoundToNearestInteger(gain), next));
+            }
             else
             {
-                var position = Avx.Min(Avx.ConvertToVector256Single(end), squared / r2 * scale);
-                var index = Avx2.Min(end - Vector256.Create(1), Avx.ConvertToVector256Int32WithTruncation(position));
-                var lo = Avx2.GatherVector256(table, index, 4);
-                var hi = Avx2.GatherVector256(table + 1, index, 4);
-                weight = lo + (hi - lo) * (position - Avx.ConvertToVector256Single(index));
+                var peak = OpticalMask(doses, dist, r, hard, scale, limit);
+                var prior = l2 > 0 ? OpticalMask(doses, squared, r0, hard, scale, limit) : zero;
+                var deposit = Avx.Max(zero, peak - prior);
+                if (trailing && Avx.MoveMask(Avx.CompareLessThan(dot, Vector256.Create(l2))) != 0)
+                {
+                    var ux = Vector256.Create(d.X / length);
+                    var uy = Vector256.Create(d.Y / length);
+                    var along = u * ux + v * uy;
+                    var across = v * ux - u * uy;
+                    var weight = hard ? Avx.Min(one, Avx.Max(zero, r1 - Vector256.Abs(across) + Vector256.Create(.5f))) :
+                        Lookup(weights, across * across / (r1 * r1) * scale, limit);
+                    var dose = Vector256.Create(.5f * flow * (1 - flow) * DepthScale) * weight;
+                    var extent = Vector256.Create(profile.Extent * s.End);
+                    var chord = Avx.Min(r1, Avx.Sqrt(Avx.Max(zero, extent * extent - across * across)));
+                    var hi = Avx.Min(chord, Avx.Max(zero, Vector256.Create(length) - along)) / r1;
+                    var lo = Avx.Min(chord, Avx.Max(zero, zero - along)) / r1;
+                    deposit += Avx.RoundToNearestInteger(dose * hi) - Avx.RoundToNearestInteger(dose * lo);
+                }
+                if (Avx.MoveMask(Avx.CompareGreaterThan(deposit, zero)) == 0) continue;
+                ref var cell = ref depth[(y & 63) * 64 + ((left + i) & 63)];
+                var total = Avx2.Min(Vector256.Create(20 * DepthScale),
+                    Vector256.LoadUnsafe(ref cell) + Avx.ConvertToVector256Int32(deposit));
+                total.StoreUnsafe(ref cell);
+                next = Avx.RoundToNearestInteger(Lookup(alpha, Avx.ConvertToVector256Single(total) *
+                    Vector256.Create(DepthOpacity.Scale / (float)DepthScale), Vector256.Create(DepthOpacity.Values.Length - 1)));
             }
-            return Avx.RoundToNearestInteger(weight * Vector256.Create(65535f));
+            StoreChanges(ref first, i, left, old, Avx.Max(old, next), ref firstX, ref lastX);
         }
+    }
+
+    private static Vector256<float> OpticalMask(float* table, Vector256<float> d2, Vector256<float> r, bool hard,
+        Vector256<float> scale, Vector256<int> limit)
+    {
+        var index = hard ? Avx.Max(Vector256<float>.Zero, r - Avx.Sqrt(d2) + Vector256.Create(.5f)) *
+            Avx.ConvertToVector256Single(limit) : d2 / (r * r) * scale;
+        return Avx.RoundToNearestInteger(Lookup(table, index, limit));
+    }
+
+    private static Vector256<float> Lookup(float* table, Vector256<float> value, Vector256<int> end)
+    {
+        var position = Avx.Min(Avx.ConvertToVector256Single(end), value);
+        var index = Avx2.Min(end - Vector256.Create(1), Avx.ConvertToVector256Int32WithTruncation(position));
+        var lo = Avx2.GatherVector256(table, index, 4);
+        var hi = Avx2.GatherVector256(table + 1, index, 4);
+        return lo + (hi - lo) * (position - Avx.ConvertToVector256Single(index));
     }
 }

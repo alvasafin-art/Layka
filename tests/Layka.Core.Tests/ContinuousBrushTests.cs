@@ -83,6 +83,43 @@ public class ContinuousBrushTests
         for (int i = 0; i < a.Length; i++) Assert.InRange(Math.Abs(a[i] - b[i]), 0, 1);
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(.8, .42)]
+    [InlineData(1, .12)]
+    [InlineData(0, .99)]
+    [InlineData(1, 1)]
+    public void Pressure_and_flow_preserve_the_scalar_profile_at_turns_and_tile_edges(double hardness, double flow)
+    {
+        using var source = Pixels.NewColor(431, 321);
+        var brush = BrushSettings.PaintDefaults with { Size = 210, Hardness = hardness, Flow = flow };
+        using var batch = new BrushStroke(source, brush, BrushMode.Paint, SKColors.Black);
+        // A mapped clip spanning the entire image forces per-pixel evaluation
+        // without changing which samples fall inside the clip.
+        using var scalar = new BrushStroke(source, brush, BrushMode.Paint, SKColors.Black)
+        {
+            ToDocument = SKMatrix.CreateScale(2, 2),
+            DocumentClip = SKRectI.Create(862, 642)
+        };
+        using var actual = batch.Working;
+        using var expected = scalar.Working;
+        batch.AddPoint(new(278, 201));
+        scalar.AddPoint(new(278, 201));
+        var path = Enumerable.Range(1, 64).Select(i => new BrushSample(
+            new(278 + 108 * MathF.Sin(.09f * i), 140 + 61 * MathF.Cos(.25f * i)),
+            i < 12 ? 1 : .7f + .3f * MathF.Sin(i * .24f))).ToArray();
+        foreach (var chunk in path.Chunk(11))
+        {
+            batch.AddPoints(chunk);
+            foreach (var sample in chunk) scalar.AddSample(sample);
+            var a = actual.GetPixelSpan();
+            var b = expected.GetPixelSpan();
+            int maximum = 0;
+            for (int i = 3; i < a.Length; i += 4) maximum = Math.Max(maximum, Math.Abs(a[i] - b[i]));
+            Assert.InRange(maximum, 0, 1);
+        }
+    }
+
     [Fact]
     public void Explicit_stamp_mode_preserves_gaps()
     {
