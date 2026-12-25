@@ -47,19 +47,19 @@ public sealed partial class Layer
     public SKBitmap? RenderMask()
     {
         var mask = AlignedRasterMask();
-        if (VectorMask == null || !VectorMaskEnabled || Pixels == null) return mask;
+        if (VectorMask == null || !VectorMaskEnabled || !HasPixels) return mask;
         lock (vectorMaskGate)
         {
             var generation = mask == null ? null : Rendering.Pixels.ImageOf(mask);
-            if (combinedVectorMask is { } cached && cached.Path.Equals(VectorMask) && ReferenceEquals(cached.Mask, mask) && ReferenceEquals(cached.Generation, generation) && cached.Width == Pixels.Width && cached.Height == Pixels.Height) return cached.Result;
-            using var path = VectorMask.Build(Pixels.Width, Pixels.Height);
-            var result = SelectionMask.FromPath(Pixels.Width, Pixels.Height, path);
+            if (combinedVectorMask is { } cached && cached.Path.Equals(VectorMask) && ReferenceEquals(cached.Mask, mask) && ReferenceEquals(cached.Generation, generation) && cached.Width == SourceSize.Width && cached.Height == SourceSize.Height) return cached.Result;
+            using var path = VectorMask.Build(SourceSize.Width, SourceSize.Height);
+            var result = SelectionMask.FromPath(SourceSize.Width, SourceSize.Height, path);
             if (mask != null)
             {
                 using var canvas = new SKCanvas(result); using var paint = new SKPaint { BlendMode = SKBlendMode.DstIn };
                 canvas.DrawBitmap(mask, new SKRect(0, 0, result.Width, result.Height), paint);
             }
-            combinedVectorMask = (VectorMask, mask, generation, Pixels.Width, Pixels.Height, result); return result;
+            combinedVectorMask = (VectorMask, mask, generation, SourceSize.Width, SourceSize.Height, result); return result;
         }
     }
 }

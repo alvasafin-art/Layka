@@ -8,6 +8,8 @@
 - Show short strokes and their cursor together, and reuse native raster pixels when finishing a stroke.
 - Collapse the AI prompt when switching to manual editing while keeping drafts and references available. An open edit can seed an empty fill prompt when you make a selection.
 - Show the AI context frame during local generation setup, with a brief caption. Choose when to show it in Editor settings or preview it from the AI menu.
+- Open and place SVG artwork as editable vector layers. Keep paths, text, masks and supported filters through project saves and SVG export. Recover the original SVG from a top-level imported layer.
+- Choose automatic, vector or pixel previews from the View menu. Choose the RGB profile in New Canvas and the interpolation method in Image Size.
 
 ## [1.2.3] - 2026-12-24
 

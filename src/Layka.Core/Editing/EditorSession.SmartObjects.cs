@@ -27,9 +27,10 @@ public sealed partial class EditorSession
             throw new InvalidOperationException("Group layers in the same folder before converting them to a smart object.");
         Document content;
         Layer instance;
-        if (roots.Count == 1 && roots[0].Pixels is { } pixels)
+        if (roots.Count == 1 && roots[0].HasPixels)
         {
             var original = roots[0];
+            var pixels = original.SourceSize;
             content = new Document(pixels.Width, pixels.Height) { Resolution = document.Resolution, Depth = document.WorkingDepth, Profile = document.Profile };
             var inner = original.Clone(newIds: true);
             inner.Transform = LayerTransform.Identity(pixels.Width, pixels.Height);
@@ -37,7 +38,7 @@ public sealed partial class EditorSession
             inner.BlendIf = new();
             inner.SharedFillStyle = inner.SharedStrokeStyle = inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
             content.Layers.Add(inner); content.SetActive(inner.Id);
-            instance = original.Clone(); instance.Text = null; instance.Shape = null;
+            instance = original.Clone(); instance.SetRasterSource(null);
             instance.SharedTextStyle = null;
             instance.FilterSource = null; instance.SmartFilters = []; instance.FilterPaddingX = instance.FilterPaddingY = 0;
             instance.SmartFilterMask = null;

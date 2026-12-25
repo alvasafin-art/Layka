@@ -137,7 +137,7 @@ public sealed class SmartMockupDraft
     public static bool CanReceive(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
         layer.SmartMockup == null && layer.SceneModel == null && layer.Text == null && layer.Shape == null;
 
-    public static bool CanUseArtwork(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
+    public static bool CanUseArtwork(Layer layer) => layer.HasPixels &&
         !layer.HasWarp && layer.SceneModel == null && layer.LayoutFrame == null && layer.Text?.Path == null && !layer.Clipped;
 
     private static MockupQuad InitialFrame(Document document, Layer receiver, SmartObjectSource? content)

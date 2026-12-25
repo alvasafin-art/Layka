@@ -45,8 +45,12 @@ public sealed partial class EditorSession
         => NewCanvas(width, height, background, depth, artboardName: null);
 
     public static EditorSession NewCanvas(int width, int height, SKColor? background, ColorDepth depth, string? artboardName)
+        => NewCanvas(width, height, background, depth, artboardName, null);
+
+    public static EditorSession NewCanvas(int width, int height, SKColor? background, ColorDepth depth, string? artboardName,
+        ColorManagement.RgbProfile? profile)
     {
-        var document = new Document(width, height) { Depth = depth };
+        var document = new Document(width, height) { Depth = depth, Profile = profile ?? ColorManagement.RgbProfile.Srgb };
         ValidateCanvasDepth(document.Width, document.Height, depth);
         Guid? backgroundLayerId = null;
         if (artboardName != null && background is { Alpha: > 0 } artboardColor)
@@ -56,7 +60,7 @@ public sealed partial class EditorSession
             backgroundLayerId = backgroundLayer.Id;
         }
         var pixels = Pixels.NewLayerColor(document.Width, document.Height, depth, document.Profile);
-        if (artboardName == null && background is { } color) pixels.Erase(color);
+        if (artboardName == null && background is { } color) Pixels.FillWorking(pixels, color);
         var layer = Layer.Raster(artboardName == null && background != null ? "Background" : "Layer 1", pixels);
         document.Layers.Add(layer);
         document.SetActive(layer.Id);
@@ -655,8 +659,8 @@ public sealed partial class EditorSession
     {
         if (!CanUseRegularViewport || IsEditingMask || IsEditingChannel || GpuAcceleration.EditorEnabled || !float.IsFinite(scale) || scale is < .0625f or > 1) return null;
         if (document.WorkingDepth == ColorDepth.Eight && !document.AllLayers().Any(l => l.Visible && l.Effects?.Visible().IsEmpty == false)) return null;
-        foreach (var layer in document.AllLayers().Where(l => l.Visible && l.Pixels != null))
-            if (layer.Pixels!.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(layer.Pixels).Equals(document.Profile) ||
+        foreach (var layer in document.AllLayers().Where(l => l.Visible && l.HasPixels))
+            if (layer.IsVector || layer.Pixels!.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(layer.Pixels).Equals(document.Profile) ||
                 layer.Matrix != SKMatrix.CreateTranslation(layer.Matrix.TransX, layer.Matrix.TransY) || layer.Clipped || layer.Blend != BlendMode.Normal) return null;
         var prepared = DocumentRenderer.CaptureCachedCanvasFrame(document, allowFadedGroups: true)?.HoldWarmSources(scale);
         if (prepared != null) finishingStrokeEffect = null;
@@ -822,7 +826,7 @@ public sealed partial class EditorSession
     /// <summary>The document-space area a layer affects when it changes.</summary>
     public SKRectI AffectedArea(Layer layer)
     {
-        if (layer.Pixels == null) return document.Bounds;
+        if (!layer.HasPixels) return document.Bounds;
         var bounds = PaddedBounds(layer, DamageMargin);
         // A clipping base also changes what its clipped layers show.
         var siblings = document.SiblingsOf(layer.Id);
@@ -830,7 +834,7 @@ public sealed partial class EditorSession
         {
             var index = siblings.IndexOf(layer);
             for (var i = index + 1; i < siblings.Count && siblings[i].Clipped; i++)
-                bounds = siblings[i].Pixels == null ? document.Bounds : Geometry.Union(bounds, Geometry.RoundOut(siblings[i].VisibleBounds));
+                bounds = !siblings[i].HasPixels ? document.Bounds : Geometry.Union(bounds, Geometry.RoundOut(siblings[i].VisibleBounds));
         }
         return bounds;
     }
@@ -860,7 +864,7 @@ public sealed partial class EditorSession
             foreach (var layer in siblings)
             {
                 if (!layer.Clipped) followsMoving = false;
-                if (followsMoving) area = Geometry.Union(area, layer.Pixels == null ? document.Bounds : Geometry.RoundOut(layer.VisibleBounds));
+                if (followsMoving) area = Geometry.Union(area, !layer.HasPixels ? document.Bounds : Geometry.RoundOut(layer.VisibleBounds));
                 followsMoving |= ids.Contains(layer.Id);
                 if (layer.Children.Count > 0) IncludeClipped(layer.Children);
             }

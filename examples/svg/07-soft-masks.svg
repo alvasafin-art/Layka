@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <linearGradient id="fade">
+      <stop stop-color="black" stop-opacity="0"/>
+      <stop offset="1" stop-color="black"/>
+    </linearGradient>
+    <mask id="alpha" mask-type="alpha" maskContentUnits="objectBoundingBox">
+      <rect width="1" height="1" fill="url(#fade)"/>
+      <circle cx=".5" cy=".5" r=".24" opacity=".5"/>
+    </mask>
+    <mask id="light" maskUnits="userSpaceOnUse" x="170" y="32" width="132" height="136">
+      <rect x="170" y="32" width="132" height="136" fill="white"/>
+      <circle cx="236" cy="100" r="45" opacity=".6"/>
+      <circle cx="236" cy="100" r="23" fill="white" opacity=".5"/>
+    </mask>
+  </defs>
+  <g mask="url(#alpha)">
+    <rect x="18" y="34" width="132" height="132" rx="27" fill="#2258dc"/>
+    <path d="M18 100L84 48L150 100L84 152Z" fill="#16cbc0"/>
+  </g>
+  <rect mask="url(#light)" x="170" y="34" width="132" height="132" rx="27" fill="#ef4d62"/>
+</svg>

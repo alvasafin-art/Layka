@@ -329,6 +329,21 @@ public static unsafe partial class ImageFilters
         Pixels.Invalidate(bitmap);
     }
 
+    internal static void BlurSvg(SKBitmap bitmap, float sigma, bool linear)
+    {
+        using var toLinear = linear ? SKColorFilter.CreateSrgbToLinearGamma() : null;
+        using var toSrgb = linear ? SKColorFilter.CreateLinearToSrgbGamma() : null;
+        using var input = linear ? SKImageFilter.CreateColorFilter(toLinear!) : null;
+        using var blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Decal, input);
+        using var output = linear ? SKImageFilter.CreateColorFilter(toSrgb!, blur) : null;
+        using var source = Pixels.Clone(bitmap);
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint { ImageFilter = output ?? blur, BlendMode = SKBlendMode.Src };
+        canvas.DrawBitmap(source, 0, 0, paint);
+        canvas.Flush();
+        Pixels.Invalidate(bitmap);
+    }
+
     /// <summary>
     /// Seeded noise for a document pixel and channel, -1…1: even across the range, or bell-shaped (the mean of three
     /// draws, widened back to the same spread) when <paramref name="gaussian"/>.

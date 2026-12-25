@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Layka.Editing;
+using Layka.Filters;
 using Layka.Model;
 using Layka.Text;
 using SkiaSharp;
@@ -20,7 +21,85 @@ public static partial class SvgImporter
         ReadVectors(SvgSource.Read(source), budget, fitting, scale, rasterizer, basePath);
 
     public static Document? ReadVectors(SvgSource artwork, long budget = long.MaxValue, SKSizeI? fitting = null, double scale = 1,
-        SvgRasterizer? rasterizer = null, string? basePath = null)
+        SvgRasterizer? rasterizer = null, string? basePath = null) =>
+        ReadCore(artwork, budget, fitting, scale, rasterizer, basePath, false, out _);
+
+    private static Document? ReadCore(SvgSource artwork, long budget, SKSizeI? fitting, double scale,
+        SvgRasterizer? rasterizer, string? basePath, bool editableOnly, out bool approximate)
+    {
+        approximate = false;
+        var root = ParseArtwork(artwork, basePath);
+        if (root == null) return null;
+        var box = Values((string?)root.Attribute("viewBox"));
+        if (box.Length is not (0 or 4) || box.Any(n => !float.IsFinite(n)) || box.Length == 4 && !(box[2] > 0 && box[3] > 0)) return null;
+        float Dimension(string name, float fallback) => (string?)root.Attribute(name) is { } size && size.Trim().EndsWith('%')
+            ? fallback * Fraction(size) : Length(root, name, fallback);
+        var widthValue = Dimension("width", box.Length == 4 ? box[2] : 300);
+        var heightValue = Dimension("height", box.Length == 4 ? box[3] : 150);
+        if (!(widthValue > 0 && heightValue > 0) || !DocumentLimits.FitsSurface((long)Math.Ceiling(widthValue), (long)Math.Ceiling(heightValue)))
+            return null;
+        if (fitting is { } fit) scale *= Math.Min(fit.Width / (double)widthValue, fit.Height / (double)heightValue);
+        if (!double.IsFinite(scale) || scale <= 0) throw new InvalidDataException("The fitted SVG exceeds the document size limit.");
+        long Extent(double value) => fitting == null ? (long)Math.Ceiling(value * scale) : Math.Max(1, (long)Math.Round(value * scale));
+        if (!DocumentLimits.FitsSurface(Extent(widthValue), Extent(heightValue)))
+            throw new InvalidDataException("The fitted SVG exceeds the document size limit.");
+        int width = (int)Extent(widthValue), height = (int)Extent(heightValue);
+        budget = Math.Min(budget, DocumentLimits.DocumentPixelBudget) - (long)width * height;
+        if (budget < 0) throw new InvalidDataException("The SVG exceeds the document memory limit.");
+        if (!ViewBoxMatrix(widthValue, heightValue, box, (string?)root.Attribute("preserveAspectRatio"), out var rootViewMatrix, out var rootViewport))
+            return null;
+        // Resolve preserveAspectRatio in the declared viewport, then map the complete
+        // fractional artboard to its integral output surface without a second centering pass.
+        var alignEdges = fitting == null && box.Length == 4 && widthValue >= 1 && heightValue >= 1 &&
+            (widthValue != MathF.Truncate(widthValue) || heightValue != MathF.Truncate(heightValue));
+        var rootMatrix = rootViewMatrix.PostConcat(alignEdges
+            ? SKMatrix.CreateScale(width / widthValue, height / heightValue)
+            : SKMatrix.CreateScale((float)scale, (float)scale));
+        var definitions = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        foreach (var element in root.Descendants())
+            if ((string?)element.Attribute("id") is { Length: > 0 } id)
+                definitions.TryAdd(id, element);
+        var state = new ImportState
+        {
+            Root = root, Artwork = artwork, EditableOnly = editableOnly, Definitions = definitions, Rasterizer = rasterizer, BasePath = basePath,
+            Budget = budget, Width = width, Height = height,
+            RootPixelWidth = (float)(widthValue * scale), RootPixelHeight = (float)(heightValue * scale),
+            RootViewBox = box.Length == 4
+                ? FormattableString.Invariant($"{box[0]} {box[1]} {box[2]} {box[3]}")
+                : FormattableString.Invariant($"0 0 {widthValue} {heightValue}"),
+            RootAspect = box.Length == 4 ? (string?)root.Attribute("preserveAspectRatio") ?? "xMidYMid meet" : "none"
+        };
+        try
+        {
+            var doc = new Document(width, height);
+            if (!ReadElement(root, doc.Layers, new Style(), rootMatrix, 0, rootViewport, state) || doc.Layers.Count == 0)
+                return null;
+            static bool TooDeep(IEnumerable<Layer> layers, int depth) =>
+                depth > ProjectFile.MaxLayerDepth ? layers.Any() : layers.Any(l => l.IsGroup && TooDeep(l.Children, depth + 1));
+            if (TooDeep(doc.Layers, 0) || doc.AllLayers().Take(EditorSession.MaxLayers + 1).Count() > EditorSession.MaxLayers)
+                throw new InvalidDataException("The SVG exceeds the document layer limit.");
+            approximate = state.Approximate;
+            if (editableOnly)
+                foreach (var layer in doc.Layers) layer.ArtworkSource = artwork;
+            doc.SetActive(doc.Layers[^1].Id);
+            var used = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
+            foreach (var layer in doc.AllLayers())
+            {
+                if (layer.Shape != null || layer.Text != null) layer.SvgVector = true;
+                if (layer.CachedPixels is { } pixels) used.Add(pixels);
+            }
+            foreach (var pixels in state.Owned) if (!used.Contains(pixels)) pixels.Dispose();
+            state.Owned.Clear();
+            return doc;
+        }
+        finally
+        {
+            foreach (var pixels in state.Owned) pixels.Dispose();
+            state.Owned.Clear();
+        }
+    }
+
+    private static XElement? ParseArtwork(SvgSource artwork, string? basePath)
     {
         using var source = artwork.OpenRead();
         XDocument parsed;
@@ -43,103 +122,104 @@ public static partial class SvgImporter
             if (!ResolveStyles(root, artwork) || !ExpandInstances(root, basePath)) return null;
         }
         catch (Exception error) when (error is not OutOfMemoryException and not InvalidDataException) { return null; }
-        var box = Values((string?)root.Attribute("viewBox"));
-        if (box.Length is not (0 or 4) || box.Any(n => !float.IsFinite(n)) || box.Length == 4 && !(box[2] > 0 && box[3] > 0)) return null;
-        float Dimension(string name, float fallback) => (string?)root.Attribute(name) is { } size && size.Trim().EndsWith('%')
-            ? fallback * Fraction(size) : Length(root, name, fallback);
-        var widthValue = Dimension("width", box.Length == 4 ? box[2] : 300);
-        var heightValue = Dimension("height", box.Length == 4 ? box[3] : 150);
-        if (!(widthValue > 0 && heightValue > 0) || !DocumentLimits.FitsSurface((long)Math.Ceiling(widthValue), (long)Math.Ceiling(heightValue)))
-            return null;
-        if (fitting is { } fit) scale *= Math.Min(fit.Width / (double)widthValue, fit.Height / (double)heightValue);
-        if (!double.IsFinite(scale) || scale <= 0) throw new InvalidDataException("The fitted SVG exceeds the document size limit.");
-        long Extent(double value) => fitting == null ? (long)Math.Ceiling(value * scale) : Math.Max(1, (long)Math.Round(value * scale));
-        if (!DocumentLimits.FitsSurface(Extent(widthValue), Extent(heightValue)))
-            throw new InvalidDataException("The fitted SVG exceeds the document size limit.");
-        int width = (int)Extent(widthValue), height = (int)Extent(heightValue);
-        budget = Math.Min(budget, DocumentLimits.DocumentPixelBudget) - (long)width * height;
-        if (budget < 0) throw new InvalidDataException("The SVG exceeds the document memory limit.");
-        if (!ViewBoxMatrix(widthValue, heightValue, box, (string?)root.Attribute("preserveAspectRatio"), out var rootViewMatrix, out var rootViewport))
-            return null;
-        var rootMatrix = rootViewMatrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale));
-        var definitions = new Dictionary<string, XElement>(StringComparer.Ordinal);
-        foreach (var element in root.Descendants())
-            if ((string?)element.Attribute("id") is { Length: > 0 } id)
-                definitions.TryAdd(id, element);
-        var state = new ImportState
-        {
-            Root = root, Artwork = artwork, Definitions = definitions, Rasterizer = rasterizer, BasePath = basePath,
-            Budget = budget, Width = width, Height = height,
-            RootPixelWidth = (float)(widthValue * scale), RootPixelHeight = (float)(heightValue * scale),
-            RootViewBox = box.Length == 4
-                ? FormattableString.Invariant($"{box[0]} {box[1]} {box[2]} {box[3]}")
-                : FormattableString.Invariant($"0 0 {widthValue} {heightValue}"),
-            RootAspect = box.Length == 4 ? (string?)root.Attribute("preserveAspectRatio") ?? "xMidYMid meet" : "none"
-        };
-        try
-        {
-            var doc = new Document(width, height);
-            if (!ReadElement(root, doc.Layers, new Style(), rootMatrix, 0, rootViewport, state) || doc.Layers.Count == 0)
-                return null;
-            doc.SetActive(doc.Layers[^1].Id);
-            var used = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
-            foreach (var layer in doc.AllLayers()) if (layer.Pixels is { } pixels) used.Add(pixels);
-            foreach (var pixels in state.Owned) if (!used.Contains(pixels)) pixels.Dispose();
-            state.Owned.Clear();
-            return doc;
-        }
-        finally
-        {
-            foreach (var pixels in state.Owned) pixels.Dispose();
-            state.Owned.Clear();
-        }
+        return root;
     }
 
     private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent, int level,
         Viewport viewport, ImportState state)
     {
         if (element.Name.Namespace != SvgNamespace) return true;
-        if (level > 64 || ++state.Count > EditorSession.MaxLayers) return false;
-        var clipRaw = Attr(element, "clip-path", "").Trim();
-        if (clipRaw.Length > 0 && !clipRaw.Equals("none", StringComparison.OrdinalIgnoreCase) &&
-            TryLocalReference(clipRaw, out var clipId) && state.Definitions.TryGetValue(clipId, out var clipDefinition) &&
-            clipDefinition.Name == SvgNamespace + "clipPath")
+        if (level > ProjectFile.MaxLayerDepth || ++state.Count > EditorSession.MaxLayers) return false;
+        XElement? Reference(string attribute, string type)
         {
-            var temp = new List<Layer>();
-            if (!ReadElementCore(element, temp, inherited, parent, level, viewport, state)) return false;
-            if (temp.Count == 0) return true;
-            var style = ReadStyle(element, inherited);
-            var isRoot = element == state.Root;
-            if (!TryTransform((string?)element.Attribute("transform"), out var local) && !isRoot)
-            {
-                RasterOrSkip(element, layers, inherited, parent, viewport, state);
-                return true;
-            }
-            if (isRoot) local = SKMatrix.Identity;
-            var matrix = SKMatrix.Concat(parent, local);
-            SKRect? bbox = null;
-            if (Attr(clipDefinition, "clipPathUnits", "userSpaceOnUse").Trim().Equals("objectBoundingBox", StringComparison.OrdinalIgnoreCase))
-            {
-                bbox = LocalClipBounds(element, style, viewport, state);
-                if (bbox == null)
-                {
-                    RasterOrSkip(element, layers, inherited, parent, viewport, state);
-                    return true;
-                }
-            }
-            if (!ApplyClip(clipDefinition, matrix, bbox, style, viewport, state, temp))
-            {
-                RasterOrSkip(element, layers, inherited, parent, viewport, state);
-                return true;
-            }
-            layers.AddRange(temp);
-            return true;
+            if (TryLocalReference(Attr(element, attribute, "").Trim(), out var id) &&
+                state.Definitions.TryGetValue(id, out var definition) && definition.Name == SvgNamespace + type)
+                return definition;
+            return null;
         }
-        return ReadElementCore(element, layers, inherited, parent, level, viewport, state);
+        var clip = Reference("clip-path", "clipPath");
+        var mask = Reference("mask", "mask");
+        var filter = Reference("filter", "filter");
+        if (clip == null && mask == null && filter == null)
+            return ReadElementCore(element, layers, inherited, parent, level, viewport, state);
+
+        if (!TryTransform((string?)element.Attribute("transform"), out var local))
+            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        var matrix = SKMatrix.Concat(parent, local);
+        var style = ReadStyle(element, inherited);
+        var blur = GaussianBlur(filter, matrix);
+        var needsGraph = filter != null && blur == null &&
+            (PlanFilter(element, style, matrix, state, out _) == FilterPlan.Raster ||
+             element.Descendants().Count(e => e.Name.LocalName is "rect" or "circle" or "ellipse" or "path" or "line" or
+                 "polygon" or "polyline" or "text" or "image") > 1);
+        var box = mask != null || needsGraph || clip != null && Attr(clip, "clipPathUnits", "") == "objectBoundingBox"
+            ? LocalClipBounds(element, style, viewport, state) : null;
+        var graph = needsGraph ? ReadFilter(filter!, matrix, box, viewport) : null;
+        var temp = new List<Layer>();
+        if (!ReadElementCore(element, temp, inherited, parent, level, viewport, state, blur != null || graph != null)) return false;
+        if (temp.Count == 0) return true;
+
+        // Layer styles render on individual layers. A design tool often wraps the
+        // filtered shape in one or more otherwise empty groups.
+        if (temp is [{ IsGroup: true, Effects.Shadow: not null } wrapper])
+        {
+            var leaf = wrapper;
+            while (leaf.IsGroup && leaf.Children is [{ Opacity: 1, Effects: null } only]) leaf = only;
+            if (!leaf.IsGroup)
+            {
+                leaf.Effects = wrapper.Effects;
+                wrapper.Effects = null;
+            }
+            else
+            {
+                wrapper.Effects = null;
+                state.Approximate = true;
+            }
+        }
+        if (blur != null || graph != null)
+        {
+            // Isolate the adjustment so it never samples earlier siblings or blurs the background.
+            if ((state.Count += 2) > EditorSession.MaxLayers) return false;
+            var group = Layer.Group(Attr(element, "data-name", Attr(element, "id", element.Name.LocalName)));
+            group.Blend = ReadBlend(element, false);
+            group.Opacity = Fraction(Attr(element, "opacity", "1"));
+            group.Visible = temp.Any(IsVisibleLayer);
+            group.Children.AddRange(temp);
+            if (blur != null) group.Children.Add(Layer.ForAdjustment(blur));
+            if (graph != null)
+            {
+                var origin = SvgFilter.Origin(group);
+                group.SvgFilter = graph with { X = graph.X - origin.X, Y = graph.Y - origin.Y };
+            }
+            temp = [group];
+        }
+        var clipped = clip == null || ApplyClip(clip, matrix, box, style, viewport, state, temp);
+        var masked = mask == null || ApplyMask(mask, matrix, box, viewport, state, temp, level, NeedsCompositeMask(temp));
+        if (!masked || !clipped)
+        {
+            if (!state.EditableOnly) return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+            state.Approximate = true;
+        }
+        layers.AddRange(temp);
+        return true;
+    }
+
+    private static GaussianBlurAdjustment? GaussianBlur(XElement? filter, SKMatrix matrix)
+    {
+        if (filter == null || Attr(filter, "primitiveUnits", "") == "objectBoundingBox" ||
+            filter.Elements().Take(2).ToArray() is not [var primitive] || primitive.Name != SvgNamespace + "feGaussianBlur" ||
+            Attr(primitive, "in", "SourceGraphic") != "SourceGraphic") return null;
+        var values = Values((string?)primitive.Attribute("stdDeviation"));
+        if (values.Length is < 1 or > 2 || values.Any(v => !float.IsFinite(v) || v < 0)) return null;
+        var sx = new SKPoint(matrix.ScaleX, matrix.SkewY).Length * values[0];
+        var sy = new SKPoint(matrix.SkewX, matrix.ScaleY).Length * values[^1];
+        if (!float.IsFinite(sy) || Math.Abs(sx - sy) > .001f || !float.IsFinite(sx) || sx > GaussianBlurAdjustment.MaxRadius) return null;
+        var space = primitive.AncestorsAndSelf().Attributes("color-interpolation-filters").FirstOrDefault()?.Value;
+        return new GaussianBlurAdjustment { Radius = sx, SvgLinearRgb = space != "sRGB" };
     }
 
     private static bool ReadElementCore(XElement element, List<Layer> layers, Style inherited, SKMatrix parent, int level,
-        Viewport viewport, ImportState state)
+        Viewport viewport, ImportState state, bool isolatedFilter = false)
     {
         var kind = element.Name.LocalName;
         if (kind is "title" or "desc" or "metadata" or "defs" or "symbol" or "linearGradient" or "radialGradient" or
@@ -148,9 +228,8 @@ public static partial class SvgImporter
             "color-profile") return true;
         if (Attr(element, "display", "").Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) return true;
         var isRoot = kind == "svg" && level == 0;
-        if (!TryTransform((string?)element.Attribute("transform"), out var local) && !isRoot)
+        if (!TryTransform((string?)element.Attribute("transform"), out var local))
             return RasterOrSkip(element, layers, inherited, parent, viewport, state);
-        if (isRoot) local = SKMatrix.Identity;
         var matrix = SKMatrix.Concat(parent, local);
         var style = ReadStyle(element, inherited);
         var opacity = Fraction(Attr(element, "opacity", "1"));
@@ -160,14 +239,17 @@ public static partial class SvgImporter
         var name = (string?)element.Attribute("data-name") ?? (string?)element.Attribute("id") ?? kind;
         var isContainer = kind is "g" or "a" or "switch" || kind == "svg";
         var blend = ReadBlend(element, isContainer);
-        var filterPlan = PlanFilter(element, style, matrix, state, out var effects);
-        if (filterPlan == FilterPlan.Raster)
-            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
-        var maskRaw = Attr(element, "mask", "").Trim();
-        if (maskRaw.Length > 0 && !maskRaw.Equals("none", StringComparison.OrdinalIgnoreCase) &&
-            TryLocalReference(maskRaw, out var maskId) && state.Definitions.TryGetValue(maskId, out var maskDefinition) &&
-            maskDefinition.Name == SvgNamespace + "mask")
-            return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+        LayerEffects? effects = null;
+        if (isolatedFilter)
+        {
+            blend = isContainer ? BlendMode.PassThrough : BlendMode.Normal;
+            opacity = 1;
+        }
+        else if (PlanFilter(element, style, matrix, state, out effects) == FilterPlan.Raster)
+        {
+            if (!state.EditableOnly) return RasterOrSkip(element, layers, inherited, parent, viewport, state);
+            state.Approximate = true;
+        }
 
         if (isRoot)
         {
@@ -179,7 +261,7 @@ public static partial class SvgImporter
             {
                 var rootGroup = Layer.Group(name == "svg" ? "SVG" : name);
                 rootGroup.Opacity = opacity;
-                rootGroup.Blend = ReadBlend(element, true);
+                rootGroup.Blend = blend;
                 rootGroup.Effects = effects;
                 rootGroup.Children.AddRange(children);
                 rootGroup.Visible = children.Any(IsVisibleLayer);
@@ -248,7 +330,34 @@ public static partial class SvgImporter
             using var path = Shape(element, viewport, style.EmSize);
             if (path == null) return RasterOrSkip(element, layers, inherited, parent, viewport, state);
             if (path.IsEmpty) return true;
-            if (TryAddShape(path, style, matrix, opacity, name, visible, blend, effects, state, layers)) return true;
+            if (TryLocalReference(style.Fill, out var id) && state.Definitions.TryGetValue(id, out var pattern) &&
+                pattern.Name == SvgNamespace + "pattern" &&
+                TryPattern(pattern, path, style, matrix, opacity, name, visible, blend, effects, state, viewport, layers)) return true;
+            bool HasMarker(string value) => TryLocalReference(value.Trim(), out var markerId) &&
+                state.Definitions.TryGetValue(markerId, out var definition) && definition.Name == SvgNamespace + "marker";
+            if (HasMarker(style.MarkerStart) || HasMarker(style.MarkerMid) || HasMarker(style.MarkerEnd))
+            {
+                var group = Layer.Group(name);
+                if (TryAddShape(path, style, matrix, 1, kind, true, BlendMode.Normal, null, state, viewport, group.Children))
+                {
+                    group.Visible = visible;
+                    group.Opacity = opacity;
+                    group.Blend = blend;
+                    group.Effects = effects;
+                    if (!AddMarkers(path, style, matrix, level, viewport, state, group.Children)) state.Approximate = true;
+                    if (group.Children.Count > 0) layers.Add(group);
+                    return true;
+                }
+            }
+            else if (TryAddShape(path, style, matrix, opacity, name, visible, blend, effects, state, viewport, layers, (string?)element.Attribute("data-layka-frame"))) return true;
+            if (state.EditableOnly)
+            {
+                state.Approximate = true;
+                // Keep the outline selectable even if the paint server is unsupported.
+                var simple = new Style { Fill = style.Fill == "none" ? "none" : style.Color,
+                    Stroke = style.Stroke == "none" ? "none" : style.Color, FillRule = style.FillRule };
+                if (TryAddShape(path, simple, matrix, opacity, name, visible, blend, effects, state, viewport, layers)) return true;
+            }
             return RasterOrSkip(element, layers, inherited, parent, viewport, state);
         }
         if (kind is "text" or "tspan")
@@ -258,49 +367,62 @@ public static partial class SvgImporter
         }
         if (kind == "image")
         {
-            if (ReadEmbeddedImage(element, style, matrix, opacity, name, visible, blend, effects, state, viewport, layers)) return true;
+            if (ReadEmbeddedImage(element, style, matrix, opacity, name, visible, blend, effects, state, viewport, level, layers)) return true;
             return RasterOrSkip(element, layers, inherited, parent, viewport, state);
         }
-        if (kind == "foreignObject" || element.HasElements)
+        if (kind is "foreignObject" or "use" || element.HasElements)
             return RasterOrSkip(element, layers, inherited, parent, viewport, state);
         return true;
     }
 
     private static bool TryAddShape(SKPath path, Style style, SKMatrix matrix, float opacity, string name, bool visible,
-        BlendMode blend, LayerEffects? effects, ImportState state, List<Layer> layers)
+        BlendMode blend, LayerEffects? effects, ImportState state, Viewport viewport, List<Layer> layers, string? localFrame = null)
     {
         var ink = path.TightBounds;
-        if (ink.IsEmpty) return true;
-        var fillStatus = Paint(style.Fill, style.FillOpacity, state.Definitions, ink, style.Color, out var fill, out var fillGradient);
-        var strokeStatus = Paint(style.Stroke, style.StrokeOpacity, state.Definitions, ink, style.Color, out var stroke, out var strokeGradient);
+        // A horizontal or vertical path has zero area but still paints its stroke.
+        if (ink.IsEmpty) style = style with { Fill = "none" };
+        var fillStatus = Paint(style.Fill, style.FillOpacity, state.Definitions, ink, viewport, style.Color, out var fill, out var fillGradient);
+        var strokeStatus = Paint(style.Stroke, style.StrokeOpacity, state.Definitions, ink, viewport, style.Color, out var stroke, out var strokeGradient);
         if (fillStatus != PaintStatus.Ok || strokeStatus != PaintStatus.Ok) return false;
         if (style.FillRule is not ("nonzero" or "evenodd") || style.StrokeCap is not ("butt" or "round" or "square") ||
             style.StrokeJoin is not ("miter" or "round" or "bevel")) return false;
         if (fill == null && stroke == null) return true;
-        var strokeWidth = stroke == null ? 0 : Length(style.StrokeWidth, style.EmSize);
+        var strokeWidth = stroke == null ? 0 : viewport.StrokeLength(style.StrokeWidth, style.EmSize);
+        if (strokeWidth == 0 && fill == null) return true;
         if (!float.IsFinite(strokeWidth) || strokeWidth < 0 || strokeWidth > 5000) return false;
         var zoom = Math.Max(MathF.Sqrt(matrix.ScaleX * matrix.ScaleX + matrix.SkewY * matrix.SkewY),
             MathF.Sqrt(matrix.ScaleY * matrix.ScaleY + matrix.SkewX * matrix.SkewX));
         if (!float.IsFinite(zoom) || zoom <= 0 || zoom > DocumentLimits.MaxSide) return false;
         var nonScaling = style.VectorEffect.Trim().Equals("non-scaling-stroke", StringComparison.OrdinalIgnoreCase);
+        // Accept a local editing grid only if it still contains the actual path. Ignore
+        // stale or out-of-budget hints, including when edited by another SVG producer.
+        SKSizeI? frame = null;
+        if (!nonScaling && localFrame is { Length: <= 16 } && localFrame.Split(' ') is [var sw, var sh] &&
+            int.TryParse(sw, NumberStyles.None, CultureInfo.InvariantCulture, out int fw) &&
+            int.TryParse(sh, NumberStyles.None, CultureInfo.InvariantCulture, out int fh) &&
+            DocumentLimits.FitsSurface(fw, fh) && (long)fw * fh <= state.Budget &&
+            ink.Left >= 0 && ink.Top >= 0 && ink.Right <= fw && ink.Bottom <= fh)
+        {
+            frame = new(fw, fh);
+            zoom = 1;
+        }
         var layerStrokeWidth = nonScaling ? strokeWidth : strokeWidth * zoom;
         if (!float.IsFinite(layerStrokeWidth) || layerStrokeWidth > 5000) return false;
         var bounds = ink;
-        // Keep the one user-unit paint margin the original live-shape cache always carried; it
-        // absorbs antialiasing and fractional coordinates without cropping the stroke.
+        // Reserve room for stroke ink and antialiasing in the editable frame.
         var margin = stroke == null ? 1 : nonScaling ? strokeWidth / (2 * zoom) + 1 / zoom : strokeWidth / 2 + 1;
         bounds.Inflate(margin, margin);
         if (!float.IsFinite(bounds.Left) || !float.IsFinite(bounds.Top) || !float.IsFinite(bounds.Right) || !float.IsFinite(bounds.Bottom) ||
             !DocumentLimits.FitsSurface((long)Math.Ceiling(bounds.Width + 1), (long)Math.Ceiling(bounds.Height + 1))) return false;
-        var rect = new SKRectI((int)MathF.Floor(bounds.Left), (int)MathF.Floor(bounds.Top),
-            (int)MathF.Ceiling(bounds.Right), (int)MathF.Ceiling(bounds.Bottom));
-        if (rect.Width <= 0 || rect.Height <= 0) return true;
-        // Draw the live cache at placement resolution. A 24-unit icon on a large canvas must not
-        // magnify a 24-pixel preview. The path and gradient coordinates are normalized to the box.
-        var w = Math.Max(1, (long)Math.Round(rect.Width * (double)zoom));
-        var h = Math.Max(1, (long)Math.Round(rect.Height * (double)zoom));
+        // Round the frame outwards without stretching the geometry to fit it. A single
+        // unit scale keeps strokes and dash intervals isotropic at fractional viewBox scales.
+        float left = MathF.Floor(bounds.Left), top = MathF.Floor(bounds.Top);
+        var w = frame?.Width ?? Math.Max(1, (long)Math.Ceiling((MathF.Ceiling(bounds.Right) - left) * (double)zoom));
+        var h = frame?.Height ?? Math.Max(1, (long)Math.Ceiling((MathF.Ceiling(bounds.Bottom) - top) * (double)zoom));
         if (!DocumentLimits.FitsSurface(w, h) || w * h > state.Budget) throw new InvalidDataException("The SVG exceeds the document memory limit.");
-        var geometry = VectorPath.FromOutline(path, rect, fill != null, style.FillRule == "evenodd");
+        var rect = frame.HasValue ? SKRect.Create(w, h) : SKRect.Create(left, top, w / zoom, h / zoom);
+        if (!FiniteRect(rect)) return false;
+        var geometry = VectorPath.FromOutline(path, rect, false, style.FillRule == "evenodd");
         if (geometry == null || geometry.Nodes.Length > DocumentLimits.MaxVectorNodesPerPath) return false;
         if ((long)state.Nodes + geometry.Nodes.Length > DocumentLimits.MaxVectorNodesPerDocument)
             throw new InvalidDataException("The SVG exceeds the document memory limit.");
@@ -310,18 +432,19 @@ public static partial class SvgImporter
         {
             var dashScale = nonScaling ? 1 : zoom;
             var intervals = style.Dash.Split([',', ' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
-                .Select(item => (double)Length(item, style.EmSize) * dashScale).ToArray();
+                .Select(item => (double)viewport.StrokeLength(item, style.EmSize) * dashScale).ToArray();
             if (intervals.Any(value => !double.IsFinite(value) || value < 0)) return false;
             if (intervals.Length == 0) return true;
             if (intervals.Length % 2 != 0) intervals = [.. intervals, .. intervals];
-            dash = new StrokeDash(intervals, Length(style.DashOffset, style.EmSize) * dashScale).Normalized();
+            dash = new StrokeDash(intervals, viewport.StrokeLength(style.DashOffset, style.EmSize) * dashScale).Normalized();
             if (dash == null) return false;
         }
         var miter = Length(style.Miter, style.EmSize);
         if (!float.IsFinite(miter) || miter < 1) return false;
         var shape = new ShapeStyle(ShapeKind.Path, fill ?? 0, 0)
         {
-            Path = geometry, Dash = dash, FillEnabled = fill != null, Stroke = stroke, StrokeEnabled = strokeWidth > 0,
+            Path = geometry, Dash = dash, FillOpenContours = fill != null && geometry.Closed && !geometry.IsFullyClosed,
+            FillEnabled = fill != null, Stroke = stroke, StrokeEnabled = strokeWidth > 0,
             StrokeWidth = layerStrokeWidth, RoundCaps = style.StrokeCap == "round",
             StrokeOptions = strokeWidth > 0 && (style.StrokeJoin != "miter" || style.StrokeCap == "square" || miter != 4)
                 ? new VectorStroke
@@ -332,18 +455,14 @@ public static partial class SvgImporter
                 } : null,
             FillGradient = fillGradient?.Invoke(rect), StrokeGradient = strokeGradient?.Invoke(rect)
         };
-        var pixels = EditorSession.RenderShape(shape, (int)w, (int)h);
-        state.Owned.Add(pixels);
-        state.Budget -= w * h;
-        var layer = Layer.Raster(name, pixels);
-        layer.Shape = shape;
+        var layer = Layer.Artwork(name, new((int)w, (int)h), shape: shape);
         layer.Opacity = opacity;
         layer.Visible = visible;
         layer.Blend = blend;
         layer.Effects = effects;
-        var placement = SKMatrix.CreateScale((float)rect.Width / w, (float)rect.Height / h)
+        var placement = SKMatrix.CreateScale(1 / zoom, 1 / zoom)
             .PostConcat(SKMatrix.CreateTranslation(rect.Left, rect.Top)).PostConcat(matrix);
-        layer.Transform = LayerTransform.FromMatrix(placement, (int)w, (int)h);
+        layer.Transform = LayerTransform.FromVectorMatrix(placement, (int)w, (int)h);
         layers.Add(layer);
         return true;
     }
@@ -358,8 +477,9 @@ public static partial class SvgImporter
         if (!TryLocalReference(filter, out var id) || !state.Definitions.TryGetValue(id, out var definition) ||
             definition.Name != SvgNamespace + "filter") return FilterPlan.None; // an unresolved filter reference is ignored by SVG
         var primitives = definition.Elements().ToArray();
-        if (primitives.Length != 1 || primitives[0].Name != SvgNamespace + "feDropShadow") return FilterPlan.Raster;
-        var shadow = primitives[0];
+        var shadow = primitives.Length == 1 && primitives[0].Name == SvgNamespace + "feDropShadow"
+            ? primitives[0] : DesignShadow(primitives);
+        if (shadow == null) return FilterPlan.Raster;
         var zoom = Math.Max(MathF.Sqrt(matrix.ScaleX * matrix.ScaleX + matrix.SkewY * matrix.SkewY),
             MathF.Sqrt(matrix.ScaleY * matrix.ScaleY + matrix.SkewX * matrix.SkewX));
         if (!float.IsFinite(zoom) || zoom <= 0) zoom = 1;
@@ -384,8 +504,30 @@ public static partial class SvgImporter
         return FilterPlan.Native;
     }
 
+    // Figma's single drop shadow: harden SourceAlpha, offset and blur it, subtract
+    // the interior, tint the alpha and composite the source graphic over the result.
+    private static XElement? DesignShadow(XElement[] steps)
+    {
+        if (steps is not [var flood, var hard, var offset, var blur, var cut, var tint, var over, var source] ||
+            !steps.Select(e => e.Name.LocalName).SequenceEqual(["feFlood", "feColorMatrix", "feOffset", "feGaussianBlur",
+                "feComposite", "feColorMatrix", "feBlend", "feBlend"]) ||
+            Fraction(Attr(flood, "flood-opacity", "1")) != 0 || Attr(hard, "in", "") != "SourceAlpha" ||
+            Attr(cut, "operator", "") != "out" || Attr(cut, "in2", "") != Attr(hard, "result", "hardAlpha") ||
+            Attr(over, "mode", "normal") != "normal" || Attr(source, "mode", "normal") != "normal" ||
+            Attr(source, "in", "") != "SourceGraphic") return null;
+        var values = Values((string?)tint.Attribute("values"));
+        if (values.Length != 20 || values.Any(v => !float.IsFinite(v)) ||
+            values.Where((_, i) => i is not (4 or 9 or 14 or 18)).Any(v => v != 0)) return null;
+        int Channel(int index) => (int)Math.Round(Math.Clamp(values[index], 0, 1) * 255);
+        return new XElement(SvgNamespace + "feDropShadow",
+            new XAttribute("dx", Attr(offset, "dx", "0")), new XAttribute("dy", Attr(offset, "dy", "0")),
+            new XAttribute("stdDeviation", Attr(blur, "stdDeviation", "0")),
+            new XAttribute("flood-color", $"#{Channel(4):x2}{Channel(9):x2}{Channel(14):x2}"),
+            new XAttribute("flood-opacity", values[18]));
+    }
+
     private static bool ReadEmbeddedImage(XElement element, Style style, SKMatrix matrix, float opacity, string name, bool visible,
-        BlendMode blend, LayerEffects? effects, ImportState state, Viewport viewport, List<Layer> layers)
+        BlendMode blend, LayerEffects? effects, ImportState state, Viewport viewport, int level, List<Layer> layers)
     {
         var reference = (string?)element.Attribute("href") ??
             (string?)element.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink"));
@@ -393,8 +535,18 @@ public static partial class SvgImporter
         byte[] bytes;
         if (reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
-            if (reference.StartsWith("#", StringComparison.Ordinal) || reference.StartsWith("data:image/svg", StringComparison.OrdinalIgnoreCase)) return false;
             var split = reference.IndexOf(',');
+            if (split > 0 && reference.StartsWith("data:image/svg+xml", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    bytes = reference[..split].EndsWith(";base64", StringComparison.OrdinalIgnoreCase)
+                        ? Convert.FromBase64String(reference[(split + 1)..])
+                        : System.Text.Encoding.UTF8.GetBytes(Uri.UnescapeDataString(reference[(split + 1)..]));
+                }
+                catch (FormatException) { return false; }
+                return EmbeddedSvg(bytes, element, matrix, opacity, name, visible, blend, effects, state, viewport, level, layers);
+            }
             if (split < 0 || !reference[..split].EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) return false;
             try { bytes = Convert.FromBase64String(reference[(split + 1)..]); }
             catch (FormatException) { return false; }
@@ -455,6 +607,41 @@ public static partial class SvgImporter
         layer.Effects = effects;
         layer.Transform = LayerTransform.FromMatrix(SKMatrix.Concat(matrix, new SKMatrix(sx, 0, x, 0, sy, y, 0, 0, 1)), info.Width, info.Height);
         layers.Add(layer);
+        return true;
+    }
+
+    // An SVG data URL is a separate document. Keep its CSS, ids and resource scope private,
+    // but charge nested artwork against the same limits as its parent.
+    private static bool EmbeddedSvg(byte[] bytes, XElement image, SKMatrix matrix, float opacity, string name,
+        bool visible, BlendMode blend, LayerEffects? effects, ImportState state, Viewport viewport, int level, List<Layer> layers)
+    {
+        if (level >= ProjectFile.MaxLayerDepth || (state.EmbeddedBytes -= bytes.Length) < 0) return false;
+        using var stream = new MemoryStream(bytes, writable: false);
+        var source = SvgSource.Read(stream);
+        if (ParseArtwork(source, null) is not { } nested) return false;
+        foreach (var key in new[] { "x", "y", "width", "height", "preserveAspectRatio" })
+            if (image.Attribute(key) is { } value) nested.SetAttributeValue(key, value.Value);
+        var definitions = nested.Descendants().Where(e => e.Attribute("id") != null)
+            .DistinctBy(e => (string)e.Attribute("id")!).ToDictionary(e => (string)e.Attribute("id")!);
+        var child = new ImportState
+        {
+            Root = nested, Artwork = source, Definitions = definitions, BasePath = null, Rasterizer = null,
+            EditableOnly = state.EditableOnly, Budget = state.Budget, Count = state.Count, Nodes = state.Nodes,
+            EmbeddedBytes = state.EmbeddedBytes, Owned = state.Owned
+        };
+        var group = Layer.Group(name);
+        var ok = ReadElement(nested, group.Children, new Style(), matrix, level + 1, viewport, child);
+        state.Budget = child.Budget;
+        state.Count = child.Count;
+        state.Nodes = child.Nodes;
+        state.EmbeddedBytes = child.EmbeddedBytes;
+        state.Approximate |= child.Approximate;
+        if (!ok || group.Children.Count == 0) return false;
+        group.Opacity = opacity;
+        group.Blend = blend;
+        group.Visible = visible;
+        group.Effects = effects;
+        layers.Add(group);
         return true;
     }
 
@@ -584,8 +771,11 @@ public static partial class SvgImporter
         return result.IsEmpty ? null : result;
     }
 
+    private static bool NeedsCompositeMask(List<Layer> layers) =>
+        Document.Flatten(layers).Any(l => l.HasSvgAppearance || l.Adjustment != null || l.Effects != null);
+
     private static bool ApplyClip(XElement definition, SKMatrix targetMatrix, SKRect? boundingBox, Style targetStyle,
-        Viewport viewport, ImportState state, IEnumerable<Layer> content)
+        Viewport viewport, ImportState state, List<Layer> content)
     {
         var units = Attr(definition, "clipPathUnits", "userSpaceOnUse").Trim();
         var unitsMatrix = SKMatrix.Identity;
@@ -596,7 +786,9 @@ public static partial class SvgImporter
         }
         else if (!units.Equals("userSpaceOnUse", StringComparison.OrdinalIgnoreCase)) return false;
         if (!TryTransform((string?)definition.Attribute("transform"), out var clipTransform)) return false;
-        var baseMatrix = SKMatrix.Concat(targetMatrix, SKMatrix.Concat(unitsMatrix, clipTransform));
+        var localClip = content is [{ IsVector: true } single] && single.Matrix == targetMatrix && !NeedsCompositeMask(content);
+        var baseMatrix = SKMatrix.Concat(localClip ? SKMatrix.Identity : targetMatrix, SKMatrix.Concat(unitsMatrix, clipTransform));
+        if (boundingBox != null && units == "objectBoundingBox") viewport = new(1, 1);
         using var outline = new SKPath();
         var hasPath = false;
         bool Add(XElement child, SKMatrix parentTransform, int depth)
@@ -624,23 +816,52 @@ public static partial class SvgImporter
         foreach (var child in definition.Elements())
             if (!Add(child, baseMatrix, 0)) return false;
         if (!hasPath || outline.IsEmpty) return false;
-        return ApplyOutlineMask(outline, content, state);
+        if (!NeedsCompositeMask(content)) return ApplyOutlineMask(outline, content, state, localClip);
+
+        // A filter may move pixels from outside the clip into it. Clipping its input
+        // would lose that information. Keep the path on the isolated result instead.
+        Layer group;
+        if (content is [{ IsGroup: true, SvgClip: null } existing]) group = existing;
+        else
+        {
+            if (++state.Count > EditorSession.MaxLayers) return false;
+            group = Layer.Group(content[0].Name);
+            group.Visible = content.Any(IsVisibleLayer);
+            if (content.Count == 1)
+            {
+                group.Blend = content[0].Blend;
+                content[0].Blend = BlendMode.Normal;
+            }
+            group.Children.AddRange(content);
+            content.Clear();
+            content.Add(group);
+        }
+        if (group.Blend == BlendMode.PassThrough) group.Blend = BlendMode.Normal;
+        var origin = SvgFilter.Origin(group);
+        outline.Offset(-origin.X, -origin.Y);
+        var path = VectorPath.FromOutline(outline, SKRectI.Create(1, 1), true, outline.FillType == SKPathFillType.EvenOdd);
+        if (path == null || path.Nodes.Length > DocumentLimits.MaxVectorNodesPerPath) return false;
+        if ((state.Nodes += path.Nodes.Length) > DocumentLimits.MaxVectorNodesPerDocument)
+            throw new InvalidDataException("The SVG exceeds the document memory limit.");
+        group.SvgClip = path;
+        return true;
     }
 
-    private static bool ApplyOutlineMask(SKPath outline, IEnumerable<Layer> content, ImportState state)
+    private static bool ApplyOutlineMask(SKPath outline, IEnumerable<Layer> content, ImportState state, bool alreadyLocal = false)
     {
         foreach (var layer in Document.Flatten(content))
         {
-            if (layer.Pixels is not { } pixels) continue;
+            if (!layer.HasPixels) continue;
+            var pixels = layer.SourceSize;
             if (!layer.Matrix.TryInvert(out var inverse)) return false;
             using var local = new SKPath(outline);
-            local.Transform(inverse);
+            if (!alreadyLocal) local.Transform(inverse);
             if (layer.VectorMask is { } existing)
             {
                 using var other = existing.Build(pixels.Width, pixels.Height);
                 if (!local.Op(other, SKPathOp.Intersect, local)) return false;
             }
-            var mask = VectorPath.FromOutline(local, pixels.Info.Rect, true, local.FillType == SKPathFillType.EvenOdd);
+            var mask = VectorPath.FromOutline(local, SKRectI.Create(pixels.Width, pixels.Height), true, local.FillType == SKPathFillType.EvenOdd);
             if (mask == null || mask.Nodes.Length > DocumentLimits.MaxVectorNodesPerPath) return false;
             if ((long)state.Nodes + mask.Nodes.Length > DocumentLimits.MaxVectorNodesPerDocument)
                 throw new InvalidDataException("The SVG exceeds the document memory limit.");

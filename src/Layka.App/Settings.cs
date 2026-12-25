@@ -6,6 +6,8 @@ using Layka.Vision;
 
 namespace Layka.App;
 
+public enum CanvasPreviewMode { Automatic, Vector, Pixel }
+
 public enum EditorTheme { Classic, DarkNeutral, LightNeutral }
 public enum AiContextDisplay { Preparing, Always, Never }
 
@@ -56,6 +58,7 @@ public sealed class Settings
     public bool CanvasOnly { get; set; }
     public Dictionary<string, WorkspaceLayout> Workspaces { get; set; } = [];
     public int JpegQuality { get; set; } = 90;
+    public CanvasPreviewMode PreviewMode { get; set; }
     public bool ShowPixelGrid { get; set; } = true;
     /// <summary>Toggles that belong to the person rather than to a document, kept the way Photoshop keeps its tool options.</summary>
     public bool ShowTransformControls { get; set; } = true;

@@ -23,10 +23,14 @@ public static partial class SvgImporter
         public required Dictionary<string, XElement> Definitions { get; init; }
         public required SvgRasterizer? Rasterizer { get; init; }
         public required string? BasePath { get; init; }
+        public HashSet<XElement> ActiveMasks { get; } = [];
+        public bool EditableOnly;
+        public bool Approximate;
         public long Budget;
         public int Count;
         public int Nodes;
-        public List<SKBitmap> Owned { get; } = [];
+        public int EmbeddedBytes = MaxSvgCharacters;
+        public List<SKBitmap> Owned { get; init; } = [];
         public int Width;
         public int Height;
         public float RootPixelWidth;
@@ -66,7 +70,11 @@ public static partial class SvgImporter
     private static bool RasterOrSkip(XElement element, List<Layer> layers, Style inherited, SKMatrix parent,
         Viewport viewport, ImportState state)
     {
-        if (state.Rasterizer == null) return true;
+        if (state.Rasterizer == null)
+        {
+            state.Approximate = true;
+            return true;
+        }
         var style = ReadStyle(element, inherited);
         if (style.Fill.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) style = style with { Fill = style.Color };
         if (style.Stroke.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) style = style with { Stroke = style.Color };
@@ -274,12 +282,11 @@ public static partial class SvgImporter
                     if (path == null || path.IsEmpty) return;
                     path.Transform(matrix);
                     var ink = path.TightBounds;
-                    if (ink.IsEmpty) return;
-                    var stroke = Attr(element, "stroke", "").Trim();
+                    var stroke = style.Stroke.Trim();
                     var strokeWidth = 0f;
                     if (stroke.Length > 0 && !stroke.Equals("none", StringComparison.OrdinalIgnoreCase))
                     {
-                        var raw = Attr(element, "stroke-width", "1");
+                        var raw = style.StrokeWidth;
                         strokeWidth = float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var plain) ? plain : Length(raw, style.EmSize);
                         if (!float.IsFinite(strokeWidth) || strokeWidth < 0) strokeWidth = 0;
                     }

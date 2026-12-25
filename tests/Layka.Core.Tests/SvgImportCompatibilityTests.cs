@@ -470,8 +470,10 @@ public class SvgImportCompatibilityTests
         Assert.NotNull(plain.Text);
         Assert.NotNull(middle.Text);
         Assert.NotNull(hanging.Text);
-        Assert.Equal(7, middle.Transform.Y - plain.Transform.Y, 3);
-        Assert.Equal(16, hanging.Transform.Y - plain.Transform.Y, 3);
+        using var font = new SKFont(Layka.Text.TextLayout.TypefaceFor(plain.Text), 20) { Hinting = SKFontHinting.None };
+        var metrics = font.Metrics;
+        Assert.Equal((metrics.XHeight > 0 ? metrics.XHeight : 10) / 2, middle.Transform.Y - plain.Transform.Y, 3);
+        Assert.Equal(-metrics.Ascent * .8, hanging.Transform.Y - plain.Transform.Y, 3);
         var inline = Assert.Single(doc.AllLayers(), l => l.Name == "inline");
         Assert.Equal("Hello mixed world", inline.Text!.Text);
         var flow = Assert.Single(doc.AllLayers(), l => l.Name == "flow");
@@ -621,8 +623,8 @@ public class SvgImportCompatibilityTests
     {
         foreach (var (attribute, definition) in new[]
         {
-            ("filter", "<filter id='complex'><feGaussianBlur stdDeviation='3'/></filter>"),
-            ("mask", "<mask id='complex'><rect width='15' height='20' fill='#ffffff'/></mask>")
+            ("filter", "<filter id='complex'><feComponentTransfer/><feGaussianBlur stdDeviation='2 3'/></filter>"),
+            ("mask", "<mask id='complex' transform='rotateX(45deg)'><rect width='15' height='20' fill='#ffffff' opacity='.4'/></mask>")
         })
         {
             var seen = new List<string>();
@@ -666,8 +668,8 @@ public class SvgImportCompatibilityTests
         foreach (var attribute in new[] { "filter", "mask" })
         {
             var definition = attribute == "filter"
-                ? "<filter id='complex'><feGaussianBlur stdDeviation='3'/></filter>"
-                : "<mask id='complex'><rect width='15' height='20' fill='#ffffff'/></mask>";
+                ? "<filter id='complex'><feComponentTransfer/><feGaussianBlur stdDeviation='2 3'/></filter>"
+                : "<mask id='complex' transform='rotateX(45deg)'><rect width='15' height='20' fill='#ffffff' opacity='.4'/></mask>";
             var doc = Read($"""
                 <defs>{definition}</defs>
                 <path id="plain" d="M10 10h20v20h-20z" fill="#00c000"/>
@@ -687,7 +689,7 @@ public class SvgImportCompatibilityTests
     {
         var seen = new List<string>();
         var doc = Read("""
-            <defs><filter id="soft"><feGaussianBlur stdDeviation="2"/></filter></defs>
+            <defs><filter id="soft"><feComponentTransfer/><feGaussianBlur stdDeviation="2 3"/></filter></defs>
             <path id="plain" d="M10 85h20v15h-20z" fill="#00c000"/>
             <g id="soft-group" filter="url(#soft)" opacity=".6">
               <rect id="inside-a" x="40" y="20" width="20" height="20" fill="#ff0000"/>
@@ -724,9 +726,10 @@ public class SvgImportCompatibilityTests
             <rect id="patterned" x="40" y="10" width="20" height="20" fill="url(#dots)"/>
             <foreignObject id="foreign" x="65" y="10" width="25" height="25"><div xmlns="http://www.w3.org/1999/xhtml">HTML</div></foreignObject>
             """, rasterizer: SolidRasterizer(SKColors.Magenta, seen));
-        Assert.Equal(2, seen.Count);
+        Assert.Single(seen);
         var layers = doc.AllLayers().ToArray();
-        Assert.Equal(2, layers.Count(l => l.Shape == null && l.Pixels != null));
+        Assert.Equal("foreign", Assert.Single(layers, l => l.Shape == null && l.Pixels != null).Name);
+        Assert.Contains(layers, l => l.Shape != null && l.VectorMask != null);
         var plain = Assert.Single(layers, l => l.Name == "plain");
         Assert.NotNull(plain.Shape);
         using var image = DocumentRenderer.Flatten(doc);

@@ -413,7 +413,8 @@ public sealed partial class EditorSession
 
     private void ApplyLayoutSize(Layer layer, AutoLayoutItem item, bool row, double crossReference)
     {
-        if (layer.Pixels is not { } pixels) return;
+        if (!layer.HasPixels) return;
+        var pixels = layer.SourceSize;
         var bounds = LayoutBounds(layer);
         var width = item.WidthMode == LayoutSizeMode.Fixed ? item.Width : item.WidthMode == LayoutSizeMode.Fill && !row ? crossReference : (double?)null;
         var height = item.HeightMode == LayoutSizeMode.Fixed ? item.Height : item.HeightMode == LayoutSizeMode.Fill && row ? crossReference : (double?)null;
@@ -430,10 +431,10 @@ public sealed partial class EditorSession
         {
             var w = (int)Math.Round(width ?? bounds.Width);
             var h = (int)Math.Round(height ?? bounds.Height);
-            if ((w != pixels.Width || h != pixels.Height) && DocumentLimits.FitsSurface(w, h, pixels.BytesPerPixel))
+            if ((w != pixels.Width || h != pixels.Height) && DocumentLimits.FitsSurface(w, h, document.WorkingDepth == ColorDepth.Sixteen ? 16 : 4))
             {
                 layer.Transform = layer.Transform with { Width = w, Height = h };
-                ReplaceLivePixels(layer, RenderWorkingShape(shape, w, h));
+                ResizeShapeSource(layer, w, h);
             }
         }
         else if (layer.SupportsLayoutImageFrame)
@@ -460,7 +461,7 @@ public sealed partial class EditorSession
     }
 
     private static double PhotoAspect(Layer layer) => layer.SmartObject is { } source
-        ? (double)source.Width / source.Height : (double)layer.Pixels!.Width / layer.Pixels.Height;
+        ? (double)source.Width / source.Height : (double)layer.SourceSize.Width / layer.SourceSize.Height;
 
     private static IEnumerable<(LayoutElement Unit, SKRect Target)> PlaceUnits(IReadOnlyList<LayoutElement> units, AutoLayout layout)
     {

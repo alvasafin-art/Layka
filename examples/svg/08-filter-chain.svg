@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <filter id="relief" x="0" y="0" width="320" height="200" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feMorphology in="SourceAlpha" operator="dilate" radius="2" result="spread"/>
+      <feOffset in="spread" dx="4" dy="11"/>
+      <feGaussianBlur stdDeviation="6 8" result="soft"/>
+      <feFlood flood-color="#32199a" flood-opacity=".55"/>
+      <feComposite in2="soft" operator="in" result="shadow"/>
+      <feOffset in="SourceAlpha" dx="3" dy="6"/>
+      <feGaussianBlur stdDeviation="5"/>
+      <feComposite in2="SourceAlpha" operator="arithmetic" k2="-1" k3="1"/>
+      <feColorMatrix values="0 0 0 0 1  0 0 0 0 .91  0 0 0 0 .56  0 0 0 1 0" result="highlight"/>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+        <feMergeNode in="highlight"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#relief)">
+    <rect x="45" y="32" width="230" height="120" rx="60" fill="#6848dc"/>
+    <circle cx="215" cy="92" r="45" fill="#ffc945"/>
+  </g>
+</svg>

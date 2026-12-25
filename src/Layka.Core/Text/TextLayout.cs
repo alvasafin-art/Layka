@@ -374,6 +374,7 @@ public sealed partial class TextLayout
             var glyphs = font.GetGlyphs(segment);
             SKRect[]? glyphBounds = null;
             var widths = ink == null ? font.GetGlyphWidths(glyphs) : font.GetGlyphWidths(glyphs, out glyphBounds);
+            if (Style.Kerning) features.ApplyKerning(font, segment, glyphs, widths);
             var glyph = 0;
             for (var i = 0; i < segment.Length && glyph < widths.Length; i++)
             {

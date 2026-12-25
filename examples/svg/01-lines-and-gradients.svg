@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4338ca"/><stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="200" rx="20" fill="#111827"/>
+  <g stroke-linecap="round" stroke-width="8" fill="none">
+    <line id="horizon" x1="24" y1="154" x2="296" y2="154" stroke="url(#sky)"/>
+    <path id="axis" stroke="white" d="M24 30V154"/>
+    <path id="grid" stroke="#475569" stroke-width="2" stroke-dasharray="2 6" d="M44 50H296M44 96H296"/>
+    <path stroke="#67e8f9" d="M48 132C80 132 100 58 134 76S170 140 208 88S248 30 290 40"/>
+  </g>
+  <path id="peaks" d="M70 184l12-14 12 14Z M106 184l12-14 12 14" fill="#fbbf24" stroke="#fbbf24" stroke-width="2"/>
+</svg>

@@ -438,6 +438,9 @@ public sealed record GaussianBlurAdjustment : Adjustment
 {
     public const double MinRadius = 0.1, MaxRadius = 250;
     public double Radius { get; init; } = 10;
+    // Null keeps the edge handling and color space of ordinary document adjustments.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SvgLinearRgb { get; init; }
     public override AdjustmentKind Kind => AdjustmentKind.GaussianBlur;
     public override string DisplayName => "Gaussian Blur";
     public override bool IsIdentity => Radius <= 0;
@@ -447,7 +450,9 @@ public sealed record GaussianBlurAdjustment : Adjustment
     public override void Apply(SKBitmap bitmap, SKRectI area, double originX = 0, double originY = 0, double step = 1, bool parallel = true)
     {
         if (IsIdentity) return;
-        ImageFilters.BlurInPlace(bitmap, (float)(Math.Clamp(Radius, MinRadius, MaxRadius) / Math.Max(step, 1e-6)));
+        var sigma = (float)(Math.Clamp(Radius, MinRadius, MaxRadius) / Math.Max(step, 1e-6));
+        if (SvgLinearRgb is { } linear) ImageFilters.BlurSvg(bitmap, sigma, linear);
+        else ImageFilters.BlurInPlace(bitmap, sigma);
     }
 }
 

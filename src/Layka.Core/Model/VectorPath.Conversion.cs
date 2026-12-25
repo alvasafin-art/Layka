@@ -5,13 +5,15 @@ namespace Layka.Model;
 public sealed partial record VectorPath
 {
     /// <summary>Convert Skia curves to editable cubic handles on the destination grid.</summary>
-    internal static VectorPath? FromOutline(SKPath path, SKRectI rect, bool fill, bool evenOdd, bool mergeClosingAnchors = false)
+    internal static VectorPath? FromOutline(SKPath path, SKRect rect, bool fill, bool evenOdd, bool mergeClosingAnchors = false)
     {
         if (path.PointCount > DocumentLimits.MaxVectorNodesPerPath + 64) return null;
         var nodes = new List<BezierNode>();
         using var iterator = path.CreateRawIterator();
         var points = new SKPoint[4];
-        SKPoint Normalize(SKPoint p) => new((p.X - rect.Left) / rect.Width, (p.Y - rect.Top) / rect.Height);
+        // Keep the normalized coordinates in double precision until Skia receives a point.
+        (double X, double Y) Normalize(SKPoint p) =>
+            (((double)p.X - rect.Left) / rect.Width, ((double)p.Y - rect.Top) / rect.Height);
         void Add(SKPoint p, bool starts = false)
         {
             var n = Normalize(p);

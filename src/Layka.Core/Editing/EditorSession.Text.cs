@@ -23,16 +23,14 @@ public sealed partial class EditorSession
     /// <summary>Draws text into a bitmap just large enough to hold it (or exactly its paragraph box).</summary>
     public static SKBitmap RenderText(TextStyle style, ColorDepth depth = ColorDepth.Eight, Layka.ColorManagement.RgbProfile? profile = null) => new TextLayout(style).Render(depth, profile);
 
-    private SKBitmap RenderWorkingText(TextStyle style) => RenderText(style, document.WorkingDepth, document.Profile);
-
     /// <summary>Adds a live text layer with its text starting at a document point. Leaves the edit open when <paramref name="commit"/> is false.</summary>
     public Layer AddText(SKPoint at, TextStyle style, bool commit = true)
     {
         style = style.Clamped();
-        var pixels = RenderWorkingText(style);
+        var layout = new TextLayout(style);
         var padding = style.UsesCompactFrame ? 0 : TextLayout.Padding;
-        var layer = Layer.Raster(style.LayerName(), pixels, Math.Round(at.X) - padding, Math.Round(at.Y) - padding);
-        layer.Text = style;
+        var layer = Layer.Artwork(style.LayerName(), new(layout.Width, layout.Height), text: style,
+            depth: document.WorkingDepth, profile: document.Profile, x: Math.Round(at.X) - padding, y: Math.Round(at.Y) - padding);
         Begin("Text");
         InsertAndReflow(layer);
         if (commit) Commit();
@@ -48,7 +46,7 @@ public sealed partial class EditorSession
     /// </summary>
     public void SetText(Layer layer, TextStyle style)
     {
-        if (layer.Pixels == null || PixelsLocked(layer)) return;
+        if (!layer.HasPixels || PixelsLocked(layer)) return;
         var parent = AutoLayoutParent(layer);
         var bounds = LayoutBounds(layer);
         var baseline = parent?.AutoLayout?.Alignment == LayoutAlignment.Baseline ? LayoutBaseline(layer) : null;
@@ -60,30 +58,36 @@ public sealed partial class EditorSession
 
     private void SetTextCore(Layer layer, TextStyle style, bool preservePlacement = false)
     {
-        if (layer.Pixels == null || PixelsLocked(layer)) return;
+        if (!layer.HasPixels || PixelsLocked(layer)) return;
         style = style.Clamped();
         var before = AffectedArea(layer);
-        var old = layer.Pixels;
+        var old = layer.CachedPixels;
         var transform = layer.Transform;
         var keepMask = preservePlacement || layer.Text?.UsesCompactFrame != style.UsesCompactFrame;
         var mask = keepMask && layer.Mask != null ? layer.MaskMatrix : (SKMatrix?)null;
-        if ((style.AutoBoxHeight || style.Path != null || style.IsVertical || style.UsesCompactFrame) && TextEdit is { } editor && textLayer == layer && editor.Style == style)
-            ReplaceTextAppearance(layer, style, editor.Layout.Render(document.WorkingDepth, document.Profile), resizeLegacyMask: !keepMask);
-        else ReplaceTextAppearance(layer, style, RenderWorkingText(style), resizeLegacyMask: !keepMask);
+        var layout = (style.AutoBoxHeight || style.Path != null || style.IsVertical || style.UsesCompactFrame) && TextEdit is { } editor && textLayer == layer && editor.Style == style
+            ? editor.Layout : new TextLayout(style);
+        ReplaceTextAppearance(layer, style, new(layout.Width, layout.Height),
+            layer.IsVector ? null : layout.Render(document.WorkingDepth, document.Profile), resizeLegacyMask: !keepMask);
         if (preservePlacement)
         {
             layer.Transform = style.UsesCompactFrame ? layer.Transform with { Distort = transform.Distort }
                 : layer.Transform with { X = transform.X, Y = transform.Y, Distort = transform.Distort };
         }
         if (mask is { } placement && layer.MaskMatrix != placement) layer.PlaceMask(placement);
-        if (pendingBefore != null && !ReferenceEquals(old, PendingCanvas?.Find(layer.Id)?.Pixels)) { Pixels.Invalidate(old); old.Dispose(); }
+        if (old != null && !layer.IsVector && pendingBefore != null && !ReferenceEquals(old, PendingCanvas?.Find(layer.Id)?.CachedPixels)) { Pixels.Invalidate(old); old.Dispose(); }
         Invalidate(Geometry.Union(before, AffectedArea(layer)));
     }
 
-    private static void ReplaceTextAppearance(Layer layer, TextStyle style, SKBitmap pixels, bool resizeLegacyMask = true)
+    private void ReplaceTextAppearance(Layer layer, TextStyle style, SKSizeI pixels, SKBitmap? rendered, bool resizeLegacyMask = true)
     {
         var t = layer.Transform;
-        var old = layer.Pixels!;
+        var old = layer.SourceSize;
+        void UpdateSource()
+        {
+            if (layer.IsVector) layer.SetVector(pixels, null, style, document.WorkingDepth, document.Profile, rendered);
+            else { layer.Text = style; layer.Pixels = rendered; }
+        }
         var originalStyle = layer.Text;
         if (style.Path != null && originalStyle is { Path: not null })
         {
@@ -91,9 +95,8 @@ public sealed partial class EditorSession
             var map = SKMatrix.CreateTranslation(offset.X, offset.Y).PostConcat(layer.Matrix);
             var pathMask = layer.Mask == null ? (SKMatrix?)null : layer.MaskMatrix;
             layer.Transform = LayerTransform.FromMatrix(map, pixels.Width, pixels.Height);
-            layer.Pixels = pixels;
             if (layer.Name == originalStyle.LayerName()) layer.Name = style.LayerName();
-            layer.Text = style;
+            UpdateSource();
             if (pathMask is { } maskMatrix && layer.MaskMatrix != maskMatrix) layer.PlaceMask(maskMatrix);
             return;
         }
@@ -106,8 +109,7 @@ public sealed partial class EditorSession
         var anchorBefore = layer.Matrix.MapPoint(Anchor(originalStyle ?? style, old.Width, old.Height));
         // A text layer is named after its text until someone names it by hand (or it is a copy); that name then stays.
         if (layer.Text == null || layer.Name == layer.Text.LayerName()) layer.Name = style.LayerName();
-        layer.Text = style;
-        layer.Pixels = pixels;
+        UpdateSource();
         layer.Transform = t with { Width = pixels.Width * scaleX, Height = pixels.Height * scaleY, Distort = null };
         var anchorAfter = layer.Matrix.MapPoint(Anchor(style, pixels.Width, pixels.Height));
         var moved = layer.Transform with { X = layer.Transform.X + anchorBefore.X - anchorAfter.X, Y = layer.Transform.Y + anchorBefore.Y - anchorAfter.Y };
@@ -125,7 +127,7 @@ public sealed partial class EditorSession
     {
         ClearFontSample();
         var copy = original.Clone();
-        ReplaceTextAppearance(copy, style, pixels);
+        ReplaceTextAppearance(copy, style, pixels.Info.Size, pixels);
         fontSample = copy;
         NotifyCanvasChanged(Geometry.Union(AffectedArea(original), AffectedArea(copy)));
     }
@@ -143,16 +145,19 @@ public sealed partial class EditorSession
     /// <summary>After scaling, text is redrawn at the matching font size instead of being stretched.</summary>
     private void RescaleText(Layer layer)
     {
-        if (layer.Text is not { Path: null } style || layer.Pixels is not { } pixels) return;
+        if (layer.Text is not { Path: null } style || !layer.HasPixels) return;
+        var pixels = layer.SourceSize;
         double factorX = layer.Transform.Width / pixels.Width, factorY = layer.Transform.Height / pixels.Height;
         double blockScale = style.IsVertical ? factorX : factorY, inlineScale = style.IsVertical ? factorY : factorX;
         if (Math.Abs(blockScale - 1) < 0.01 && (!style.IsBox || Math.Abs(inlineScale - 1) < 0.01) || layer.Transform.Distort != null) return;
         var resized = style.IsBox ? style.Scaled(factorX, factorY) : style.Scaled(blockScale);
         var center = layer.Transform.Center;
-        var rendered = RenderWorkingText(resized);
-        layer.Text = resized;
+        var layout = new TextLayout(resized);
+        var rendered = new SKSizeI(layout.Width, layout.Height);
+        if (layer.IsVector) layer.SetVector(rendered, null, resized, document.WorkingDepth, document.Profile);
+        else { layer.Text = resized; layer.Pixels = layout.Render(document.WorkingDepth, document.Profile); }
         layer.Transform = layer.Transform with { X = center.X - rendered.Width / 2.0, Y = center.Y - rendered.Height / 2.0, Width = rendered.Width, Height = rendered.Height };
-        ReplaceLivePixels(layer, rendered);
+        AlignLiveFrame(layer);
     }
 
     // ---- Editing on the canvas ------------------------------------------------------------------------------------
@@ -162,10 +167,10 @@ public sealed partial class EditorSession
     {
         foreach (var layer in document.AllLayers().Reverse())
         {
-            if (layer.Text == null || layer.Pixels == null || !document.IsEffectivelyVisible(layer) || !layer.Matrix.TryInvert(out var inverse)) continue;
+            if (layer.Text == null || !layer.HasPixels || !document.IsEffectivelyVisible(layer) || !layer.Matrix.TryInvert(out var inverse)) continue;
             var local = inverse.MapPoint(point);
-            if (local.X < 0 || local.Y < 0 || local.X > layer.Pixels.Width || local.Y > layer.Pixels.Height) continue;
-            if (layer.Text.Path == null || Pixels.ContentBounds(layer.Pixels).Contains((int)local.X, (int)local.Y)) return layer;
+            if (local.X < 0 || local.Y < 0 || local.X > layer.SourceSize.Width || local.Y > layer.SourceSize.Height) continue;
+            if (layer.Text.Path == null || Pixels.ContentBounds(layer.Pixels!).Contains((int)local.X, (int)local.Y)) return layer;
         }
         return null;
     }
@@ -201,7 +206,7 @@ public sealed partial class EditorSession
     }
 
     public bool CanCreateTextOnPath(Layer layer) =>
-        layer is { Shape: not null, Pixels: not null, HasWarp: false }
+        layer is { Shape: not null, HasPixels: true, HasWarp: false }
         && layer.Matrix.Persp0 == 0 && layer.Matrix.Persp1 == 0
         && (layer.Shape.Path == null || layer.Shape.Path.Nodes.Skip(1).All(n => !n.StartsContour && !n.StartsUnion));
 
@@ -211,7 +216,8 @@ public sealed partial class EditorSession
         foreach (var layer in document.AllLayers().Reverse())
         {
             if (!CanCreateTextOnPath(layer) || !document.IsEffectivelyVisible(layer)
-                || EditableShapePath(layer) is not { } outline || layer.Pixels is not { } pixels) continue;
+                || EditableShapePath(layer) is not { } outline) continue;
+            var pixels = layer.SourceSize;
             var matrix = SKMatrix.CreateScale(pixels.Width, pixels.Height).PostConcat(layer.Matrix);
             var (segment, t) = outline.NearestSegment(matrix, point, tolerance);
             if (segment >= 0) return (layer, segment + t);
@@ -223,7 +229,8 @@ public sealed partial class EditorSession
     public Layer? BeginTextOnPath(Layer shape, double start = 0)
     {
         if (!CanCreateTextOnPath(shape) || document.Find(shape.Id) != shape
-            || EditableShapePath(shape) is not { } outline || shape.Pixels is not { } source) return null;
+            || EditableShapePath(shape) is not { } outline) return null;
+        var source = shape.SourceSize;
         FinishText();
         var matrix = shape.Matrix;
         SKPoint Point(double x, double y) => matrix.MapPoint((float)(x * source.Width), (float)(y * source.Height));
@@ -238,8 +245,8 @@ public sealed partial class EditorSession
         var layout = new TextLayout(style);
         if (!DocumentLimits.FitsSurface(layout.Width, layout.Height, document.WorkingDepth == ColorDepth.Sixteen ? 16 : 4))
             return null;
-        var layer = Layer.Raster(style.LayerName(), layout.Render(document.WorkingDepth, document.Profile), layout.PathOrigin.X, layout.PathOrigin.Y);
-        layer.Text = style;
+        var layer = Layer.Artwork(style.LayerName(), new(layout.Width, layout.Height), text: style,
+            depth: document.WorkingDepth, profile: document.Profile, x: layout.PathOrigin.X, y: layout.PathOrigin.Y);
         SelectLayer(shape.Id);
         Begin("Text on Path");
         InsertAndReflow(layer);
@@ -251,7 +258,7 @@ public sealed partial class EditorSession
     /// <summary>Opens an existing text layer for typing. Returns null for anything that is not live text.</summary>
     public TextEditor? EditText(Layer layer)
     {
-        if (layer.Text == null || layer.Pixels == null || PixelsLocked(layer) || document.Find(layer.Id) != layer) return null;
+        if (layer.Text == null || !layer.HasPixels || PixelsLocked(layer) || document.Find(layer.Id) != layer) return null;
         if (TextEdit != null && textLayer == layer) return TextEdit;
         FinishText();
         SelectLayer(layer.Id);
@@ -458,10 +465,12 @@ public sealed partial class EditorSession
     /// </summary>
     public void SetTextBox(double width, double height, double anchorX = 0, double anchorY = 0)
     {
-        if (TextEdit is not { Style.Path: null } editor || textLayer is not { Pixels: { } old } layer) return;
+        if (TextEdit is not { Style.Path: null } editor || textLayer is not { HasPixels: true } layer) return;
+        var old = layer.SourceSize;
         var before = layer.Matrix.MapPoint((float)(anchorX * old.Width), (float)(anchorY * old.Height));
         editor.ChangeStyle(s => s with { BoxWidth = Math.Max(TextStyle.MinBox, Math.Round(width)), BoxHeight = Math.Max(TextStyle.MinBox, Math.Round(height)) });
-        if (layer.Pixels is not { } pixels || (anchorX == 0 && anchorY == 0)) return;
+        if (!layer.HasPixels || (anchorX == 0 && anchorY == 0)) return;
+        var pixels = layer.SourceSize;
         var after = layer.Matrix.MapPoint((float)(anchorX * pixels.Width), (float)(anchorY * pixels.Height));
         if (Math.Abs(after.X - before.X) < 1e-3 && Math.Abs(after.Y - before.Y) < 1e-3) return;
         var area = AffectedArea(layer);

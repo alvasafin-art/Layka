@@ -53,7 +53,7 @@ public sealed partial class EditorSession
                 var placement = layer.Transform;
                 var w = Math.Max(1, (int)Math.Round(width * scale));
                 var h = Math.Max(1, (int)Math.Round(height * scale));
-                var raster = RenderShape(layer.Shape!, width, height, depth, profile, w, h);
+                var raster = Layka.Rendering.VectorRenderer.RenderShape(layer.Shape!, width, height, depth, profile, w, h);
                 ReplaceLivePixels(layer, raster);
                 if (!snap || w != width || h != height) layer.Transform = placement;
             }

@@ -63,12 +63,14 @@ public class SmartObjectTests
             using var reader = new StreamReader(zip.GetEntry("manifest.json")!.Open());
             var manifest = JsonNode.Parse(reader.ReadToEnd())!;
             Assert.Single(manifest["smartObjects"]!.AsObject());
-            Assert.Equal(2, zip.Entries.Count(entry => entry.FullName.StartsWith("images/")));
+            // Only the red background needs an image. Both instances share one editable shape.
+            Assert.Single(zip.Entries, entry => entry.FullName.StartsWith("images/"));
         }
         buffer.Position = 0; var loaded = ProjectFile.Read(buffer);
         Assert.Same(loaded.Layers[0].SmartObject, loaded.Layers[1].SmartObject);
         Assert.Same(loaded.Layers[0].Pixels, loaded.Layers[1].Pixels);
         Assert.Equal(2, loaded.Layers[0].SmartObject!.OpenDocument().Layers.Count);
+        Assert.Equal(LayerKind.Vector, loaded.Layers[0].SmartObject!.OpenDocument().Layers[1].Kind);
         Assert.NotNull(loaded.Layers[0].SmartObject!.OpenDocument().Layers[1].Shape);
         using var before = parent.Flatten(); using var after = DocumentRenderer.Flatten(loaded);
         Assert.Equal(before.GetPixelSpan().ToArray(), after.GetPixelSpan().ToArray());
