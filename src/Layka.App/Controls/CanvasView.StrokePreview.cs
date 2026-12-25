@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Threading;
+using Avalonia.Rendering.Composition;
+using Avalonia.Skia;
 using Layka.Model;
 using Layka.Rendering;
 using SkiaSharp;
@@ -268,16 +269,50 @@ public sealed partial class CanvasView
             frame.Target.Top + (pixels.Top - frame.Source.Top) * frame.PixelSize,
             pixels.Width * frame.PixelSize, pixels.Height * frame.PixelSize);
 
-    // The render thread holds an immutable snapshot. Submit it in the same scene
-    // update as the brush outline rather than invalidating a second composition visual.
+    // Send immutable replacement tiles to the compositor. It owns both the
+    // backing set and its dirty rectangle, so a small move never invalidates
+    // the whole accumulated stroke or rerecords unchanged tiles on the UI thread.
     private sealed class StrokePreviewSurface : Control
+    {
+        private CompositionCustomVisual? visual;
+        public bool Ready => ElementComposition.GetElementVisual(this) != null;
+
+        public void Send(object message)
+        {
+            if (message is StrokePreviewUpdate update)
+            {
+                if (visual == null)
+                {
+                    // The scheduler only submits tiles to an attached visual.
+                    var element = ElementComposition.GetElementVisual(this)!;
+                    visual = element.Compositor.CreateCustomVisual(new StrokePreviewRenderer());
+                    ElementComposition.SetElementChildVisual(this, visual);
+                }
+                visual.Size = new(update.Frame.Size.Width, update.Frame.Size.Height);
+#if CANVAS_PERFORMANCE
+                if (update.Receipt.Owner.TryGetTarget(out var source))
+                    source.TraceStrokeFrame?.Invoke("recorded", update.Receipt.Frame.Version);
+#endif
+            }
+            visual?.SendHandlerMessage(message);
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            Send(ClearStroke.Invalidate);
+            ElementComposition.SetElementChildVisual(this, null);
+            visual = null;
+            base.OnDetachedFromVisualTree(e);
+        }
+    }
+
+    private sealed class StrokePreviewRenderer : CompositionCustomVisualHandler
     {
         private readonly Dictionary<SKPointI, StrokePreviewTile> tiles = [];
         private StrokePreviewUpdate? latest;
         private SKRect damage;
-        public bool Ready { get; private set; }
 
-        public void Send(object message)
+        public override void OnMessage(object message)
         {
             if (message is StrokePreviewUpdate update)
             {
@@ -292,10 +327,9 @@ public sealed partial class CanvasView
                 }
                 var visible = SKRect.Intersect(update.Frame.Screen, SKRect.Create((float)update.Frame.Size.Width, (float)update.Frame.Size.Height));
                 var changed = SKRect.Intersect(update.Bounds, visible);
-                var delivered = latest != null && latest.Receipt.Owner.TryGetTarget(out var owner) &&
-                    ReferenceEquals(Volatile.Read(ref owner.presentedStroke), latest.Receipt);
-                damage = delivered || damage.IsEmpty ? changed : SKRect.Union(damage, changed);
+                damage = damage.IsEmpty ? changed : SKRect.Union(damage, changed);
                 latest = update with { Tiles = null };
+                InvalidateDamage(update.Frame);
             }
             else
             {
@@ -303,53 +337,21 @@ public sealed partial class CanvasView
                 tiles.Clear();
                 latest = null;
                 damage = default;
-                // The parent can retire a stroke from Render. Its generation
-                // already suppresses stale operations during this pass.
-                if (message is ClearStroke.ReplacedByViewport)
-                {
-                    this.Dispatcher.Post(InvalidateVisual, DispatcherPriority.Render);
-                    return;
-                }
+                if (message is ClearStroke.Invalidate) Invalidate();
             }
-            InvalidateVisual();
         }
 
-        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+        private void InvalidateDamage(StrokePreviewFrame frame)
         {
-            base.OnAttachedToVisualTree(e);
-            Ready = true;
+            var dirty = new Rect(damage.Left, damage.Top, damage.Width, damage.Height);
+            Invalidate(dirty.Inflate(2 / frame.Scaling).Intersect(new Rect(frame.Size)));
         }
 
-        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        public override void OnRender(Avalonia.Media.ImmediateDrawingContext context)
         {
-            Ready = false;
-            Send(ClearStroke.Invalidate);
-            base.OnDetachedFromVisualTree(e);
-        }
-
-        public override void Render(Avalonia.Media.DrawingContext context)
-        {
-            if (latest is not { } update) return;
-#if CANVAS_PERFORMANCE
-            if (update.Receipt.Owner.TryGetTarget(out var source))
-                source.TraceStrokeFrame?.Invoke("recorded", update.Receipt.Frame.Version);
-#endif
-            var recorded = tiles.Values.ToArray();
-            var dirty = damage;
-            var bounds = dirty;
-            foreach (var tile in recorded)
-            {
-                tile.Image.Retain();
-                bounds = bounds.IsEmpty ? tile.Bounds : SKRect.Union(bounds, tile.Bounds);
-            }
-            var extent = new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height).Inflate(2 / update.Frame.Scaling);
-            context.Custom(new DrawOperation(extent.Intersect(new Rect(Bounds.Size)),
-                (canvas, _) => Draw(canvas, recorded, update, dirty),
-                () => { foreach (var tile in recorded) tile.Image.Release(); }));
-        }
-
-        private static void Draw(SKCanvas canvas, StrokePreviewTile[] recorded, StrokePreviewUpdate update, SKRect dirty)
-        {
+            if (latest is not { } update || context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
+            using var lease = feature.Lease();
+            var canvas = lease.SkCanvas;
             var frame = update.Frame;
             var shown = update.Receipt;
             if (!shown.Owner.TryGetTarget(out var owner) || Volatile.Read(ref owner.frameEpoch) != shown.Frame.Epoch ||
@@ -360,7 +362,7 @@ public sealed partial class CanvasView
             using var shader = CheckerShader(frame.Screen);
             using var checker = new SKPaint { Shader = shader };
             var clip = canvas.LocalClipBounds;
-            foreach (var tile in recorded)
+            foreach (var tile in tiles.Values)
             {
                 if (!clip.IntersectsWith(tile.Bounds)) continue;
                 canvas.Save();
@@ -374,15 +376,12 @@ public sealed partial class CanvasView
             }
             canvas.Restore();
             if (ReferenceEquals(Volatile.Read(ref owner.presentedStroke), shown)) return;
-            if (!dirty.IsEmpty && !clip.Contains(dirty))
+            if (!damage.IsEmpty && !clip.Contains(damage))
             {
-                owner.Dispatcher.Post(() =>
-                {
-                    if (ReferenceEquals(owner.strokePreview.latest?.Receipt, shown))
-                        owner.strokePreview.InvalidateVisual();
-                }, DispatcherPriority.Render);
+                InvalidateDamage(frame);
                 return;
             }
+            damage = default;
             owner.RecordPresentedFrame(shown.Frame);
             Volatile.Write(ref owner.presentedStroke, shown);
 #if CANVAS_PERFORMANCE

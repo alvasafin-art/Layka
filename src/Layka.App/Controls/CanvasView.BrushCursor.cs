@@ -258,9 +258,9 @@ public sealed partial class CanvasView
                     {
                         EnsureVisuals(element.Compositor);
                         var center = contextPoint ?? (painting.BrushPosition is { } strokeCenter ? view.ToScreen(strokeCenter) : view.cursorScreen);
-                        Position(outlineVisual!, shape, center);
+                        outlineVisual!.Size = new(Bounds.Width, Bounds.Height);
                         showOutline = true;
-                        var next = new OutlineContent(shape, contextPoint != null || view.brushCursorPointer == PointerType.Mouse);
+                        var next = new OutlineContent(shape, center, contextPoint != null || view.brushCursorPointer == PointerType.Mouse);
                         if (outlineContent != next)
                         {
                             outlineContent = next;
@@ -273,8 +273,8 @@ public sealed partial class CanvasView
                 {
                     EnsureVisuals(element.Compositor);
                     var cross = new BrushOutlineShape(0, 1, 0, (float)view.Scaling);
-                    Position(sourceVisual!, cross, view.ToScreen(sample));
-                    var next = new OutlineContent(cross, true);
+                    sourceVisual!.Size = new(Bounds.Width, Bounds.Height);
+                    var next = new OutlineContent(cross, view.ToScreen(sample), true);
                     if (sourceContent != next)
                     {
                         sourceContent = next;
@@ -301,13 +301,6 @@ public sealed partial class CanvasView
             ElementComposition.SetElementChildVisual(this, cursorContainer);
         }
 
-        private static void Position(CompositionCustomVisual visual, BrushOutlineShape shape, Point center)
-        {
-            var half = shape.HalfExtent / (double)shape.Scaling;
-            visual.Offset = new((float)(center.X - half), (float)(center.Y - half), 0);
-            visual.Size = new(2 * half, 2 * half);
-        }
-
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             drawsLegacy = false;
@@ -326,7 +319,20 @@ public sealed partial class CanvasView
         }
     }
 
-    private readonly record struct OutlineContent(BrushOutlineShape Shape, bool Cache);
+    // One render-thread message moves and resizes the outline atomically.
+    // The visual remains on the canvas grid, even when pen pressure varies.
+    private readonly record struct OutlineContent(BrushOutlineShape Shape, Point Center, bool Cache)
+    {
+        internal Rect Bounds
+        {
+            get
+            {
+                if (Shape.Scaling <= 0) return default;
+                var half = (Shape.HalfExtent + 1) / (double)Shape.Scaling;
+                return new(Center.X - half, Center.Y - half, 2 * half, 2 * half);
+            }
+        }
+    }
 
     private sealed class OutlineRenderer : CompositionCustomVisualHandler
     {
@@ -336,10 +342,15 @@ public sealed partial class CanvasView
         public override void OnMessage(object message)
         {
             if (message is not OutlineContent next || content == next) return;
+            var previous = content;
             content = next;
-            image?.Dispose();
-            image = null;
-            Invalidate();
+            if (previous.Shape != next.Shape || previous.Cache != next.Cache)
+            {
+                image?.Dispose();
+                image = null;
+            }
+            if (previous.Shape.Scaling > 0) Invalidate(previous.Bounds);
+            if (next.Shape.Scaling > 0) Invalidate(next.Bounds);
         }
 
         public override void OnRender(Avalonia.Media.ImmediateDrawingContext context)
@@ -360,14 +371,11 @@ public sealed partial class CanvasView
             }
 
             canvas.Save();
+            canvas.Translate((float)content.Center.X, (float)content.Center.Y);
             canvas.Scale(1 / shape.Scaling);
             if (image != null)
-                canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
-            else
-            {
-                canvas.Translate(half, half);
-                DrawBrushOutline(canvas, shape);
-            }
+                canvas.DrawImage(image, -half, -half, new SKSamplingOptions(SKFilterMode.Linear));
+            else DrawBrushOutline(canvas, shape);
             canvas.Restore();
         }
     }

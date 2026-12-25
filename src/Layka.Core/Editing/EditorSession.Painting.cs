@@ -51,13 +51,21 @@ public sealed partial class EditorSession
         try
         {
             using var target = Pixels.NewColor(384, 384);
-            foreach (var hardness in new[] { 0d, .5, 1d })
+            // Touch both constant and pressure-modulated integrators while
+            // idle. A pen should not have to compile its own kernel mid-stroke.
+            foreach (var brush in new[]
             {
-                sample.Brush = BrushSettings.PaintDefaults with { Size = 320, Hardness = hardness };
+                BrushSettings.PaintDefaults with { Size = 320, Hardness = 0 },
+                BrushSettings.PaintDefaults with { Size = 320, Hardness = 1 },
+                BrushSettings.PaintDefaults with { Size = 320, Hardness = .5, PressureFlow = true }
+            })
+            {
+                sample.Brush = brush;
                 if (!sample.BeginStroke(new SKPoint(192, 192), out _, mode: BrushMode.Paint, backgroundFrames: true)) continue;
                 var working = sample.stroke!.Working;
                 sample.ContinueStroke(new(205, 193));
-                sample.ContinueBrushSamples([new(new(211, 194)), new(new(216, 197))]);
+                sample.ContinueBrushSamples([new(new(211, 194), brush.PressureFlow ? .7f : 1),
+                    new(new(216, 197), brush.PressureFlow ? .9f : 1)]);
                 using (var frame = sample.CaptureCanvasRenderFrame(Layka.Rendering.RenderView.Identity, [target.Info.Rect], sample.Document.Profile))
                     frame?.CopyNativeViewport(target);
                 using (var frame = sample.CaptureCanvasRenderFrame())

@@ -78,25 +78,33 @@ public sealed unsafe partial class BrushStroke
     private readonly Dictionary<int, SKRectI> pendingRows = [];
     internal bool CanSweep => profile != null && settings.Sweeps;
 
-    // Only the bounded, vectorized, uniform path is suitable for inline work.
-    // A long diagonal, a pressure taper or an extra pass always stays asynchronous.
+    // Charge each optical integration to the batch rather than assuming that
+    // a pressure-sensitive stroke always needs a separate dispatcher turn.
     internal bool FitsFrame(ReadOnlySpan<BrushSample> samples)
     {
-        if (last is not { } start || samples.Length > 32 || lastFlow != 1 || settings.SampleDynamics ||
+        if (last is not { } start || samples.Length > 32 || settings.SpeedSize != 0 ||
+            settings.SpeedFlow != 0 || settings.TiltSize != 0 ||
             ellipse != null || DocumentClip != null || Selection != null || LockTransparency ||
             Working.ColorType != SKColorType.Rgba8888 || !WideTip(radius) ||
             !System.Runtime.Intrinsics.X86.Avx2.IsSupported) return false;
         var bounds = new SKRect(start.X, start.Y, start.X, start.Y);
+        var widest = radius;
+        var varying = settings.VaryingFlow || lastFlow < 1;
         foreach (var sample in samples)
         {
-            if (RadiusFor(sample.Pressure) != radius) return false;
+            var size = RadiusFor(sample.Pressure);
+            if (!WideTip(size)) return false;
+            widest = Math.Max(size, widest);
+            varying |= size != radius;
             var p = sample.Position;
             bounds = new(Math.Min(p.X, bounds.Left), Math.Min(p.Y, bounds.Top),
                 Math.Max(p.X, bounds.Right), Math.Max(p.Y, bounds.Bottom));
         }
-        var extent = radius * profile!.Extent + 1;
-        return bounds.Width <= extent && bounds.Height <= extent &&
-            (bounds.Width + 2 * extent) * (bounds.Height + 2 * extent) <= 1_000_000;
+        var extent = widest * profile!.Extent + 1;
+        var area = (bounds.Width + 2 * extent) * (bounds.Height + 2 * extent);
+        return bounds.Width <= Math.Max(StrokeCoverage.TileSize, extent) &&
+            bounds.Height <= Math.Max(StrokeCoverage.TileSize, extent) && area <= 1_000_000 &&
+            (!varying || area * samples.Length <= 6_000_000);
     }
 
     internal SKRectI CalculateCoverage(BrushSample[] samples)
@@ -233,7 +241,8 @@ public sealed unsafe partial class BrushStroke
             var p = sample.Position;
             var lo = new SKPoint(Math.Min(min.X, p.X), Math.Min(min.Y, p.Y));
             var hi = new SKPoint(Math.Max(max.X, p.X), Math.Max(max.Y, p.Y));
-            if (hi.X - lo.X > extent || hi.Y - lo.Y > extent) break;
+            var spanLimit = Math.Max(StrokeCoverage.TileSize, extent);
+            if (hi.X - lo.X > spanLimit || hi.Y - lo.Y > spanLimit) break;
             consumed++;
             if (p == previous)
             {
@@ -259,14 +268,19 @@ public sealed unsafe partial class BrushStroke
         if (bounds.IsEmpty) return true;
         const int side = StrokeCoverage.TileSize;
         var rows = (bounds.Bottom - 1) / side - bounds.Top / side + 1;
-        var damage = new SKRectI[rows];
+        // Each optical tile owns its depth and coverage. A pen stroke often
+        // spans only two or three tile rows, so distribute across both axes.
+        var columns = opticalDepth == null ? 1 : (bounds.Right - 1) / side - bounds.Left / side + 1;
+        var damage = new SKRectI[rows * columns];
         if (!computingCoverage) PrepareArea?.Invoke(bounds);
 
         void Render(int index)
         {
-            var area = Band(bounds, index, rows);
+            var area = Band(bounds, index / columns, rows);
             var changed = SKRectI.Empty;
-            for (var x = bounds.Left / side * side; x < bounds.Right; x += side)
+            var left = (bounds.Left / side + index % columns) * side;
+            var stop = columns == 1 ? bounds.Right : Math.Min(bounds.Right, left + side);
+            for (var x = left; x < stop; x += side)
             {
                 var right = Math.Min(x + side, width);
                 var first = right;
@@ -291,14 +305,12 @@ public sealed unsafe partial class BrushStroke
                         var a = segments[run];
                         var b = segments[i - 1];
                         var span = new Segment(a.A, b.B, a.Start, b.End, a.StartFlow, b.EndFlow);
-                        for (var y = area.Top; y < area.Bottom; y++)
-                            SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, span, depth, Projection.Forward, deferOpacity: true);
+                        SweepTile(x, area, ref first, ref end, span, depth, Projection.Forward);
                         run = -1;
                     }
                     if (i == count) break;
                     if (projection == Projection.Empty) continue;
-                    for (var y = area.Top; y < area.Bottom; y++)
-                        SweepVector(coverage.WritableRowSegment(x, y, side), x, y, ref first, ref end, s, depth, projection, deferOpacity: true);
+                    SweepTile(x, area, ref first, ref end, s, depth, projection);
                 }
                 if (depth != null)
                     for (var y = area.Top; y < area.Bottom; y++)
@@ -312,9 +324,9 @@ public sealed unsafe partial class BrushStroke
         // At partial flow each pass integrates exposure. Account for the
         // complete input batch when deciding whether to parallelize tile rows.
         var passes = opticalDepth == null ? 1 : count;
-        if (rows == 1 || (long)bounds.Width * bounds.Height * passes < ParallelBrushPixels)
-            for (int i = 0; i < rows; i++) Render(i);
-        else Parallel.For(0, rows, Render);
+        if (damage.Length == 1 || (long)bounds.Width * bounds.Height * passes < ParallelBrushPixels)
+            for (int i = 0; i < damage.Length; i++) Render(i);
+        else Parallel.For(0, damage.Length, Render);
         dirty = RecordDamage(damage);
         return true;
     }

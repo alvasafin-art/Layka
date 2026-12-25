@@ -202,6 +202,33 @@ public class ContinuousBrushTests
         Assert.Equal(0, result.GetPixel(70, 45).Alpha);
     }
 
+    [Theory]
+    [InlineData(.8, .42)]
+    [InlineData(0, .12)]
+    [InlineData(1, 1)]
+    public void Pressure_batches_match_individual_samples_across_partial_tiles(double hardness, double flow)
+    {
+        using var source = Pixels.NewColor(287, 213);
+        var settings = BrushSettings.PaintDefaults with
+        {
+            Size = 121, Hardness = hardness, Flow = flow, PressureSize = true, PressureFlow = true
+        };
+        using var batched = new BrushStroke(source, settings, BrushMode.Paint, SKColors.Black);
+        using var single = new BrushStroke(source, settings, BrushMode.Paint, SKColors.Black);
+        using var actual = batched.Working;
+        using var expected = single.Working;
+        var samples = Enumerable.Range(0, 100).Select(i => new BrushSample(
+            new(285.5f - i * 3.25f, 95.25f + 93 * MathF.Sin(i * .072f)), .6f + .4f * MathF.Sin(i * .18f))).ToArray();
+        foreach (var run in samples.Chunk(16))
+        {
+            batched.AddPoints(run);
+            foreach (var sample in run) single.AddSample(sample);
+            var a = actual.GetPixelSpan();
+            var b = expected.GetPixelSpan();
+            for (int i = 3; i < a.Length; i += 4) Assert.InRange(Math.Abs(a[i] - b[i]), 0, 1);
+        }
+    }
+
     [Fact]
     public void Bounded_input_publishes_the_same_pixels_and_can_commit_before_the_next_dispatch()
     {
