@@ -646,7 +646,7 @@ public sealed partial class EditorSession
 
     public bool CanReuseCanvasPan => CanUseRegularViewport && DocumentRenderer.CanReuseViewportPan(document);
 
-    public DocumentRenderer.CachedCanvasFrame? CaptureSmallCanvasFrame() => CanCaptureCanvasFrame && Transform != null &&
+    public DocumentRenderer.CachedCanvasFrame? CaptureSmallCanvasFrame() => CanCaptureCanvasFrame && Transform is { ShapePreview: null } &&
         !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All && SoloLayerId == null && comparisonGroup == null
         ? DocumentRenderer.CaptureCachedCanvasFrame(document) : null;
 
@@ -664,7 +664,7 @@ public sealed partial class EditorSession
     }
 
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
-        GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
+        GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform is { ShapePreview: null } &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
             SoloLayerId == null && comparisonGroup == null && fontSample == null)
             ? DocumentRenderer.CaptureViewport(document, size, view) : null;
@@ -678,6 +678,7 @@ public sealed partial class EditorSession
         if (mockupViewport != null) return new(mockupViewport.Clone());
         return new EditorSession(document.Clone())
         {
+            capturedShapePreview = Transform?.ShapePreview ?? capturedShapePreview,
             editingAlphaChannel = editingAlphaChannel, VisibleRgbChannels = VisibleRgbChannels, AlphaChannelOverlay = AlphaChannelOverlay,
             SoloLayerId = SoloLayerId, comparisonGroup = comparisonGroup, fontSample = fontSample?.Clone()
         };
@@ -784,7 +785,7 @@ public sealed partial class EditorSession
     }
 
     public bool TryRenderLayerMove(SKBitmap target, SKRectI viewport, SKRectI area, RenderView view) =>
-        Transform != null && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All
+        Transform is { ShapePreview: null } && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All
         && SoloLayerId == null && comparisonGroup == null && fontSample == null
         && Transform.TryRenderMoveView(target, viewport, area, view);
 
@@ -804,7 +805,11 @@ public sealed partial class EditorSession
     {
         // Solo ends by itself when its layer is deleted, merged away or undone out of existence.
         if (SoloLayerId is { } id && document.Find(id) == null) SoloLayerId = null;
-        return SoloLayerId is { } solo ? SoloOptions(solo) : null;
+        var options = SoloLayerId is { } solo ? SoloOptions(solo) : null;
+        if ((Transform?.ShapePreview ?? capturedShapePreview) is not { } shapes) return options;
+        var replacements = options?.Overrides ?? new Dictionary<Guid, Layer>();
+        foreach (var layer in shapes.Value) replacements.TryAdd(layer.Id, layer);
+        return new RenderOptions { Overrides = replacements };
     }
 
     /// <summary>A fresh flattened copy, independent of the preview, for export and Copy Merged.</summary>

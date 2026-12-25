@@ -525,6 +525,7 @@ public sealed partial class TransformEdit
     {
         if (maskTarget != null) maskTarget.MaskTransform = layers[0].Layer.Transform;
         session.UpdateChannelTransformPreview(this);
+        RefreshShapePreview();
     }
 
     private SKRectI Area()

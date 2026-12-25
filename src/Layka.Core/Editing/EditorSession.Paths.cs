@@ -33,9 +33,10 @@ public sealed partial class EditorSession
             ? style.Kind == ShapeKind.Path ? style.Path : ShapeOutline(style, pixels)
             : null;
 
-    private static VectorPath ShapeOutline(ShapeStyle style, SKBitmap pixels)
+    private static VectorPath ShapeOutline(ShapeStyle style, SKBitmap pixels) => ShapeOutline(style, pixels.Width, pixels.Height);
+
+    private static VectorPath ShapeOutline(ShapeStyle style, double w, double h)
     {
-        double w=pixels.Width, h=pixels.Height;
         if (style.IsRadial() || style.Corners != null) return style.ParametricOutline(w, h, style.OutlineInset(w, h));
         var nodes=new List<BezierNode>();
         void Corner(double x,double y)

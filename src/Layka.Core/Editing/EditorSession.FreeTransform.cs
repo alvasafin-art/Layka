@@ -11,7 +11,16 @@ public sealed class FreeTransformSession
     internal bool OnlyLayoutMoves { get; private set; } = true;
     internal bool UsedFixedPivot { get; private set; }
     internal WarpMesh? OriginalWarp { get; }
-    public bool ScaleStyles { get; set; }
+    public bool ScaleStyles
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Initial.RefreshScaledStyles();
+        }
+    }
     public int? Anchor { get; private set; } = 4;
     public SKPoint Pivot { get; private set; }
     public SKRect OriginalFrame => Initial.StartFrame;
@@ -68,7 +77,8 @@ public sealed partial class TransformEdit
 {
     private readonly SKPoint[]? startQuad;
 
-    internal TransformEdit NextGesture() => new(session, Layers.ToList(), masks.Select(m => m.Layer).ToList(), maskTarget, previous: this);
+    internal TransformEdit NextGesture() => new(session, Layers.ToList(), masks.Select(m => m.Layer).ToList(), maskTarget, previous: this)
+        { ShapePreview = ShapePreview };
 
     private SKPoint[] MapSharedCorners()
     {
@@ -166,20 +176,25 @@ public sealed partial class TransformEdit
     {
         foreach (var (layer, start) in layers)
         {
-            // Bitmap effects already follow their source matrix. Only regenerated
-            // caches need their local style lengths adjusted.
-            if (layer.Shape == null && layer.Text == null) continue;
-            var scale = Math.Sqrt(layer.Transform.Width / start.Width * (layer.Transform.Height / start.Height));
-            if (!double.IsFinite(scale) || Math.Abs(scale - 1) < 1e-6) continue;
-            if (layer.Effects is { } effects) layer.Effects = Layer.ScaleWarpEffects(effects, scale).Clamped();
-            if (layer.Shape is { } shape)
-                layer.Shape = (shape with
-                {
-                    StrokeWidth = shape.StrokeWidth * scale, LineWidth = shape.LineWidth * scale,
-                    CornerRadius = shape.CornerRadius * scale, Corners = shape.Corners?.Scaled(scale),
-                    ContourMargin = shape.ContourMargin * scale
-                }).Clamped();
+            ScaleLiveStyle(layer, start);
         }
+    }
+
+    private static void ScaleLiveStyle(Layer layer, LayerTransform start)
+    {
+        // Bitmap effects already follow their source matrix. Only regenerated
+        // caches need their local style lengths adjusted.
+        if (layer.Shape == null && layer.Text == null) return;
+        var scale = Math.Sqrt(layer.Transform.Width / start.Width * (layer.Transform.Height / start.Height));
+        if (!double.IsFinite(scale) || Math.Abs(scale - 1) < 1e-6) return;
+        if (layer.Effects is { } effects) layer.Effects = Layer.ScaleWarpEffects(effects, scale).Clamped();
+        if (layer.Shape is { } shape)
+            layer.Shape = (shape with
+            {
+                StrokeWidth = shape.StrokeWidth * scale, LineWidth = shape.LineWidth * scale,
+                CornerRadius = shape.CornerRadius * scale, Corners = shape.Corners?.Scaled(scale),
+                ContourMargin = shape.ContourMargin * scale
+            }).Clamped();
     }
 }
 

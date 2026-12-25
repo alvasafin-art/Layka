@@ -664,19 +664,27 @@ public sealed partial class EditorSession
     }
 
     public static SKBitmap RenderShape(ShapeStyle style, int width, int height, ColorDepth depth = ColorDepth.Eight, Layka.ColorManagement.RgbProfile? profile = null)
+        => RenderShape(style, width, height, depth, profile, width, height);
+
+    // Keep corner radii, stroke widths and gradient geometry in final document units
+    // even when a very large interactive preview uses a smaller backing surface.
+    private static SKBitmap RenderShape(ShapeStyle style, int width, int height, ColorDepth depth,
+        Layka.ColorManagement.RgbProfile? profile, int rasterWidth, int rasterHeight)
     {
         style = style.Clamped();
-        var pixels = Pixels.NewWorkingColor(width, height, depth, profile ?? Layka.ColorManagement.RgbProfile.Srgb);
+        var pixels = Pixels.NewWorkingColor(rasterWidth, rasterHeight, depth, profile ?? Layka.ColorManagement.RgbProfile.Srgb);
         using var canvas = new SKCanvas(pixels);
+        if (width != rasterWidth || height != rasterHeight) canvas.Scale((float)rasterWidth / width, (float)rasterHeight / height);
         using var paint = new SKPaint { IsAntialias = true };
         // Draw aligned strokes from exactly the same curve the node editor presents.
         if (style.StrokeOptions != null && style.Kind is not (ShapeKind.Line or ShapeKind.Path))
-            style = style with { Kind = ShapeKind.Path, Path = ShapeOutline(style, pixels), Corners = null };
+            style = style with { Kind = ShapeKind.Path, Path = ShapeOutline(style, width, height), Corners = null };
         using var gradientPath = style.FillGradient?.Angular == true || style.StrokeGradient?.Angular == true
             ? style.Path?.Build(width, height) : null;
         var gradientBounds = gradientPath?.TightBounds;
-        using var fillShader = style.FillGradient?.Shader(pixels, gradientBounds);
-        using var strokeShader = style.StrokeEnabled && style.Stroke != null ? style.StrokeGradient?.Shader(pixels, gradientBounds) : null;
+        var frame = SKRect.Create(width, height);
+        using var fillShader = style.FillGradient?.Shader(frame, pixels.ColorSpace, gradientBounds, profile);
+        using var strokeShader = style.StrokeEnabled && style.Stroke != null ? style.StrokeGradient?.Shader(frame, pixels.ColorSpace, gradientBounds, profile) : null;
         var strokeWidth = style.Kind == ShapeKind.Line ? (float)style.LineWidth
             : style.StrokeEnabled && style.Stroke != null ? (float)Math.Min(style.StrokeWidth, Math.Min(width, height)) : 0;
         using var dash = style.StrokeEnabled && strokeWidth > 0 ? style.Dash?.CreateEffect(strokeWidth) : null;
