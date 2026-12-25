@@ -108,7 +108,7 @@ public class BrushSnapshotTests
         using var original = mask ? Pixels.NewMask(800, 800, 208) : Pixels.NewColor(800, 800, depth);
         if (!mask) original.Erase(SKColors.DarkSlateGray);
         using var selection = Pixels.NewMask(800, 800, 179);
-        var settings = new BrushSettings { Size = 80, Spacing = .0625, PressureSize = false, PressureFlow = true, Flow = .67, Opacity = .83, Hardness = .27 };
+        var settings = new BrushSettings { Size = 80, StampMode = true, Spacing = .0625, PressureSize = false, PressureFlow = true, Flow = .67, Opacity = .83, Hardness = .27 };
         using var batched = new BrushStroke(original, settings, mode, SKColors.OrangeRed) { Selection = selection };
         using var individual = new BrushStroke(original, settings, mode, SKColors.OrangeRed) { Selection = selection };
         using var actual = batched.Working;

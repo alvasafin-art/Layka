@@ -14,8 +14,8 @@ public class BrushTipTests
         Assert.True(BrushPresets.All.Count >= 8);
         Assert.Collection(BrushPresets.All.Take(2),
             soft => Assert.Equal(new BrushPreset("Soft", BrushSettings.PaintDefaults with
-                { Hardness = 0, Spacing = BrushSettings.SoftPresetSpacing }), soft),
-            hard => Assert.Equal(new BrushPreset("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }), hard));
+                { Hardness = 0 }, RestoreSize: false), soft),
+            hard => Assert.Equal(new BrushPreset("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }, RestoreSize: false), hard));
     }
 
     [Theory]

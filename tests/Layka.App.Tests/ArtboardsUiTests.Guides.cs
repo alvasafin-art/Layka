@@ -14,6 +14,82 @@ namespace Layka.App.Tests;
 
 public partial class ArtboardsUiTests
 {
+    [AvaloniaFact]
+    public async Task Alt_pressed_during_a_title_move_previews_and_commits_a_copy()
+    {
+        Settings.Persist = false;
+        var window = new MainWindow { Width = 1200, Height = 800 };
+        var session = EditorSession.NewCanvas(160, 120, SKColors.Coral);
+        session.ConvertToArtboards("Poster", -100, 20);
+        var original = session.ActiveArtboard!;
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.Move);
+            var canvas = window.Canvas;
+            canvas.Fit();
+            await Settle(canvas);
+            var start = canvas.TranslatePoint(canvas.ToScreen(default), window)!.Value + new Vector(8, -10);
+            var end = start + new Vector(200 * canvas.UnitsPerPixel, 0);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            Assert.NotEqual(default, canvas.ArtboardPreviewOffset);
+            canvas.ModifierKeyChanged(Key.LeftAlt, KeyModifiers.None, true);
+            Assert.Equal(SKRect.Create(200, 0, 160, 120), canvas.ArtboardCopyPreviewBounds);
+            Assert.Equal(default, canvas.ArtboardPreviewOffset);
+            Assert.Single(session.Artboards);
+            window.MouseUp(end, MouseButton.Left, RawInputModifiers.Alt);
+            Assert.Equal(2, session.Artboards.Count);
+            Assert.Equal(original.Bounds, session.Artboards[0].Bounds);
+            Assert.Equal(SKRectI.Create(100, 20, 160, 120), session.ActiveArtboard!.Bounds);
+            session.Undo();
+            Assert.Equal(original.Id, Assert.Single(session.Artboards).Id);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Switching_artboards_does_not_apply_a_region_draft_to_the_same_number_on_another_page()
+    {
+        Settings.Persist = false;
+        var window = new MainWindow { Width = 1200, Height = 800 };
+        var session = EditorSession.NewCanvas(240, 180, SKColors.White);
+        session.ConvertToArtboards("First");
+        var first = session.ActiveArtboard!.Id;
+        session.AddPromptRegion(new(20, 20, 90, 80));
+        session.AddArtboard("Second", SKRectI.Create(270, 0, 240, 180));
+        var second = session.ActiveArtboard!.Id;
+        session.AddPromptRegion(new(20, 20, 90, 80));
+        var other = session.AddPromptRegion(new(30, 30, 95, 90))!;
+        session.SelectArtboard(first);
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.PromptRegion);
+            var canvas = window.Canvas;
+            canvas.Fit();
+            await Settle(canvas);
+            canvas.ShowPromptRegions = false;
+            Point At(float x, float y) => canvas.TranslatePoint(canvas.ToScreen(new(x, y)), window)!.Value;
+            window.MouseDown(At(40, 40), MouseButton.Left);
+            window.MouseMove(At(100, 110), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(At(100, 110), MouseButton.Left);
+            Pump();
+            var input = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), t => t.Name == "RegionPromptInput");
+            input.Text = "Only on the first page";
+            var region = session.Document.PromptRegions.Last();
+            Assert.Equal(region.Number, session.RevealedPromptRegion);
+            session.SelectArtboard(second);
+            Pump();
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), t => t.Name == "RegionPromptInput");
+            Assert.Null(session.RevealedPromptRegion);
+            Assert.Equal(other, session.Document.PromptRegions.Last());
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(EditorTheme.Classic, "ru", "terracotta", 1440)]
     [InlineData(EditorTheme.LightNeutral, "en", "blue", 1040)]
@@ -79,6 +155,20 @@ public partial class ArtboardsUiTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             while (!canvas.ArtboardCopyPreviewReady) await Task.Delay(5, timeout.Token);
             await Settle(canvas);
+            // Headless normally plays back on the UI thread. Desktop Skia can run on a compositor thread.
+            var overlay = canvas.CaptureArtboards(SKMatrix.Identity, new Size(600, 320));
+            try
+            {
+                await Task.Run(() =>
+                {
+                    Assert.False(Avalonia.Threading.Dispatcher.UIThread.CheckAccess());
+                    using var pixels = Pixels.NewColor(600, 320);
+                    using var target = new SKCanvas(pixels);
+                    overlay.Labels(target);
+                    Assert.Equal(255, pixels.GetPixel(334, 30).Alpha);
+                }, timeout.Token);
+            }
+            finally { overlay.Release(); }
             Assert.True(Screenshots.Save(window, $"artboard-alt-{accent}"));
             var original = Sample(window, canvas, session, source, 30, 30);
             var tinted = Sample(window, canvas, session, source, 334, 30);

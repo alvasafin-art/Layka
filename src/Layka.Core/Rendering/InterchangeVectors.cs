@@ -7,13 +7,13 @@ namespace Layka.Rendering;
 public static class InterchangeVectors
 {
     internal static bool CanDraw(Layer layer) => !layer.Visible ||
-        layer.Mask == null && layer.VectorMask == null && layer.FilterSource == null && !layer.HasWarp
+        !layer.HasSvgAppearance && layer.Mask == null && layer.VectorMask == null && layer.FilterSource == null && !layer.HasWarp
         && layer.Effects?.Visible() is not { IsEmpty: false } && !layer.Clipped && layer.LayoutFrame == null
         && layer.FillOpacity == 1 && layer.BlendIf.IsIdentity
         && (layer.IsGroup ? (layer.Blend == BlendMode.Normal || layer.Blend == BlendMode.PassThrough) && layer.Children.All(CanDraw)
             : layer.Blend == BlendMode.Normal && layer.Matrix.Persp0 == 0 && layer.Matrix.Persp1 == 0
                 && (layer.SmartObject?.CanDrawVectors == true
-                    || layer.Shape is { Path: not null, Dash: null, StrokeOptions: null }));
+                    || layer.DrawVector || layer.Shape is { Path: not null, Dash: null, StrokeOptions: null }));
 
     internal static void Draw(SKCanvas canvas, IEnumerable<Layer> layers)
     {
@@ -30,6 +30,7 @@ public static class InterchangeVectors
                 var matrix = layer.Matrix;
                 canvas.Concat(in matrix);
                 if (layer.SmartObject is { } source) { source.DrawVectors(canvas, null); continue; }
+                if (layer.Vector is { } vector) { VectorRenderer.Draw(canvas, vector); continue; }
                 if (layer.Shape is not { Path: { } path } shape || layer.Pixels is not { } pixels) continue;
                 using var outline = path.Build(pixels.Width, pixels.Height);
                 using var paint = new SKPaint { IsAntialias = true };
@@ -61,7 +62,7 @@ public static class InterchangeVectors
     {
         if (!CanWrite(layers)) return null;
         var bounds = SKRect.Empty;
-        foreach (var layer in Document.Flatten(layers).Where(layer => layer.Visible && layer.Pixels != null))
+        foreach (var layer in Document.Flatten(layers).Where(layer => layer.Visible && layer.HasPixels))
             bounds = bounds.IsEmpty ? layer.Bounds : SKRect.Union(bounds, layer.Bounds);
         if (bounds.IsEmpty || !DocumentLimits.FitsSurface((long)Math.Ceiling(bounds.Width), (long)Math.Ceiling(bounds.Height))) return null;
         using var stream = new MemoryStream();

@@ -83,8 +83,18 @@ public sealed partial class MainWindow
         if (task == AiTaskKind.ObjectSelection) return current;
         // An explicit saved or drafted choice wins only while it is still offered. Keeping `current`
         // as the fallback when the picker is empty preserves reconnect and provider diagnostics.
-        return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, HasExplicitPanelChoice(task)) ?? current;
+        var choice = ImageOperationModels.PreferredChoice(task, PanelModels(task), current, HasExplicitPanelChoice(task));
+        if (choice != null) return choice;
+        // The picker cache may predate a settings change. Recheck a saved route
+        // against its own registration, independent of the currently rendered list.
+        return current?.Direct is { Route: ImageGenerationRoute.DirectApi } direct
+            ? current with { Available = RegisteredApiModel(current, direct) && direct.Availability(task) == null }
+            : current;
     }
+
+    private bool RegisteredApiModel(ImageModelChoice choice, DirectImageGenerator direct) =>
+        settings.ExternalModelsEnabled && !ImageOperationModels.IsHidden(aiTasks, settings, choice) &&
+        (direct.Connection is null or { Legacy: true } || ImageOperationModels.ApiCatalog(settings, direct).ContainsKey(direct.Model));
 
     private ImageModelChoice? ConfiguredPanelChoice(AiTaskKind task)
     {
@@ -224,15 +234,18 @@ public sealed partial class MainWindow
         if (!AiGenerationControls.IsOperationEnabled(task)) return new(task, false, "Unavailable");
         if (task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && PanelRoute(task) == ImageGenerationRoute.BuiltIn)
             return new(task, target != null && !localSelectionBusy, target == null ? "Open a document first." : null);
-        if (DirectImageFor(task) is { } direct)
+        if (PanelChoice(task) is { Direct: { } direct } choice)
         {
-            if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
+            if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.GenerateSvg or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
                 && ImageOperationModels.GenerationOnly(settings, direct)?.Contains(direct.Model) == true)
                 return new(task, false, "This API model generates images only. Choose an image editing model.");
             var references = ReferencesFor(target)?.Count ?? 0;
             var options = AiOptions(task, PanelEngine(task));
             var reason = direct.Availability(task, references, task == AiTaskKind.GenerativeExpand
                 ? options.ExpansionMode == AiExpansionMode.MaskedRegion : null);
+            if (reason == null && direct.Route == ImageGenerationRoute.DirectApi &&
+                !RegisteredApiModel(choice, direct))
+                reason = "Choose the image model in AI Settings → Image generation.";
             if (reason == null && direct.MaskResolutionUnavailable(task, options.ExpansionMode, options.ApiResolution, options.ApiQuality, references))
                 reason = MaskSizeWarning;
             return reason == null ? AiTaskAvailability.Resolve(target, direct.PromptProfile(), task, CropExpands)
@@ -303,6 +316,11 @@ public sealed partial class MainWindow
         button.Name = "CompareAiVariants";
         Controls.HoldComparison.Attach(button, held =>
         {
+            if (held && target == session && editorInToolbar)
+            {
+                ToolbarState.ContextPaused = true;
+                RefreshAiContextBounds();
+            }
             target.CompareWithoutVariants(held ? group : null);
             if (!held && ActiveTutorial is { } run && run.Editor == target) run.Compared = true;
         });
@@ -315,10 +333,10 @@ public sealed partial class MainWindow
         if (generativeExpandButton != null) generativeExpandButton.IsEnabled = CanRunAi(AiTaskKind.GenerativeExpand);
         if (aiContextHost.Child != null) RefreshGenerationDock();
         RefreshObjectModelChoices();
-        RefreshAiContextBounds();
         if (toolButtons.TryGetValue(Tool.RemoveObject, out var removeTool)) removeTool.IsEnabled = canvas.AiToolsAvailable?.Invoke() == true;
         if (aiContextHost.Child == null) return;
         RefreshToolbarAi();
+        RefreshAiContextBounds();
         aiTaskMenuButton.IsVisible = session != null && !ToolbarAiMode;
         shownConnection = aiTasks.ConnectionState;
         var variantGroup = session?.AiVariantGroup;
@@ -414,26 +432,66 @@ public sealed partial class MainWindow
         aiProgressHost.Children.Add(cancel);
     }
 
-    private SKRectI? previewContext;
-    private int previewRevision;
+    private IDisposable? contextPreviewTimer;
     private bool aiContextRefreshQueued;
 
-    internal async Task PreviewAiContext(SKRectI bounds)
+    private void CancelContextPreview()
     {
-        var revision = ++previewRevision;
-        previewContext = bounds;
+        contextPreviewTimer?.Dispose();
+        contextPreviewTimer = null;
+    }
+
+    private void ResumePromptContext()
+    {
+        if (!editorInToolbar || session == null || !aiComposer.IsVisible || ToolbarBusy || !ToolbarState.ContextPaused) return;
+        ToolbarState.ContextPaused = false;
         RefreshAiContextBounds();
-        aiFloatingHost.IsVisible = false;
-        try { await Task.Delay(TimeSpan.FromSeconds(2)); }
-        finally
+    }
+
+    private void PreviewSelectionContext()
+    {
+        if (session?.Selection == null || ToolbarBusy) return;
+        if (SelectionContextBounds(ContextTask(), settings.AiSelectionContextPercent) is { } area)
+            PreviewAiContext(area);
+    }
+
+    internal void PreviewAiContext(SKRectI bounds)
+    {
+        CancelContextPreview();
+        canvas.SetAiContext(bounds, explain: true);
+        contextPreviewTimer = DispatcherTimer.RunOnce(() =>
         {
-            if (revision == previewRevision)
-            {
-                previewContext = null;
-                RefreshAiContextBounds();
-                RefreshAiFloatingUi();
-            }
-        }
+            contextPreviewTimer = null;
+            RefreshAiContextBounds();
+        }, TimeSpan.FromSeconds(2));
+    }
+
+    private AiTaskKind ContextTask()
+    {
+        if (session?.Tool == Tool.RemoveObject) return AiTaskKind.RemoveObject;
+        if (PreparingExpansion) return AiTaskKind.GenerativeExpand;
+        return EditorTask is AiTaskKind.GenerativeExpand or AiTaskKind.RemoveObject ? EditorTask : AiTaskKind.GenerativeFill;
+    }
+
+    private SKRectI? SelectionContextBounds(AiTaskKind task, int percent)
+    {
+        if (session?.Selection is not { } selection) return null;
+        var bounds = AutomaticAiMask.ContourBounds(selection);
+        if (bounds.IsEmpty) return null;
+        return UsesFullNanoBananaFrame(task) ? session.Document.Bounds
+            : AutomaticAiMask.Geometry(bounds, session.Document.Bounds, percent).Bounds;
+    }
+
+    private bool PreparingSelectionContext()
+    {
+        if (session == null || settings.CanvasOnly || ToolbarBusy || settings.AiContextMode == AiContextDisplay.Never) return false;
+        if (settings.AiContextMode == AiContextDisplay.Always) return true;
+        if (session.Tool == Tool.RemoveObject && session.IsPaintingSelection) return true;
+        if (session.Tool == Tool.Crop || session.FreeTransform != null || session.WarpEdit != null) return false;
+        if (PreparingExpansion) return true;
+        if (editorInToolbar ? !aiComposer.IsVisible || ToolbarState.ContextPaused : !DockEditorVisible) return false;
+        return EditorTask is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand ||
+            session.IsPaintingSelection && EditorTask == AiTaskKind.ImageEdit;
     }
 
     private void RefreshAiContextBounds()
@@ -443,30 +501,22 @@ public sealed partial class MainWindow
             canvas.AiContextBounds = run.Editor.Document.Bounds;
             return;
         }
-        if (previewContext is { } preview) { canvas.AiContextBounds = preview; return; }
-        if (editorInToolbar && session != null && !aiToolsOpen && session.Tool != Tool.RemoveObject)
+        if (contextPreviewTimer != null && !ToolbarBusy && !settings.CanvasOnly && session?.Selection != null) return;
+        CancelContextPreview();
+        if (session?.Selection == null || !PreparingSelectionContext())
         {
             canvas.AiContextBounds = null;
             return;
         }
-        SKRectI? context = null;
-        // The toolbar changes to Fill on release. Preview its mask while the brush is still down.
-        var contextTask = editorInToolbar && session?.IsPaintingSelection == true ? AiTaskKind.GenerativeFill : EditorTask;
-        if ((contextTask is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject || contextTask == AiTaskKind.GenerativeExpand && session?.Tool != Tool.Crop) && settings.AiShowContextBounds
-            && (DirectImageFor(contextTask) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected)
-            && session is { Selection: { } selection } && (!canvas.IsDragging || session.IsPaintingSelection))
-        {
-            var bounds = AutomaticAiMask.ContourBounds(selection);
-            if (!bounds.IsEmpty)
-                context = UsesFullNanoBananaFrame(contextTask) ? session.Document.Bounds
-                    : AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
-        }
-        canvas.AiContextBounds = context;
+        var task = ContextTask();
+        canvas.AiContextBounds = settings.AiContextMode == AiContextDisplay.Always ||
+            DirectImageFor(task) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected
+            ? SelectionContextBounds(task, settings.AiSelectionContextPercent) : null;
     }
 
     private void QueueAiContextBoundsRefresh()
     {
-        if (aiContextRefreshQueued || !settings.AiShowContextBounds) return;
+        if (aiContextRefreshQueued || !PreparingSelectionContext()) return;
         aiContextRefreshQueued = true;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
@@ -587,6 +637,7 @@ public sealed partial class MainWindow
             if (refreshingAiEngine || aiEngineCombo.SelectedItem is not ImageModelChoice model) return;
             var task = ImageOperationModels.ModelTask(EditorTask);
             modelDrafts[task] = model;
+            ResumePromptContext();
             RefreshAiUi();
         };
         Locale.Tip(aiEngineCombo, "Image model for this operation");
@@ -689,15 +740,8 @@ public sealed partial class MainWindow
     {
         if (!NeedsNanoBananaLaunchCheck(task, choice)) return false;
         if (ImageOperationModels.IsHidden(aiTasks, settings, choice!)) return false;
-        if (choice!.Direct is { } direct)
-        {
-            // A Direct API route can arm the launch-time provider check only with an enabled
-            // connection that actually holds a key.
-            if (direct.Route != ImageGenerationRoute.DirectApi || direct.ConnectionDisabled) return false;
-            try { return !string.IsNullOrWhiteSpace(direct.ConnectionKey(direct.Api.CredentialEndpoint)); }
-            catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            { return false; }
-        }
+        // Direct choices already passed the operation contract. Do not resurrect a rejected model.
+        if (choice!.Direct != null) return false;
         // A connected ComfyUI with credits genuinely offers the paid Nano Banana utility. A saved
         // or drafted ComfyUI choice may also stay visible while it reconnects (an automatic default
         // may not), as long as external models and the ComfyUI address are configured.
@@ -725,7 +769,7 @@ public sealed partial class MainWindow
     private bool AiProgressInEditor => aiComposer.IsVisible || aiFloatingHost.IsVisible && !settings.AiFloatingCollapsed ||
         DockEditorVisible && dock.Presents(generationSection);
 
-    private bool ShowSelectionPanel => !ToolbarAiMode && !settings.CanvasOnly && !DockEditorVisible && previewContext == null && session != null && (session.Selection != null || session.Document.PromptRegions.Count > 0) && !session.IsPaintingSelection
+    private bool ShowSelectionPanel => !ToolbarAiMode && !settings.CanvasOnly && !DockEditorVisible && session != null && (session.Selection != null || session.Document.PromptRegions.Count > 0) && !session.IsPaintingSelection
         && session.Tool != Tool.RemoveObject && !(session.Tool == Tool.Wand && session.WandMode == WandMode.Object && canvas.IsDragging)
         && (DirectImageFor(EditorTask) != null || DirectImageFor(AiTaskKind.GenerativeFill) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected);
 
@@ -1220,6 +1264,7 @@ public sealed partial class MainWindow
         try
         {
             var previousServer = settings.ComfyServerUrl;
+            var previousPadding = settings.AiSelectionContextPercent;
             if (firstRun)
             {
                 var setup = new AiSetupWizard(settings, aiTasks, firstRunBack);
@@ -1229,13 +1274,31 @@ public sealed partial class MainWindow
                 _ = InstallFirstRunModels(setup);
                 firstRunAccepted?.Invoke();
             }
-            else if (!await AiDialogs.SettingsDialog(this, settings, aiTasks, page, field, operation)) return;
+            else
+            {
+                void PreviewPadding(int percent)
+                {
+                    if (!ToolbarBusy && SelectionContextBounds(ContextTask(), percent) is { } area)
+                        canvas.SetAiContext(area, explain: true);
+                }
+                CancelContextPreview();
+                try
+                {
+                    if (!await AiDialogs.SettingsDialog(this, settings, aiTasks, page, field, operation, previewPadding: PreviewPadding)) return;
+                }
+                finally { RefreshAiContextBounds(); }
+            }
             dock.SetTabbed(settings.TabbedPanels);
             aiTasks.ConnectionTimeoutSeconds = settings.ComfyConnectionTimeoutSeconds;
             aiTasks.SelectedEngine = aiTasks.Engines.Find(settings.AiEngineId);
             modelDrafts.Clear();
             RefreshEditorModels();
             RefreshAiUi();
+            if (settings.AiSelectionContextPercent != previousPadding && settings.AiContextMode != AiContextDisplay.Never)
+            {
+                if (canvas.AiContextBounds is { } area) canvas.SetAiContext(area, explain: true);
+                else PreviewSelectionContext();
+            }
             RefreshObjectModelChoices();
             var discoverComfy = Settings.Persist && previousServer != settings.ComfyServerUrl &&
                 aiTasks.ConnectionState == ComfyConnectionState.Disconnected;
@@ -1251,6 +1314,7 @@ public sealed partial class MainWindow
 
     private async Task ShowAiAdvanced()
     {
+        ResumePromptContext();
         var previous = aiTasks.SelectedEngine;
         var task = editorInToolbar || DockEditorVisible || session?.Selection != null ? EditorTask : AiTaskKind.ImageEdit;
         if (DirectImageFor(task) is { } direct)
@@ -1344,7 +1408,7 @@ public sealed partial class MainWindow
             : AiDimensions.FromMegapixels(profile.Megapixels, aspect.Width, aspect.Height);
         AiPromptResult? options = null;
         if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale)
-            options = new(initialPrompt, fallback.Width, fallback.Height, profile.Seed, Variants: runCount);
+            options = new(initialPrompt, fallback.Width, fallback.Height, appendTo == null ? profile.Seed : -1, Variants: runCount);
         else
         {
             var host = new StackPanel { Name = "AiDialogReferences" };
@@ -1437,6 +1501,11 @@ public sealed partial class MainWindow
             var request = new AiTaskRequest
             {
                 Task = task, CollectVariants = collectVariants, AppendToVariants = appendTo, VariantSourceLayer = sourceLayer,
+                Generation = RegionPrompt.Supports(task) || task is AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand
+                    ? new AiGeneration(AiGeneration.ShortTitle(string.IsNullOrWhiteSpace(options.Prompt)
+                        ? regions.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.Prompt))?.Prompt ?? Locale.T(task.DisplayName()) : options.Prompt), chosenModel?.Name ?? engine?.Id ?? "",
+                        direct == null && engine?.PaidApi == false ? seed : null)
+                    : null,
                 Regions = regions,
                 RegionDelivery = delivery,
                 Scene=profile.Scene.Normalized(),
@@ -1477,6 +1546,12 @@ public sealed partial class MainWindow
                     offerRecovery: assistantSelectionTarget == null ? OfferDirectImageRecovery : null)
                 : await aiTasks.RunAsync(editor, request, TargetAvailable, cancellation, ExpansionFrameUnchanged,
                     allowTransaction: assistantSelectionTarget != null);
+            if (task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand &&
+                aiToolbarStates.TryGetValue(targetSession, out var state) && aiTasks.OperationFor(targetSession)?.Status == AiOperationStatus.Completed)
+            {
+                state.ContextPaused = true;
+                if (session == targetSession) RefreshAiContextBounds();
+            }
             if (task == AiTaskKind.GenerateImage && direct == null && engine?.Binding(AiTaskKind.ImageEdit) != null &&
                 modelDrafts.ContainsKey(task) && !modelDrafts.ContainsKey(AiTaskKind.ImageEdit))
             {

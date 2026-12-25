@@ -13,9 +13,9 @@ public sealed partial class EditorSession
         if (!Enum.IsDefined(depth)) throw new ArgumentOutOfRangeException(nameof(depth));
         FinishInteraction();
         if (document.Depth == depth && document.AllLayers().All(l =>
-            (l.Pixels == null || Pixels.DepthOf(l.Pixels) == depth) && (l.FilterSource == null || Pixels.DepthOf(l.FilterSource) == depth))) return;
+            (l.Vector is { } v ? v.Depth == depth : l.Pixels == null || Pixels.DepthOf(l.Pixels) == depth) && (l.FilterSource == null || Pixels.DepthOf(l.FilterSource) == depth))) return;
         ValidateCanvasDepth(document.Width, document.Height, depth);
-        var sources = document.AllLayers().SelectMany(l => new[] { l.Pixels, l.FilterSource }).OfType<SKBitmap>()
+        var sources = document.AllLayers().SelectMany(l => new[] { l.IsVector ? null : l.Pixels, l.FilterSource }).OfType<SKBitmap>()
             .Where(b => Pixels.DepthOf(b) != depth).ToHashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         ValidateDepthBudget(sources, depth);
         var converted = new Dictionary<SKBitmap, SKBitmap>(ReferenceEqualityComparer.Instance);
@@ -28,7 +28,12 @@ public sealed partial class EditorSession
                 if (!converted.TryGetValue(image, out var result)) converted[image] = result = Pixels.ConvertDepth(image, depth);
                 return result;
             }
-            foreach (var layer in next.AllLayers()) { layer.Pixels = Convert(layer.Pixels); layer.FilterSource = Convert(layer.FilterSource); }
+            foreach (var layer in next.AllLayers())
+            {
+                if (layer.Vector is { } v) layer.SetVector(v.Size, v.Shape, v.Text, depth, v.Profile);
+                else layer.Pixels = Convert(layer.Pixels);
+                layer.FilterSource = Convert(layer.FilterSource);
+            }
             if (next.RasterPixels() > DocumentLimits.DocumentPixelBudget) throw new InvalidOperationException("The converted document exceeds its raster memory budget.");
         }
         catch { foreach (var bitmap in converted.Values) bitmap.Dispose(); throw; }
@@ -51,7 +56,7 @@ public sealed partial class EditorSession
             layer.SmartObject?.CollectBitmaps(retained, visited);
             if (onlyLayer != null)
             {
-                if (!ReferenceEquals(layer, onlyLayer) && layer.Pixels != null) retained.Add(layer.Pixels);
+                if (!ReferenceEquals(layer, onlyLayer) && layer.CachedPixels is { } cached) retained.Add(cached);
                 if (layer.FilterSource != null) retained.Add(layer.FilterSource);
             }
         }

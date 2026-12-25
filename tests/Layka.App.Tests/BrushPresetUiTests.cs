@@ -15,6 +15,35 @@ namespace Layka.App.Tests;
 public class BrushPresetUiTests
 {
     [Fact]
+    public void Portable_presets_keep_size_policy_across_documents_renames_and_import()
+    {
+        var index = new BrushLibraryIndex();
+        var a = EditorSession.NewCanvas(16, 16);
+        var b = EditorSession.NewCanvas(16, 16);
+        a.Tool = b.Tool = Tool.Brush;
+        var nib = new BrushPreset("Nib", BrushSettings.PaintDefaults with { Size = 125, Spacing = .7, StampMode = false });
+        index.UsePresetSize[BrushLibraryIndex.Key(nib.Name, true)] = false;
+        a.Brush = index.Select(a, nib, true);
+        b.Brush = index.Select(b, BrushPresets.All[2], false);
+        index.Remove("Nib", "Custom");
+        var current = index.ExportCurrent(a, "Single", a.Brush with { Size = 96 });
+        Assert.False(current.RestoreSize);
+        Assert.True(index.ExportCurrent(b, "Other", b.Brush).RestoreSize);
+        using var file = new MemoryStream();
+        Layka.IO.BrushFile.Write(file, [current, index.ExportSaved("Custom", nib.Settings)]);
+        file.Position = 0;
+        var imported = new BrushLibraryIndex();
+        foreach (var item in Layka.IO.BrushFile.Read(file))
+        {
+            var renamed = item with { Name = item.Name + " (2)" };
+            imported.Import(renamed);
+            Assert.False(imported.RestoresSize(new BrushPreset(renamed.Name, renamed.Settings), true));
+            Assert.Equal(83, imported.Resolve(renamed, true, b.Brush with { Size = 83 }).Size);
+            Assert.False(renamed.Settings.SeparateStamps);
+        }
+    }
+
+    [Fact]
     public void Updating_preserves_legacy_and_same_named_user_presets()
     {
         var settings = Settings.FromJson("""
@@ -42,15 +71,20 @@ public class BrushPresetUiTests
         index.Use(personal);
         index.Favorites.UnionWith([personal, builtin]);
         index.Collections[personal] = "Ink";
+        index.UsePresetSize[personal] = false;
+        index.UsePresetSize[builtin] = true;
         index.Remove("Soft", "Wash");
         var renamed = BrushLibraryIndex.Key("Wash", true);
         Assert.Equal(new[] { renamed, builtin }, index.Recent);
         Assert.Contains(renamed, index.Favorites);
         Assert.Equal("Ink", index.Collections[renamed]);
+        Assert.False(index.UsePresetSize[renamed]);
+        Assert.True(index.UsePresetSize[builtin]);
         index.Remove("Wash");
         Assert.Equal(builtin, Assert.Single(index.Favorites));
         Assert.Equal(builtin, Assert.Single(index.Recent));
         Assert.Empty(index.Collections);
+        Assert.Equal(builtin, Assert.Single(index.UsePresetSize.Keys));
     }
 
     [Fact]
@@ -116,6 +150,16 @@ public class BrushPresetUiTests
             var library = Open(window, out var flyout);
             var factory = Entries(library);
             Assert.Equal(BrushPresets.All.Count, factory.Length);
+            var diameter = 137;
+            session.Brush = session.Brush with { Size = diameter };
+            Click(factory[0]);
+            Assert.Equal(diameter, session.Brush.Size);
+            Click(factory[1]);
+            Assert.Equal(diameter, session.Brush.Size);
+            var sizePolicy = Assert.IsType<MenuItem>(factory[1].ContextMenu!.Items[1]);
+            Assert.False(sizePolicy.IsChecked);
+            sizePolicy.IsChecked = true;
+            sizePolicy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Click(factory[1]);
             Dispatcher.UIThread.RunJobs();
             Assert.True(flyout.IsOpen);
@@ -127,7 +171,7 @@ public class BrushPresetUiTests
             collection.SelectedIndex = 2;
             Assert.Single(Entries(library));
             collection.SelectedIndex = 3;
-            Assert.Single(Entries(library));
+            Assert.Equal(2, Entries(library).Length);
             collection.SelectedIndex = 0;
             Assert.Equal(factory.Length, Entries(library).Length);
             Dispatcher.UIThread.RunJobs();
@@ -165,7 +209,7 @@ public class BrushPresetUiTests
             var entries = Entries(library);
             Assert.Equal(factory.Length + 1, entries.Length);
             Click(entries[0]);
-            Assert.Equal(BrushPresets.All[0].Settings, session.Brush);
+            Assert.Equal(BrushPresets.All[0].Settings with { Size = saved.Size }, session.Brush);
             Click(entries[^1]);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(saved, session.Brush);
@@ -182,6 +226,8 @@ public class BrushPresetUiTests
                 reloaded = Settings.LoadFrom(path);
             }
             finally { File.Delete(path); }
+            Assert.True((tool == Tool.Eraser ? reloaded.EraserIndex : reloaded.BrushIndex)
+                .UsePresetSize[BrushLibraryIndex.Key("Hard", false)]);
             Assert.Contains(BrushLibraryIndex.Key("Hard", false),
                 (tool == Tool.Eraser ? reloaded.EraserIndex : reloaded.BrushIndex).Favorites);
             Assert.Equal(saved, (tool == Tool.Eraser ? reloaded.EraserPresets : reloaded.BrushPresets)["Мягкая"]);
@@ -203,7 +249,7 @@ public class BrushPresetUiTests
                 var afterRestart = Open(reopened, out var restoredFlyout);
                 var restored = Entries(afterRestart);
                 Click(restored[1]);
-                Assert.Equal(BrushPresets.All[1].Settings, fresh.Brush);
+                Assert.Equal(BrushPresets.All[1].Settings with { Size = saved.Size }, fresh.Brush);
                 Click(restored[^1]);
                 Assert.Equal(saved, fresh.Brush);
                 restoredFlyout.Hide();

@@ -42,6 +42,7 @@ public sealed record AiTaskRequest
 {
     public bool CollectVariants { get; init; }
     public Guid? AppendToVariants { get; init; }
+    public AiGeneration? Generation { get; init; }
     public Guid? VariantSourceLayer { get; init; }
     public bool? UseAssignedWorkflow { get; init; }
     public IReadOnlyDictionary<string, string>? ModelFileOverrides { get; init; }

@@ -43,7 +43,17 @@ public sealed class AiModelRoutingTests
             Assert.Equal("BetterToken", chosen.Direct?.Connection?.Name);
             Assert.Equal("nano-banana-3", chosen.Identifier);
             Assert.Equal("DirectApi:bettertoken:nano-banana-3", chosen.SelectionKey);
-            Assert.Contains(models, choice => choice.SelectionKey == chosen.SelectionKey);
+            if (task == AiTaskKind.Upscale)
+            {
+                Assert.Empty(models);
+                Assert.False(chosen.Available);
+                Assert.NotNull(chosen.Direct!.Availability(task));
+            }
+            else
+            {
+                Assert.Contains(models, choice => choice.SelectionKey == chosen.SelectionKey);
+                Assert.Null(chosen.Direct!.Availability(task));
+            }
             Assert.DoesNotContain(models, choice => choice.BuiltIn || choice.Engine.PaidApi && choice.Direct == null);
             Assert.Equal(0, comfy.ReadCapabilitiesCalls);
             Assert.Equal(0, comfy.TestConnectionCalls);

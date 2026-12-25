@@ -42,7 +42,7 @@ public sealed partial class EditorSession
     public static ClipboardLayers? CopiedLayers { get; set; }
 
     /// <summary>The active layer when it (or its mask) can take pixel edits.</summary>
-    public Layer? EditableLayer => IsEditingAlphaChannel ? alphaChannelProxy : ActiveLayer is { } layer && !PixelsLocked(layer) && (IsEditingMask || (layer.Pixels != null && !layer.IsLive)) ? layer : null;
+    public Layer? EditableLayer => IsEditingAlphaChannel ? alphaChannelProxy : ActiveLayer is { } layer && !PixelsLocked(layer) && (IsEditingMask || (!layer.IsLive && layer.HasPixels)) ? layer : null;
 
     public bool CanEditPixels => EditableLayer != null;
 
@@ -663,88 +663,12 @@ public sealed partial class EditorSession
         Invalidate(AffectedArea(layer));
     }
 
-    public static SKBitmap RenderShape(ShapeStyle style, int width, int height, ColorDepth depth = ColorDepth.Eight, Layka.ColorManagement.RgbProfile? profile = null)
+    public static SKBitmap RenderShape(ShapeStyle style, int width, int height, ColorDepth depth = ColorDepth.Eight, Layka.ColorManagement.RgbProfile? profile = null)        => VectorRenderer.RenderShape(style, width, height, depth, profile);
+
+    private void UpdateShapeSource(Layer layer, ShapeStyle style, int width, int height)
     {
-        style = style.Clamped();
-        var pixels = Pixels.NewWorkingColor(width, height, depth, profile ?? Layka.ColorManagement.RgbProfile.Srgb);
-        using var canvas = new SKCanvas(pixels);
-        using var paint = new SKPaint { IsAntialias = true };
-        // Draw aligned strokes from exactly the same curve the node editor presents.
-        if (style.StrokeOptions != null && style.Kind is not (ShapeKind.Line or ShapeKind.Path))
-            style = style with { Kind = ShapeKind.Path, Path = ShapeOutline(style, pixels), Corners = null };
-        using var gradientPath = style.FillGradient?.Angular == true || style.StrokeGradient?.Angular == true
-            ? style.Path?.Build(width, height) : null;
-        var gradientBounds = gradientPath?.TightBounds;
-        using var fillShader = style.FillGradient?.Shader(pixels, gradientBounds);
-        using var strokeShader = style.StrokeEnabled && style.Stroke != null ? style.StrokeGradient?.Shader(pixels, gradientBounds) : null;
-        var strokeWidth = style.Kind == ShapeKind.Line ? (float)style.LineWidth
-            : style.StrokeEnabled && style.Stroke != null ? (float)Math.Min(style.StrokeWidth, Math.Min(width, height)) : 0;
-        using var dash = style.StrokeEnabled && strokeWidth > 0 ? style.Dash?.CreateEffect(strokeWidth) : null;
-        paint.SetColor((SKColorF)new SKColor(style.Fill), pixels.ColorSpace);
-        paint.Shader = fillShader;
-        if (style.Kind == ShapeKind.Line)
-        {
-            var thickness = (float)style.LineWidth;
-            paint.Style = SKPaintStyle.Stroke;
-            paint.StrokeWidth = thickness;
-            paint.StrokeCap = SKStrokeCap.Round;
-            paint.PathEffect = dash;
-            var inset = new SKPoint(Math.Min(thickness, width) / 2, Math.Min(thickness, height) / 2);
-            var from = style.StartX is { } sx && style.StartY is { } sy ? new SKPoint((float)(sx * width), (float)(sy * height)) : inset;
-            var to = style.EndX is { } ex && style.EndY is { } ey ? new SKPoint((float)(ex * width), (float)(ey * height)) : new SKPoint(width - inset.X, height - inset.Y);
-            if (style.StrokeEnabled && style.StrokeOptions != null)
-            {
-                using var centerline = VectorStrokeGeometry.Line(style, width, height);
-                using var ink = VectorStrokeGeometry.Build(centerline, style, thickness);
-                paint.Style = SKPaintStyle.Fill; paint.PathEffect = null;
-                canvas.DrawPath(ink, paint);
-            }
-            else if (style.StrokeEnabled) canvas.DrawLine(from, to, paint);
-        }
-        else
-        {
-            var inset = strokeWidth / 2;
-            var rect = new SKRect(inset, inset, width - inset, height - inset);
-            void Draw()
-            {
-                if ((style.IsRadial() || style.Corners != null ? style.ParametricOutline(width, height, inset) : style.Path) is { } geometry)
-                {
-                    using var path = gradientPath == null ? geometry.Build(width, height) : null;
-                    canvas.DrawPath(gradientPath ?? path!, paint);
-                }
-                else if (style.Kind == ShapeKind.Ellipse) canvas.DrawOval(rect, paint);
-                else if (style.Kind == ShapeKind.RoundedRectangle)
-                {
-                    var radius = (float)Math.Max(0, Math.Min(style.CornerRadius, Math.Min(width, height) / 2.0) - inset);
-                    canvas.DrawRoundRect(rect, radius, radius, paint);
-                }
-                else canvas.DrawRect(rect, paint);
-            }
-            if (style.FillEnabled && style.Path is { Closed: true, IsFullyClosed: false } mixed)
-            {
-                using var closedContours = mixed.Build(width, height, closedOnly: true);
-                canvas.DrawPath(closedContours, paint);
-            }
-            else if (style.FillEnabled) Draw();
-            if (style.StrokeEnabled && style.Stroke is { } stroke && strokeWidth > 0)
-            {
-                paint.Shader = strokeShader;
-                paint.SetColor((SKColorF)new SKColor(stroke), pixels.ColorSpace);
-                paint.Style = SKPaintStyle.Stroke;
-                paint.StrokeWidth = strokeWidth;
-                paint.PathEffect = dash;
-                if (style.RoundCaps) paint.StrokeCap = SKStrokeCap.Round;
-                if (style.StrokeOptions != null && style.Path is { } path)
-                {
-                    using var centerline = path.Build(width, height);
-                    using var ink = VectorStrokeGeometry.Build(centerline, style, (float)style.StrokeWidth);
-                    paint.Style = SKPaintStyle.Fill; paint.PathEffect = null;
-                    canvas.DrawPath(ink, paint);
-                }
-                else Draw();
-            }
-        }
-        return pixels;
+        if (layer.IsVector) layer.SetVector(new(width, height), style, null, document.WorkingDepth, document.Profile);
+        else { layer.Pixels = RenderWorkingShape(style, width, height); layer.Shape = style; }
     }
 
     private SKBitmap RenderWorkingShape(ShapeStyle style, int width, int height) => RenderShape(style, width, height, document.WorkingDepth, document.Profile);
@@ -794,8 +718,8 @@ public sealed partial class EditorSession
     {
         style = style.Clamped();
         if (!DocumentLimits.FitsSurface((long)rect.Width, (long)rect.Height, document.WorkingDepth == ColorDepth.Sixteen ? 16 : 4)) { Problem?.Invoke($"That shape is too large. A shape can cover up to {DocumentLimits.MaxSurfaceMegapixels} megapixels."); return null; }
-        var layer = Layer.Raster(document.UniqueName(stem), RenderWorkingShape(style, (int)rect.Width, (int)rect.Height), rect.Left, rect.Top);
-        layer.Shape = style;
+        var layer = Layer.Artwork(document.UniqueName(stem), new((int)rect.Width, (int)rect.Height), shape: style,
+            depth: document.WorkingDepth, profile: document.Profile, x: rect.Left, y: rect.Top);
         layer.Opacity = Math.Clamp(opacity, 0, 1);
         Apply(stem, () => InsertAndReflow(layer));
         Invalidate(AffectedArea(layer));
@@ -832,7 +756,7 @@ public sealed partial class EditorSession
 
     public void ChangeShapeStyle(Layer layer, ShapeStyle style, bool preview = false, bool merge = false)
     {
-        if (layer.Shape == null || layer.Pixels is not { } pixels || PixelsLocked(layer)) return;
+        if (layer.Shape == null || !layer.HasPixels || PixelsLocked(layer)) return;
         style = style.Clamped();
         if (layer.Shape == style) return;
         if (PlanShapeStyle(layer, style) is not { } plan) { ReportShapeSize(); return; }
@@ -844,7 +768,7 @@ public sealed partial class EditorSession
 
     private (ShapeStyle Style, int Width, int Height, int Pad)? PlanShapeStyle(Layer layer, ShapeStyle style)
     {
-        var pixels = layer.Pixels!;
+        var pixels = layer.SourceSize;
         var width = pixels.Width; var height = pixels.Height;
         var pad = 0;
         if (style.Kind == ShapeKind.Line)
@@ -861,7 +785,7 @@ public sealed partial class EditorSession
         {
             bool primitive = style.Kind is not (ShapeKind.Line or ShapeKind.Path);
             if (primitive) style = style with { ContourMargin = layer.Shape!.OutlineInset(width, height) };
-            var outline = primitive ? style with { Kind = ShapeKind.Path, Path = ShapeOutline(style, pixels) } : style;
+            var outline = primitive ? style with { Kind = ShapeKind.Path, Path = VectorRenderer.ShapeOutline(style, pixels) } : style;
             var ink = VectorStrokeGeometry.InkBounds(outline, width, height);
             pad = Math.Max(pad, (int)Math.Ceiling(Math.Max(Math.Max(-ink.Left, ink.Right - width), Math.Max(-ink.Top, ink.Bottom - height))));
             if (primitive && pad > 0) style = style with { ContourMargin = style.ContourMargin + pad };
@@ -882,7 +806,7 @@ public sealed partial class EditorSession
     private void ApplyShapeStyle(Layer layer, (ShapeStyle Style, int Width, int Height, int Pad) plan, bool preview, bool merge)
     {
         var (style, width, height, pad) = plan;
-        var pixels = layer.Pixels!;
+        var pixels = layer.SourceSize;
         var before = AffectedArea(layer);
         void Change()
         {
@@ -909,7 +833,7 @@ public sealed partial class EditorSession
                 if (layer.VectorMask is { } vectorMask)
                     layer.VectorMask = RemapVectorGrid(vectorMask, pixels.Width, pixels.Height, -pad, -pad, width, height);
             }
-            layer.Pixels = RenderWorkingShape(style, width, height); layer.Shape = style;
+            UpdateShapeSource(layer, style, width, height);
             if (layer.MaskLinked && maskPlacement is { } placement) layer.PlaceMask(placement);
             if (pad > 0) ReflowLayoutAncestors(layer);
         }
@@ -935,11 +859,11 @@ public sealed partial class EditorSession
         {
             var appearance = layer.WarpAppearance();
             var maskPlacement = appearance.MaskMatrix;
-            layer.Pixels = appearance.RenderFilterPixels(); layer.Transform = appearance.Transform;
+            layer.SetRasterSource(appearance.RenderFilterPixels()); layer.Transform = appearance.Transform;
             layer.Mask = appearance.Mask; layer.MaskTransform = appearance.MaskTransform; layer.VectorMask = appearance.VectorMask; layer.Warp = null; layer.MaskFollowsWarp = layer.VectorMaskFollowsWarp = true;
             if (layer.Mask != null && !ReferenceEquals(appearance, layer)) layer.PlaceMask(maskPlacement);
             layer.SmartFilterMask = null;
-            layer.Shape = null; layer.Text = null; layer.SmartObject = null; layer.FilterSource = null; layer.SmartFilters = []; layer.FilterPaddingX = layer.FilterPaddingY = 0;
+            layer.SmartObject = null; layer.FilterSource = null; layer.SmartFilters = []; layer.FilterPaddingX = layer.FilterPaddingY = 0;
             PreparePixelTarget(layer);
         });
         LayersChanged?.Invoke();
@@ -986,7 +910,7 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Copy takes pixels from a pixel layer (or a mask); with nothing selected it also takes the layers themselves, folders and adjustments included.</summary>
-    public bool CanCopy => IsEditingAlphaChannel || ActiveLayer is { } layer && (layer.Pixels != null || CanCopyLayers);
+    public bool CanCopy => IsEditingAlphaChannel || ActiveLayer is { } layer && (layer.HasPixels || CanCopyLayers);
 
     /// <summary>Copy with no selection copies the selected layers whole, for Paste here or in another project.</summary>
     public bool CanCopyLayers => ActiveLayer != null && document.Selection == null && !IsEditingMask && !IsEditingComponent;

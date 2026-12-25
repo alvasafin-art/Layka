@@ -80,19 +80,24 @@ public sealed partial class ImageConnectionTests
             picker.IsDropDownOpen = false;
             picker.SelectedItem = "BetterToken";
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal((int)ImageApiProvider.Automatic, FormatPicker(dialog).SelectedIndex);
+            Assert.Equal(Locale.T("Auto"), FormatPicker(dialog).SelectedItem);
             Assert.Single(dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
                 control => control.Name == "ImageApiAdvanced").IsChecked = true;
-            var hint = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), field => field.Name == "BetterTokenRoute");
+            var hint = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), field => field.Name == "ImageProtocolHint");
             Assert.True(hint.IsVisible);
-            Assert.Contains("OpenAI", hint.Text);
-            FormatPicker(dialog).SelectedIndex = (int)ImageApiProvider.Gemini;
             Assert.Contains("Gemini", hint.Text);
-            Assert.DoesNotContain("OpenAI", hint.Text);
-            if (initialAddress.Length == 0)
-                Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
-                    field => field.Name == "ImageApiModelFamily").SelectedItem = "Nano Banana 3";
+            FormatPicker(dialog).SelectedItem = "Gemini generateContent";
             Dispatcher.UIThread.RunJobs();
+            Assert.False(hint.IsVisible);
+            if (initialAddress.Length == 0)
+            {
+                Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), item => item.Name == "AddImageApiModel")
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.IsEffectivelyVisible &&
+                    Avalonia.Automation.AutomationProperties.GetName(field) == Locale.T("Model ID")).Text = model;
+                Dispatcher.UIThread.RunJobs();
+            }
             Assert.Equal(address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
                 field => field.Name == "ImageGenerationApiUrl").Text);
             Assert.True(Screenshots.Save(dialog, $"api-runtime-bettertoken-{language}-selected"));
@@ -104,11 +109,11 @@ public sealed partial class ImageConnectionTests
             Dispatcher.UIThread.RunJobs();
             dialog = Assert.Single(owner.OwnedWindows);
             Assert.Equal("BetterToken", ProviderPicker(dialog).SelectedItem);
-            Assert.Equal((int)ImageApiProvider.Gemini, FormatPicker(dialog).SelectedIndex);
+            Assert.Equal("Gemini generateContent", FormatPicker(dialog).SelectedItem);
             dialog.Close(false);
             await secondDialog;
 
-            var api = DirectImageApi.Parse(settings.ImageGenerationApiUrl, settings.ImageApiProvider);
+            var api = Assert.Single(settings.ImageApiConnections).Api;
             Assert.Equal(beforeApi.CredentialEndpoint, api.CredentialEndpoint);
             Assert.Equal(beforeApi.CatalogEndpoint, api.CatalogEndpoint);
             using var catalogClient = new HttpClient(new ImageRuntimeHandler((request, _) =>
@@ -189,7 +194,7 @@ public sealed partial class ImageConnectionTests
         }
 
         static ComboBox FormatPicker(Window dialog) =>
-            Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "ImageApiProvider");
+            Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "ImageApiProtocol");
 
         static ComboBox ProviderPicker(Window dialog) =>
             Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "ImageConnectionService");

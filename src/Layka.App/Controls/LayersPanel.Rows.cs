@@ -315,14 +315,14 @@ public sealed partial class LayersPanel
         if (session == null) return;
         var layer = entry.Layer;
         var activeBoard = IsActiveBoard(entry.BoardId);
-        var preview = activeBoard ? PreviewImage(layer, host) : layer.Pixels is { } pixels ? Thumbnail(pixels) : null;
+        var preview = activeBoard ? PreviewImage(layer, host) : layer.ThumbnailSource is { } pixels ? Thumbnail(pixels) : null;
         var tags = layer.Tags.Count == 0 ? null : string.Join(", ", layer.Tags.Order(StringComparer.OrdinalIgnoreCase));
         // The base row resolves commands through its stable entry. Effect/filter children
         // and an open rename editor capture the layer they were created for.
         var owner = layer.Effects is { IsEmpty: false } || layer.SmartFilters.Length > 0 || renaming == layer.Id ? layer : null;
         var state = WithSelection(entry, new Appearance(session, owner, layer.Kind, layer.Name, tags, layer.ColorLabel, layer.Locks, entry.Depth, entry.ParentVisible, layer.Visible,
             layer.Collapsed, layer.IsGroup && IsFiltering, layer.Clipped, layer.IsLive, layer.VectorMask != null, layer.PlacedGradient != null, activeBoard,
-            false, false, false, false, activeBoard && renaming == layer.Id, layer.Pixels != null, layer.Mask != null,
+            false, false, false, false, activeBoard && renaming == layer.Id, layer.HasPixels, layer.Mask != null,
             preview, layer.Mask is {} mask ? Thumbnail(mask) : null, layer.MaskEnabled,
             layer.MaskLinked, layer.IsSmartObject, layer.SmartObject?.Link, layer.SmartObject?.Link != null ? LinkedSourceStatus?.Invoke(layer) : null,
             layer.Effects, null, layer.SmartFilters, layer.SmartFilterMask != null,
@@ -397,10 +397,10 @@ public sealed partial class LayersPanel
 
     private Bitmap? PreviewImage(Layer layer, RowHost host)
     {
-        if (layer.Pixels == null) { host.Preview = null; return null; }
+        if (!layer.HasPixels) { host.Preview = null; return null; }
         if (layer.HasWarp) return WarpThumbnail(layer, host);
         var appearance = layer;
-        if (!appearance.HasSmartFilterMask) { host.Preview = null; return Thumbnail(appearance.Pixels!); }
+        if (!appearance.HasSmartFilterMask) { host.Preview = null; return Thumbnail(appearance.ThumbnailSource!); }
 
         // In-place dabs replace the thumbnail generation in Pixels.Invalidated. Use its
         // identity here too, including both source planes and the editable filter mask.

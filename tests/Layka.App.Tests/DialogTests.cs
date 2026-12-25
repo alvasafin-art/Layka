@@ -186,9 +186,14 @@ public class DialogTests
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(540, height.Value);                                  // Proportions still follow after the bad entry.
         Assert.Equal(dialogSize, dialog.ClientSize);
+        var sampling = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "ImageInterpolation");
+        Assert.Equal(0, sampling.SelectedIndex);
+        sampling.SelectedIndex = 4;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Screenshots.Save(dialog, "image-resample"));
         dialog.Close(true);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal((960, 540, 300d), task.Result);
+        Assert.Equal((960, 540, 300d, ImageInterpolation.Lanczos), task.Result);
     }
 
     [AvaloniaFact]
@@ -245,6 +250,36 @@ public class DialogTests
 
 public class RasterExportDialogTests
 {
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.LightNeutral)]
+    [InlineData("en", EditorTheme.DarkNeutral)]
+    public async Task Image_size_shows_the_interpolation_method(string language, EditorTheme theme)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var previous = (Locale.Language, app.CurrentTheme);
+        var window = new MainWindow { Width = 1100, Height = 750 };
+        window.Show();
+        try
+        {
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            var task = CanvasDialogs.ImageSize(window, 600, 400, 72);
+            Dispatcher.UIThread.RunJobs();
+            var dialog = window.OwnedWindows.Single();
+            var choice = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "ImageInterpolation");
+            choice.SelectedIndex = 1;
+            Assert.True(Screenshots.Save(dialog, $"resize-{language}-{theme}"));
+            dialog.Close(true);
+            Assert.Equal(ImageInterpolation.Nearest, (await task)!.Value.Interpolation);
+        }
+        finally
+        {
+            Locale.Language = previous.Language;
+            app.ApplyTheme(previous.CurrentTheme);
+            window.Close();
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("en", EditorTheme.Classic)]
     [InlineData("ru", EditorTheme.DarkNeutral)]

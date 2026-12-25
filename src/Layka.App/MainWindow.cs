@@ -123,6 +123,7 @@ public sealed partial class MainWindow : StudioWindow
         ScalingChanged += (_, _) => FitWorkspace(Screens.ScreenFromWindow(this) ?? Screens.Primary);
         if (settings.Maximized) WindowState = WindowState.Maximized;
         canvas.ShowPixelGrid = settings.ShowPixelGrid;
+        canvas.PreviewMode = settings.PreviewMode;
         canvas.ShowTransformControls = settings.ShowTransformControls;
         canvas.AutoSelect = settings.AutoSelect;
         canvas.PickIndividualLayers = settings.PickIndividualLayers;
@@ -391,6 +392,7 @@ public sealed partial class MainWindow : StudioWindow
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            CancelContextPreview();
             ClearAiWarning();
             CancelProjectOpening();
             automationCancellation?.Cancel(); assistantServer.Dispose(); aiControl?.Dispose(); imageExchange?.Dispose();
@@ -602,9 +604,14 @@ public sealed partial class MainWindow : StudioWindow
                 Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiUi);
         }
         void Problem(string message) { if (added == session) ShowProblem(message); }
+        var editingMask = added.IsEditingMask;
         void LayersChanged()
         {
+            var enteredMask = !editingMask && added.IsEditingMask;
+            editingMask = added.IsEditingMask;
             if (added != session) return;
+            if (enteredMask && IsManualTool(added.Tool) && !added.IsChangingArtboardFocus && !ToolbarBusy)
+                BeginManualEditing();
             if (workspaceShowsArtboard != (added.ActiveArtboard != null))
             {
                 if (added.Tool is Tool.Crop or Tool.Artboard)
@@ -644,6 +651,10 @@ public sealed partial class MainWindow : StudioWindow
                 return;
             }
             wasPaintingSelection = paintingSelection;
+            CancelContextPreview();
+            if (editorInToolbar && aiComposer.IsVisible && !ToolbarBusy &&
+                added.Tool is Tool.Marquee or Tool.Lasso or Tool.SelectionBrush or Tool.Wand or Tool.ObjectSelectionAi)
+                ToolbarState.ContextPaused = false;
             floatingBoundsMask = null;
             RefreshOpeningsButton();
             // The final target was already refreshed by LayersChanged during artboard navigation.
@@ -696,8 +707,8 @@ public sealed partial class MainWindow : StudioWindow
             if (session.ColorRange != null) session.CommitColorRange();
         }
         var tool = session?.Tool ?? Tool.Move;
-        previewRevision++;
-        previewContext = null;
+        CancelContextPreview();
+        canvas.AiContextBounds = null;
         if (session != next && MockupFor(session) is { } previousDraft)
         {
             session?.ShowMockupViewport(null);
@@ -1048,6 +1059,7 @@ public sealed partial class MainWindow : StudioWindow
     {
         if (Onboarding.LessonSession.Find(session, out _)) return;
         settings.ShowPixelGrid = canvas.ShowPixelGrid;
+        settings.PreviewMode = canvas.PreviewMode;
         settings.ShowTransformControls = canvas.ShowTransformControls;
         settings.AutoSelect = canvas.AutoSelect;
         settings.PickIndividualLayers = canvas.PickIndividualLayers;
@@ -1497,20 +1509,26 @@ public sealed partial class MainWindow : StudioWindow
         UpdateStatus();
     }
 
-    public void SelectTool(Tool tool)
+    public void SelectTool(Tool tool) => SelectToolCore(tool, returningFromRegions: false);
+
+    private void SelectToolCore(Tool tool, bool returningFromRegions)
     {
         finishColor?.Invoke(true);
         if (session == null) return;
         var changingRegions = (session.Tool == Tool.PromptRegion) != (tool == Tool.PromptRegion);
         if (changingRegions && session.Tool == Tool.PromptRegion) CommitRegionPromptOutside(null);
+        var beginManual = !returningFromRegions && session.Tool != tool && IsManualTool(tool);
+        var removalChanged = (session.Tool == Tool.RemoveObject) != (tool == Tool.RemoveObject);
         session.Tool = tool;
+        if (beginManual) BeginManualEditing();
+        else if (removalChanged) RefreshAiContextBounds();
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
         if (changingRegions && editorInToolbar) RefreshToolbarAi();
         if (tool == Tool.Artboard)
         {
-            if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection)
+            if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection && !session.HasMultipleArtboardsSelected)
                 session.FocusArtboard(board.Id);
             propertiesView.Offset = default;
         }
@@ -1603,7 +1621,7 @@ public sealed partial class MainWindow : StudioWindow
         Tool.RemoveObject => "Paint over the object · release to remove with AI · [ ] changes size",
         Tool.Bucket => "Click to fill connected pixels with the foreground color",
         Tool.Artboard when s.ActiveArtboard == null => "Choose a preset or drag to draw · Drag the title to move the canvas",
-        Tool.Artboard => "Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping",
+        Tool.Artboard => "Drag outside to draw · Drag inside to move · Shift+click selects multiple artboards · Alt copies · Shift locks direction or proportions · Ctrl disables snapping",
         Tool.Crop => "Drag to crop · Shift keeps proportions · Alt symmetric · Enter applies · Escape cancels",
         Tool.Brush or Tool.Eraser => (s.EraserMode ? "Drag to erase" : "Drag to paint · Alt-click picks a color") + " · Shift-click draws a line · [ ] size · { } hardness · 1–0 opacity",
         Tool.SpotHealing => "Drag over blemishes to heal · [ ] size",

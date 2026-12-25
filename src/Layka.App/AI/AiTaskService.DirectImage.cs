@@ -101,7 +101,8 @@ public sealed partial class AiTaskService
                     initialState, initialLayer, linked, ReportCharge, example);
                 return false;
             }
-            if (generator.IsGeminiInteractions && generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
+            if (generator.IsGeminiInteractions && generator.IsNanoBanana3 && generator.Api.Host == GeminiImageProfile.Host &&
+                GeminiImageProfile.IsSpecialOperation(request.Task))
             {
                 nanoRoute = DirectCapabilityConnection(generator)
                     ?? throw new AiOperationUnavailableException(Locale.T("Add the image API key in AI Settings → Image generation."));
@@ -130,7 +131,7 @@ public sealed partial class AiTaskService
             StateChanged?.Invoke();
             var inputRequest = decompose || svg ? request with { Task = AiTaskKind.ImageEdit } : request;
             using var prepared = edit || utility || hasReferences || decompose || svg
-                ? await PrepareInputsAsync(target, inputRequest, generator.ReferenceLimit(request.Task), linked.Token) : null;
+                ? await PrepareInputsAsync(target, inputRequest, generator.ReferenceLimit(request.Task, expand ? request.ExpansionMode == AiExpansionMode.MaskedRegion : null), linked.Token, composite: svg || decompose) : null;
             if (expand && request.ExpansionMode == AiExpansionMode.MaskedRegion && SelectionMask.IsEmpty(prepared!.PreprocessedMask!))
                 throw new InvalidOperationException("No empty canvas in the target area. Extend Crop, expose transparent space, or choose Whole image.");
             var modelMask = expand && request.ExpansionMode == AiExpansionMode.MaskedRegion ? prepared!.PreprocessedMask
@@ -193,7 +194,7 @@ public sealed partial class AiTaskService
             }
             var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
                 ?? request.Settings.Values;
-            if (upscale && generator.IsGeminiInteractions &&
+            if (upscale && generator.IsGemini &&
                 NanoBanana.IsAutoResolution(generationSettings.GetValueOrDefault("apiQuality") as string))
                 generationSettings = new Dictionary<string, object?>(generationSettings)
                 {
@@ -401,22 +402,22 @@ public sealed partial class AiTaskService
                 if (recover)
                 {
                     var append = !layerOnly && request.AppendToVariants is { } groupId && target.AiVariantGroup?.Id == groupId;
-                    target.InsertAiOutput(request.Task, alignedOutputs, variants: collectVariants, atTop: !append,
-                        appendTo: append ? request.AppendToVariants : null);
+                    target.InsertAiOutput(request.Task, alignedOutputs, variants: collectVariants, atTop: layerOnly,
+                        appendTo: append ? request.AppendToVariants : null, generation: request.Generation);
                     alignedOutputs.Clear();
                 }
                 else
                 {
                     await ApplyPixelPerfectLayersAsync(target, request.Task, mode, remaining, prepared!, outputIsComposited: false,
                         variants: collectVariants, appendTo: layerOnly ? null : request.AppendToVariants,
-                        localOutputMask: outputMask, targetAvailable, artboard, linked.Token, compareUnaligned: example is "02б" or "02в");
+                        localOutputMask: outputMask, targetAvailable, artboard, linked.Token, initialState, initialLayer, request.Generation, compareUnaligned: example is "02б" or "02в");
                     remaining.Clear();
                 }
             }
             else
             {
                 Insert(editor, request.Task, mode, remaining, placement, inputs: prepared, variants: recover ? collectVariants : remaining.Count > 1 || request.CollectVariants,
-                    appendTo: request.AppendToVariants, localOutputMask: outputMask, upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: upscale && generator.IsGemini);
+                    appendTo: request.AppendToVariants, localOutputMask: outputMask, upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: upscale && generator.IsGemini, generation: request.Generation);
                 remaining.Clear();
             }
             recoveryResolved = true;

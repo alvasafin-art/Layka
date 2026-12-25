@@ -88,6 +88,9 @@ public sealed class Document
         return copy;
     }
 
+    public bool HasVectorArtwork => AllLayers().Any(layer => layer.DrawVector);
+    public bool HasSvgVectors => AllLayers().Any(layer => layer.SvgVector && layer.DrawVector);
+
     /// <summary>Every layer, depth first, bottom to top.</summary>
     public IEnumerable<Layer> AllLayers() => Flatten(Layers);
 
@@ -158,10 +161,10 @@ public sealed class Document
     /// <summary>Inserts above the active layer (inside its group), or on top when there is none.</summary>
     public void InsertAboveActive(Layer layer) => InsertAboveActive(layer, SubtreeHeight(layer));
 
-    internal void InsertAboveActive(Layer layer, int height)
+    internal void InsertAboveActive(Layer layer, int height, bool besideGroup = false)
     {
         var active = ActiveLayer;
-        var inside = active is { IsGroup: true, Collapsed: false };
+        var inside = !besideGroup && active is { IsGroup: true, Collapsed: false };
         if (inside || height > 0)
         {
             int depth = 0;
@@ -205,7 +208,7 @@ public sealed class Document
         {
             if (layer != replacingRaster)
             {
-                if (layer.Pixels != null) into.Add(layer.Pixels);
+                if (layer.CachedPixels is { } cached) into.Add(cached);
                 if (layer.FilterSource != null) into.Add(layer.FilterSource);
                 if (layer.Mask != null) into.Add(layer.Mask);
             }

@@ -270,7 +270,7 @@ public sealed partial class MainWindow
             if (EditorTask == AiTaskKind.GenerativeFill)
             {
                 yield return ("fill", aiOperationChoice);
-                if (settings.AiShowContextBounds && editor.Selection != null) yield return ("context", aiAdvanced);
+                if (canvas.AiContextBounds != null) yield return ("context", aiAdvanced);
             }
             if (aiReferences.Count == 0) yield return ("sample", aiHeaderReference);
             yield break;

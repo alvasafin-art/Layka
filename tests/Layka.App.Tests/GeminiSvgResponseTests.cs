@@ -77,7 +77,7 @@ public class GeminiSvgResponseTests
             2048, 2048, new DirectImageFiles([[1]]), settings);
         var output = request["response_format"]!.AsObject();
         Assert.Equal("image", output["type"]!.GetValue<string>());
-        Assert.Equal("image/svg+xml", output["mime_type"]!.GetValue<string>());
+        Assert.False(output.ContainsKey("mime_type"));
         Assert.Equal("2K", output["image_size"]!.GetValue<string>());
         Assert.False(output.ContainsKey("background"));
         Assert.False(output.ContainsKey("aspect_ratio"));
@@ -96,7 +96,7 @@ public class GeminiSvgResponseTests
     }
 
     [Fact]
-    public async Task Interactions_request_sends_svg_mime_and_reads_an_outputs_media_block()
+    public async Task Interactions_request_uses_svg_task_and_reads_an_outputs_media_block()
     {
         var svgBytes = Bytes(Svg);
         var reply = JsonSerializer.Serialize(new
@@ -119,7 +119,7 @@ public class GeminiSvgResponseTests
         using var request = JsonDocument.Parse(handler.Body!);
         var root = request.RootElement;
         Assert.Equal(NanoBanana.Model3, root.GetProperty("model").GetString());
-        Assert.Equal("image/svg+xml", root.GetProperty("response_format").GetProperty("mime_type").GetString());
+        Assert.False(root.GetProperty("response_format").TryGetProperty("mime_type", out _));
         Assert.Equal("svg_layering",
             root.GetProperty("generation_config").GetProperty("image_config").GetProperty("task").GetString());
         Assert.Equal(new[] { "text", "image" },

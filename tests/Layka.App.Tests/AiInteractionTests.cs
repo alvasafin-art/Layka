@@ -31,8 +31,8 @@ public class AiInteractionTests
         {
             var editor = EditorSession.NewCanvas(401, 301, SKColors.White);
             window.AddSession(editor);
-            window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiToolsToggle")
-                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            GenerationDockTests.OpenEditPrompt(window);
+            window.Canvas.Focus();
             editor.Tool = Tool.SelectionBrush;
             editor.SelectionBrushSize = 32;
             window.Canvas.Fit();
@@ -67,7 +67,7 @@ public class AiInteractionTests
     {
         var window = new MainWindow();
         window.Settings.CheckForUpdates = false;
-        window.Settings.AiShowContextBounds = false;
+        window.Settings.AiContextMode = AiContextDisplay.Never;
         window.Show();
         try
         {
@@ -77,9 +77,10 @@ public class AiInteractionTests
             var selection = editor.Selection;
             var history = editor.History.CurrentId;
             var area = AutomaticAiMask.Geometry(new(90, 80, 120, 130), editor.Document.Bounds).Bounds;
-            var preview = window.PreviewAiContext(area);
+            window.PreviewAiContext(area);
             Assert.Equal(area, window.Canvas.AiContextBounds);
-            await preview;
+            await Task.Delay(2200, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
             Assert.Null(window.Canvas.AiContextBounds);
             Assert.Same(selection, editor.Selection);
             Assert.Equal(history, editor.History.CurrentId);

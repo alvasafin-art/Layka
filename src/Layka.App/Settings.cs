@@ -6,14 +6,18 @@ using Layka.Vision;
 
 namespace Layka.App;
 
+public enum CanvasPreviewMode { Automatic, Vector, Pixel }
+
 public enum EditorTheme { Classic, DarkNeutral, LightNeutral }
+public enum AiContextDisplay { Preparing, Always, Never }
 
 // Keep the numeric IDs used by existing settings files. Other old values migrate to Local.
 public enum ObjectSelectionSource { ComfyUI = 3, Local = 7 }
 
 /// <summary>Preferences remembered between launches, stored in the platform's config directory (<see cref="AppPaths.Config"/>).</summary>
-public sealed class Settings
+public sealed class Settings : System.Text.Json.Serialization.IJsonOnDeserializing
 {
+    void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing() => ImageConnectionSchema = 1;
     public Dictionary<string, Layka.AI.RegionDelivery> RegionModes { get; set; } = [];
     public Layka.AI.RegionDelivery RegionMode(string engineId) => RegionModes.GetValueOrDefault(engineId,
         engineId is "flux3-image-klein" or AI.IdeogramWorkflow.EngineId ? Layka.AI.RegionDelivery.Coordinates : Layka.AI.RegionDelivery.Overlay);
@@ -55,6 +59,7 @@ public sealed class Settings
     public bool CanvasOnly { get; set; }
     public Dictionary<string, WorkspaceLayout> Workspaces { get; set; } = [];
     public int JpegQuality { get; set; } = 90;
+    public CanvasPreviewMode PreviewMode { get; set; }
     public bool ShowPixelGrid { get; set; } = true;
     /// <summary>Toggles that belong to the person rather than to a document, kept the way Photoshop keeps its tool options.</summary>
     public bool ShowTransformControls { get; set; } = true;
@@ -105,7 +110,8 @@ public sealed class Settings
     public bool UseRasterFilterGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
     public bool LowLatencyCanvas { get; set; }
     public bool UseEditorGpu { get; set; } = Layka.Rendering.GpuAcceleration.CanEnable;
-    public bool AiShowContextBounds { get; set; } = true;
+    public AiContextDisplay AiContextMode { get; set; }
+    public bool AiCollapseOnEdit { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Layka.AI.AutomaticAiMask.DefaultContextPercent;
     public bool AiFloatingCollapsed { get; set; }
     // Placement isn't a user preference anymore. Never restore a stale false value from a profile.
@@ -197,6 +203,7 @@ public sealed class Settings
     public string ImageGenerationCodexPath { get; set; } = "";
     public string ImageGenerationApiUrl { get; set; } = "";
     public string ImageGenerationApiModel { get; set; } = "";
+    public int ImageConnectionSchema { get; set; } = 2;
     public AI.ImageApiProvider ImageApiProvider { get; set; }
     public AI.ImageModelFamily ImageModelFamily { get; set; }
     public string ImageApiDisplayName { get; set; } = "";
@@ -280,14 +287,35 @@ public sealed class Settings
     /// <summary>Advanced/generation preferences are independent for every workflow and editor task.</summary>
     public Dictionary<string, AiOperationSettings> AiOperations { get; set; } = [];
 
+    // Model files belong to a Comfy server. Keep the operation's other preferences shared.
+    public Dictionary<string, Dictionary<string, AiLoraProfile>> ComfyLoras { get; set; } = [];
+    public string? LegacyLoraServer { get; set; }
+
+    private string? ComfyScope()
+    {
+        try { return AI.ComfyServerAddress.Parse(ComfyServerUrl ?? "").ToString(); }
+        catch (FormatException) { return null; }
+    }
+
+    private AiOperationSettings WithServerLoras(string key, AiOperationSettings profile)
+    {
+        var scope = ComfyScope();
+        if (scope != null && ComfyLoras.GetValueOrDefault(scope)?.GetValueOrDefault(key) is { } saved)
+            return profile with { LorasEnabled = saved.Enabled, Loras = [..saved.Loras] };
+        if (LegacyLoraServer != null && LegacyLoraServer != scope)
+            return profile with { LorasEnabled = false, Loras = [] };
+        return profile with { Loras = [..profile.Loras] };
+    }
+
     private static string OperationKey(string? engineId, Layka.AI.AiTaskKind task) =>
         (engineId ?? "default") + "/" + (task == Layka.AI.AiTaskKind.SelectSubject ? Layka.AI.AiTaskKind.ObjectSelection : task);
 
     public AiOperationSettings OperationFor(string? engineId, Layka.AI.AiTaskKind task, bool paid = false, string? fallbackEngine = null)
     {
-        if (AiOperations.TryGetValue(OperationKey(engineId, task), out var saved) ||
-            fallbackEngine != null && AiOperations.TryGetValue(OperationKey(fallbackEngine, task), out saved))
-            return saved with { Loras = [..saved.Loras] };
+        var key = OperationKey(engineId, task);
+        if (AiOperations.TryGetValue(key, out var saved)) return WithServerLoras(key, saved);
+        if (fallbackEngine != null && AiOperations.TryGetValue(OperationKey(fallbackEngine, task), out saved))
+            return WithServerLoras(OperationKey(fallbackEngine, task), saved);
         // Legacy fields are a read-only migration seed. Editing one profile never changes another seed.
         var fill = engineId == "flux2-klein-intel-xpu" && task == Layka.AI.AiTaskKind.GenerativeFill;
         var resolutionTiers = engineId is "nano-banana-2" or "nano-banana-3" or AI.GeminiImageProfile.EngineId
@@ -305,14 +333,31 @@ public sealed class Settings
             ApiQuality = resolutionTiers ? AI.NanoBanana.AutoResolution : AiApiQuality, UpscaleFactor = AiUpscaleFactor,
             ExpansionMode = AiExpansionMode, ExpansionMinimumSide = AiExpansionMinimumSide, WholeExpansionMinimumSide = AiWholeExpansionMinimumSide
         };
+        profile = WithServerLoras(key, profile);
         return engineId == "flux2-klein-intel-xpu" && task == Layka.AI.AiTaskKind.GenerativeExpand
             ? profile with { OriginalSize = true, ReferenceMegapixels = 1, VariantMode = Layka.AI.AiVariantMode.List,
                 MaskGrow = 16, MaskBlend = 48, MaskBlur = 16, MaskContext = 2, ColorMatch = "subtle", Seed = -1 }
             : profile;
     }
 
-    public void SetOperation(string? engineId, Layka.AI.AiTaskKind task, AiOperationSettings profile) =>
-        AiOperations[OperationKey(engineId, task)] = profile with { Loras = [..profile.Loras] };
+    public void SetOperation(string? engineId, Layka.AI.AiTaskKind task, AiOperationSettings profile)
+    {
+        var key = OperationKey(engineId, task);
+        var scope = ComfyScope();
+        LegacyLoraServer ??= scope;
+        // Preserve the inline legacy assignment for its original endpoint, including on downgrade.
+        if (scope != null && scope != LegacyLoraServer)
+        {
+            if (profile.Loras.Count > 0 || profile.LorasEnabled || ComfyLoras.GetValueOrDefault(scope)?.ContainsKey(key) == true)
+            {
+                if (!ComfyLoras.TryGetValue(scope, out var selections)) ComfyLoras[scope] = selections = [];
+                selections[key] = new(profile.LorasEnabled, [..profile.Loras]);
+            }
+            var original = AiOperations.GetValueOrDefault(key);
+            profile = profile with { LorasEnabled = original?.LorasEnabled ?? AiLorasEnabled, Loras = original?.Loras ?? AiLoras };
+        }
+        AiOperations[key] = profile with { Loras = [..profile.Loras] };
+    }
     public List<string> CustomLayerTags { get; set; } = [];
 
     public string AssistantServerUrl { get; set; } = "http://127.0.0.1:8080";
@@ -403,6 +448,27 @@ public sealed class Settings
         value.ImageOperationApiModels ??= [];
         value.ImageOperationApiConnections ??= [];
         value.ImageApiConnections ??= [];
+        if (value.ImageConnectionSchema < 2)
+        {
+            var providerBeforeMigration = value.ImageApiProvider;
+            value.ImageApiProvider = AI.ImageApiConnection.LegacyProvider(value.ImageGenerationApiUrl, providerBeforeMigration);
+            if (value.ImageApiProvider != providerBeforeMigration && value.ImageApiConnections.Count == 0 &&
+                !value.ImageApiConnectionsConfigured)
+                value.ImageApiConnections.Add(new(AI.ImageApiConnection.LegacyId, value.ImageApiDisplayName,
+                    value.ImageGenerationApiUrl, value.ImageApiProvider, value.ImageModelFamily, Legacy: true)
+                    { OriginalFormat = providerBeforeMigration });
+            value.ImageApiConnections = value.ImageApiConnections.Select(connection =>
+            {
+                var provider = AI.ImageApiConnection.LegacyProvider(connection.Address, connection.Provider);
+                return provider == connection.Provider ? connection : connection with
+                {
+                    Provider = provider, OriginalFormat = connection.OriginalFormat ?? connection.Provider
+                };
+            }).ToList();
+            value.ImageConnectionSchema = 2;
+        }
+        value.ComfyLoras ??= [];
+        value.LegacyLoraServer ??= value.ComfyScope();
         value.ImageApiCatalogs ??= [];
         value.ImageApiParameters ??= [];
         value.ImageApiGenerationOnly ??= [];
@@ -412,6 +478,8 @@ public sealed class Settings
         value.EnhancerApiCatalogs ??= [];
         if (value.BrushIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.BrushIndex = new();
         if (value.EraserIndex is not { Favorites: not null, Recent: not null, Collections: not null }) value.EraserIndex = new();
+        value.BrushIndex.UsePresetSize ??= [];
+        value.EraserIndex.UsePresetSize ??= [];
         value.EraserPresets ??= [];
         value.BrushPresets ??= [];
         value.RecentCanvasPresets ??= [];
@@ -459,6 +527,23 @@ public sealed class Settings
                 && !model.Contains("birefnet", StringComparison.OrdinalIgnoreCase))
             value.ObjectSelectionModel = ObjectSelectionSource.Local;
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = PreferencesJson.MaxDepth });
+        void MigrateBrushes(string key, Dictionary<string, BrushSettings> saved)
+        {
+            if (!document.RootElement.TryGetProperty(key, out var presets) || presets.ValueKind != JsonValueKind.Object) return;
+            foreach (var entry in presets.EnumerateObject())
+                if (entry.Value.ValueKind == JsonValueKind.Object &&
+                    entry.Value.TryGetProperty(nameof(BrushSettings.Spacing), out _) &&
+                    !entry.Value.TryGetProperty(nameof(BrushSettings.StampMode), out _) &&
+                    saved.TryGetValue(entry.Name, out var brush))
+                    saved[entry.Name] = brush with { StampMode = true };
+        }
+        MigrateBrushes(nameof(BrushPresets), value.BrushPresets);
+        MigrateBrushes(nameof(EraserPresets), value.EraserPresets);
+        // The old checkbox defaulted to on. Preserve explicit opt-outs.
+        if (!Enum.IsDefined(value.AiContextMode)) value.AiContextMode = AiContextDisplay.Preparing;
+        if (!document.RootElement.TryGetProperty(nameof(AiContextMode), out _) &&
+            document.RootElement.TryGetProperty("AiShowContextBounds", out var showContext) && showContext.ValueKind == JsonValueKind.False)
+            value.AiContextMode = AiContextDisplay.Never;
         if (!document.RootElement.TryGetProperty(nameof(BrushSpacingDefaultsUpdated), out _))
         {
             // The old settings writer stored the factory spacing alongside the customized tip values.
@@ -605,6 +690,8 @@ public sealed record DockPanelState(bool Visible = true, bool Collapsed = false,
 
 /// <summary>View chrome only. Documents, pixels, tool options and shortcuts never belong to a workspace.</summary>
 public sealed record WorkspaceLayout(Dictionary<string, DockPanelState> Panels, bool CanvasOnly, bool TabbedPanels = false, string ToolsPosition = "Left");
+
+public sealed record AiLoraProfile(bool Enabled, List<AiLoraSetting> Loras);
 
 public sealed record AiLoraSetting(string Name = "", double Strength = 1, bool Enabled = true);
 public sealed record AiPromptSetting(bool Enabled, string Text);

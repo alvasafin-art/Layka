@@ -512,6 +512,7 @@ Embed	Встроить
 Embed Linked Smart Object	Встроить связанный смарт-объект
 Embedded smart object content is missing.	Содержимое встроенного смарт-объекта отсутствует.
 Enable Lens Profile Corrections	Включить коррекцию профиля объектива
+Add LoRA	Добавить LoRA
 Enable LoRAs	Включить LoRA
 Enable this LoRA	Включить эту LoRA
 Engine "{0}" binds a task more than once.	Движок «{0}» назначает задачу более одного раза.
@@ -1385,7 +1386,12 @@ Shift-click adds a color, Alt-click takes one away. {0} pixels selected.	Shift +
 Shift-click draws a line	Shift + щелчок рисует прямую
 Show	Показать
 AI context	Контекст ИИ
-Show AI context bounds after selection	Показывать область контекста ИИ после выделения
+AI context display	Отображение контекста ИИ
+Always with a selection	Всегда при наличии выделения
+Never	Никогда
+When preparing generation	При подготовке генерации
+Collapse prompt when switching to manual editing	Сворачивать запрос при переходе к ручному редактированию
+Preview AI context	Показать контекст ИИ
 Generations	Генерации
 Selection context padding (%)	Отступ контекста вокруг выделения (%)
 Selection context settings…	Настройки контекста выделения…
@@ -2127,8 +2133,16 @@ To artboard edges	До границ монтажной области
 Set bounds manually	Указать границы вручную
 Describe every enabled region	Добавьте описание каждой включённой области
 Previous variant	Предыдущий вариант
+AI Image Edit	ИИ · Редактирование
+AI Generate Image	ИИ · Создание изображения
+AI Generative Fill	ИИ · Генеративная заливка
+AI Generative Expand	ИИ · Расширение холста
+AI Remove Object	ИИ · Удаление объекта
+Choose AI Variant	Выбор варианта ИИ
+Generate more variants from the same source and prompt	Создать ещё варианты с тем же исходником и запросом
+Delete others	Удалить остальные
+Delete Other Variants	Удаление остальных вариантов
 Next variant	Следующий вариант
-Back to prompt	Вернуться к запросу
 To prompt	К запросу
 Compare	Сравнить
 Repeat	Повторить
@@ -3240,7 +3254,8 @@ Page	Страница
 Pages	Страницы
 Import SVG	Импорт SVG
 Pasted Artwork	Вставленная графика
-This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.	Некоторые элементы SVG нельзя преобразовать в редактируемые фигуры. В смарт-объекте сохранён внешний вид SVG.
+Some SVG details were simplified or skipped. Use Save Original SVG on a top-level layer to recover the source.	Часть элементов SVG упрощена или пропущена. Выберите слой верхнего уровня и нажмите «Сохранить исходный SVG…», чтобы получить оригинал.
+The SVG could not be opened as editable layers. Check the file and its dimensions.	Не удалось открыть SVG как редактируемые слои. Проверьте содержимое и размеры файла.
 Import settings	Параметры импорта
 Resolution (PPI)	Разрешение (ppi)
 Loading page preview…	Готовим предпросмотр…
@@ -3253,6 +3268,15 @@ After	После
 Align {0}	Выравнивание: {0}
 Assign	Назначить
 Automatic	Автоматически
+Canvas preview	Предпросмотр холста
+Automatic preview	Автоматический режим
+Vector preview	Векторный режим
+Pixel preview	Пиксельный режим
+Interpolation	Интерполяция
+Nearest neighbor	По соседним пикселям
+Bilinear	Билинейная
+Bicubic	Бикубическая
+Lanczos 3	Ланцош 3
 Blend Mode	Режим наложения
 CLI	Командная строка
 Choose…	Выбрать…
@@ -3535,6 +3559,7 @@ Convert to Artboard	Преобразовать холст в монтажную 
 Draw Artboard	Нарисовать монтажную область
 Drag on the canvas to create an artboard.	Протяните указатель по холсту, чтобы создать монтажную область.
 Duplicate Artboard	Дублировать монтажную область
+Duplicate Artboards	Дублирование монтажных областей
 Delete Artboard	Удалить монтажную область
 Delete “{0}” and all its layers?	Удалить «{0}» и все её слои?
 Move Layers to Artboard	Переместить слои в монтажную область
@@ -3739,7 +3764,10 @@ Fill styles	Стили заливки
 Stroke styles	Стили обводки
 Remove artboard background	Убрать фон монтажной области
 Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
-Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping	Тяните снаружи для создания · Внутри для перемещения · Alt копирует · Shift фиксирует направление или пропорции · Ctrl отключает привязку
+Drag outside to draw · Drag inside to move · Shift+click selects multiple artboards · Alt copies · Shift locks direction or proportions · Ctrl disables snapping	Тяните снаружи для создания · Внутри для перемещения · Shift + щелчок выбирает несколько областей · Alt копирует · Shift фиксирует направление или пропорции · Ctrl отключает привязку
+Move Artboards	Перемещение монтажных областей
+Align Artboards	Выравнивание монтажных областей
+Distribute Artboards	Распределение монтажных областей
 Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
 Combine Shapes	Объединение контуров
 Vector Mask	Векторная маска
@@ -4021,3 +4049,5 @@ The provider returned an empty background layer.	Провайдер вернул
 The foreground layers must contain both artwork and transparency.	Слои переднего плана должны содержать изображение и прозрачные области.
 The provider returned an invalid SVG source.	Поставщик вернул некорректный исходный SVG.
 The selected provider returned a raster image instead of SVG. Choose a model that supports editable SVG output.	Выбранный поставщик вернул растровое изображение вместо SVG. Выберите модель, которая поддерживает редактируемый SVG.
+Use preset size	Использовать размер из пресета
+Separate stamps	Отдельные отпечатки

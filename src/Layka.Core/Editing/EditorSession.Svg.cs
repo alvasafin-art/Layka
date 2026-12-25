@@ -19,16 +19,21 @@ public sealed partial class EditorSession
         {
             var conversion = new EditorSession(artwork);
             conversion.ConvertColorProfile(document.Profile, flatten: false);
-            foreach (var layer in artwork.AllLayers()) layer.Pixels?.Dispose();
+            foreach (var layer in artwork.AllLayers()) layer.CachedPixels?.Dispose();
             artwork = conversion.Document;
         }
         var point = center ?? new SKPoint(document.Width / 2f, document.Height / 2f);
         var dx = Math.Round(point.X - artwork.Width / 2d);
         var dy = Math.Round(point.Y - artwork.Height / 2d);
         foreach (var layer in artwork.AllLayers())
-            if (layer.Pixels != null) layer.TranslateContent(dx, dy);
+            if (layer.HasPixels) layer.TranslateContent(dx, dy);
         var root = group ? Layer.Group(name) : artwork.Layers[0];
-        if (group) root.Children.AddRange(artwork.Layers);
+        if (group)
+        {
+            root.Children.AddRange(artwork.Layers);
+            if (artwork.Layers[0].ArtworkSource is { } svg && artwork.Layers.All(l => l.ArtworkSource == svg))
+                root.ArtworkSource = svg;
+        }
         else root.Name = name;
         if (generated != null)
         {

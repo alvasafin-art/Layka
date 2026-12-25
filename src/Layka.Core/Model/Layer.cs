@@ -4,7 +4,23 @@ using SkiaSharp;
 
 namespace Layka.Model;
 
-public enum LayerKind { Raster, Group, Adjustment }
+/// <summary>Small, display-only provenance. No credentials, references or provider configuration.</summary>
+public sealed record AiGeneration(string Title, string Model, long? Seed)
+{
+    public static string ShortTitle(string text)
+    {
+        var title = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var sentence = title.IndexOf(". ", StringComparison.Ordinal);
+        if (sentence > 0) title = title[..sentence];
+        var elements = new System.Globalization.StringInfo(title);
+        if (elements.LengthInTextElements <= 42) return title;
+        var prefix = elements.SubstringByTextElements(0, 41);
+        var space = prefix.LastIndexOf(' ');
+        return (space > 24 ? prefix[..space] : prefix) + "…";
+    }
+}
+
+public enum LayerKind { Raster, Group, Adjustment, Vector }
 
 public enum ShapeKind { Rectangle, RoundedRectangle, Ellipse, Line, Path, Polygon, Star }
 
@@ -20,6 +36,9 @@ public sealed partial record ShapeStyle(ShapeKind Kind, uint Fill, double Corner
     public StrokeDash? Dash { get; init; }
     public bool RoundCaps { get; init; }
     public VectorStroke? StrokeOptions { get; init; }
+    /// <summary>SVG fills open subpaths implicitly without closing their strokes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FillOpenContours { get; init; }
     public bool FillEnabled { get; init; } = true;
     public uint? Stroke { get; init; }
     public bool StrokeEnabled { get; init; } = true;
@@ -134,6 +153,7 @@ public sealed partial record TextStyle
     public Typography Type { get; init; } = Typography.Default;
     /// <summary>Extra space after every character, in layer pixels.</summary>
     public double Tracking { get; init; }
+    public bool Kerning { get; init; }
     /// <summary>Baseline distance in layer pixels or percent of the base font size. Zero selects automatic line height.</summary>
     public double Leading { get; init; }
     /// <summary>Fixed paragraph bounds in layer pixels; text wraps inside them. Null is point text, which is as big as what is typed.</summary>
@@ -465,7 +485,7 @@ public sealed partial record TextStyle
     // from none, so equality is spelled out. A new property belongs in both members.
     public bool Equals(TextStyle? other) =>
         other is not null && FontSource == other.FontSource && Text == other.Text && FontFamily == other.FontFamily && Size == other.Size && Color == other.Color && FillGradient == other.FillGradient
-        && Bold == other.Bold && Italic == other.Italic && FontStyle == other.FontStyle && Alignment == other.Alignment && Tracking == other.Tracking && Leading == other.Leading
+        && Bold == other.Bold && Italic == other.Italic && FontStyle == other.FontStyle && Alignment == other.Alignment && Tracking == other.Tracking && Kerning == other.Kerning && Leading == other.Leading
         && Type == other.Type && BoxWidth == other.BoxWidth && BoxHeight == other.BoxHeight && Path == other.Path && IsVertical == other.IsVertical && AutoBoxHeight == other.AutoBoxHeight && CompactFrame == other.CompactFrame
         && (ColorRuns == null ? other.ColorRuns == null : other.ColorRuns != null && ColorRuns.SequenceEqual(other.ColorRuns))
         && (FontRuns == null ? other.FontRuns == null : other.FontRuns != null && FontRuns.SequenceEqual(other.FontRuns))
@@ -516,6 +536,7 @@ public sealed partial class Layer
     public LayerColorLabel ColorLabel { get; set; }
     /// <summary>Optional normalized metadata for templates, automation and assistant layer lookup.</summary>
     public HashSet<string> Tags { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public AiGeneration? Generation { get; set; }
     private HashSet<Guid>? aiVariantIds;
     public bool HasAiVariants => aiVariantIds is { Count: > 0 } && Children.Any(child => ContainsAiVariant(child.Id));
 
@@ -550,15 +571,12 @@ public sealed partial class Layer
         }
     }
 
-    public LayerKind Kind { get; init; }
     public bool Visible { get; set; } = true;
     public double Opacity { get; set; } = 1;
     public double FillOpacity { get; set; } = 1;
     public BlendIfSettings BlendIf { get; set; } = new();
     private BlendMode? blend;
     public BlendMode Blend { get => blend ?? (IsGroup ? BlendMode.PassThrough : BlendMode.Normal); set => blend = value; }
-    /// <summary>RGBA8888 premultiplied source pixels; null for groups and adjustments.</summary>
-    public SKBitmap? Pixels { get; set; }
     public LayerTransform Transform { get; set; } = new();
     /// <summary>Alpha8 coverage (white reveals). For raster layers it matches <see cref="Pixels"/>; otherwise the document.</summary>
     public SKBitmap? Mask { get; set; }
@@ -575,10 +593,16 @@ public sealed partial class Layer
     /// <summary>A clipping mask: this layer only shows where the nearest unclipped sibling below it has coverage.</summary>
     public bool Clipped { get; set; }
     public Adjustment? Adjustment { get; set; }
-    public ShapeStyle? Shape { get; set; }
-    public TextStyle? Text { get; set; }
     /// <summary>Embedded editable content; Pixels is its shared immutable render cache.</summary>
     public SmartObjectSource? SmartObject { get; set; }
+    // Group-local path, evaluated on the composite after the filter and before soft coverage.
+    internal VectorPath? SvgClip { get; set; }
+    internal SvgCoverage? SvgCoverage { get; set; }
+    internal SvgFilter? SvgFilter { get; set; }
+    internal bool SvgVector { get; set; }
+    internal bool DrawVector => IsVector &&
+        FilterSource == null && !IsSmartObject && !HasWarp && !HasSmartFilterMask;
+    internal bool HasSvgAppearance => SvgClip != null || SvgCoverage != null || SvgFilter != null;
     public SvgSource? ArtworkSource { get; internal set; }
     public ReadOnlyMemory<byte> OriginalSvg => ArtworkSource?.Bytes ?? SmartObject?.OriginalSvg ?? default;
     public SmartMockupSettings? SmartMockup { get; set; }
@@ -613,12 +637,12 @@ public sealed partial class Layer
 
     public bool IsGroup => Kind == LayerKind.Group;
     public bool IsAdjustment => Kind == LayerKind.Adjustment;
-    public bool HasPixels => Pixels != null;
+    public bool HasPixels => vector != null || raster != null;
 
-    public SKMatrix Matrix => Pixels == null ? SKMatrix.Identity : Transform.Matrix(Pixels.Width, Pixels.Height);
+    public SKMatrix Matrix => !HasPixels ? SKMatrix.Identity : Transform.Matrix(SourceSize.Width, SourceSize.Height);
 
     /// <summary>Document-space bounds of the layer's pixels; empty for groups and adjustments.</summary>
-    public SKRect Bounds => Pixels == null ? SKRect.Empty : HasWarp ? Matrix.MapRect(WarpBounds) : Transform.Bounds(Pixels.Width, Pixels.Height);
+    public SKRect Bounds => !HasPixels ? SKRect.Empty : HasWarp ? Matrix.MapRect(WarpBounds) : Transform.Bounds(SourceSize.Width, SourceSize.Height);
 
     /// <summary>Controls use the visual frame without changing the source grid, text layout or masks.</summary>
     public LayerTransform ControlTransform
@@ -630,15 +654,15 @@ public sealed partial class Layer
                 var warpBounds = Geometry.RoundOut(WarpBounds);
                 return LayerTransform.FromMatrix(SKMatrix.CreateTranslation(warpBounds.Left, warpBounds.Top).PostConcat(Matrix), warpBounds.Width, warpBounds.Height);
             }
-            if (Pixels == null || IsSmartObject) return Transform;
+            if (!HasPixels || IsSmartObject) return Transform;
             var bounds = ControlSourceBounds;
-            if (bounds == new SKRectI(0, 0, Pixels.Width, Pixels.Height)) return Transform;
+            if (bounds == new SKRectI(0, 0, SourceSize.Width, SourceSize.Height)) return Transform;
             double midX = (bounds.Left + bounds.Right) / 2.0, midY = (bounds.Top + bounds.Bottom) / 2.0;
-            var center = new SKPoint((float)(Transform.X + (Transform.FlipHorizontal ? Pixels.Width - midX : midX) * Transform.Width / Pixels.Width),
-                (float)(Transform.Y + (Transform.FlipVertical ? Pixels.Height - midY : midY) * Transform.Height / Pixels.Height));
+            var center = new SKPoint((float)(Transform.X + (Transform.FlipHorizontal ? SourceSize.Width - midX : midX) * Transform.Width / SourceSize.Width),
+                (float)(Transform.Y + (Transform.FlipVertical ? SourceSize.Height - midY : midY) * Transform.Height / SourceSize.Height));
             if (Transform.Rotation != 0) center = SKMatrix.CreateRotationDegrees((float)Transform.Rotation, Transform.Center.X, Transform.Center.Y).MapPoint(center);
-            var width = Transform.Width * bounds.Width / Pixels.Width;
-            var height = Transform.Height * bounds.Height / Pixels.Height;
+            var width = Transform.Width * bounds.Width / SourceSize.Width;
+            var height = Transform.Height * bounds.Height / SourceSize.Height;
             var control = Transform with { X = center.X - width / 2, Y = center.Y - height / 2, Width = width, Height = height };
             if (Transform.Distort == null) return control;
             var points = ControlSourceCorners.Select(Matrix.MapPoint).ToArray();
@@ -658,16 +682,16 @@ public sealed partial class Layer
     {
         get
         {
-            if (Pixels == null) return SKRectI.Empty;
+            if (!HasPixels) return SKRectI.Empty;
             if (HasWarp) return Geometry.RoundOut(WarpBounds);
-            var source = new SKRectI(0, 0, Pixels.Width, Pixels.Height);
+            var source = new SKRectI(0, 0, SourceSize.Width, SourceSize.Height);
             if (Text is { UsesCompactFrame: true }) return source;
             if (Text is { IsVertical: false, Path: null } text && (!text.IsBox || text.AutoBoxHeight))
             {
                 var frame = SKRectI.Intersect(TextLayout.SelectionFrameFor(text), source);
                 return frame.IsEmpty ? source : frame;
             }
-            var bounds = IsLive || IsSmartObject ? SKRectI.Empty : Rendering.Pixels.ContentBounds(Pixels);
+            var bounds = IsLive || IsSmartObject ? SKRectI.Empty : Rendering.Pixels.ContentBounds(Pixels!);
             return bounds.IsEmpty ? source : bounds;
         }
     }
@@ -687,23 +711,23 @@ public sealed partial class Layer
     {
         get
         {
-            if (Pixels == null) return SKRect.Empty;
+            if (!HasPixels) return SKRect.Empty;
             var control = ControlTransform;
-            if (control.Distort != null) return control.Bounds(Pixels.Width, Pixels.Height);
+            if (control.Distort != null) return control.Bounds(SourceSize.Width, SourceSize.Height);
             var box = SKRect.Create((float)control.X, (float)control.Y, (float)control.Width, (float)control.Height);
             return control.Rotation == 0 ? box : SKMatrix.CreateRotationDegrees((float)control.Rotation, control.Center.X, control.Center.Y).MapRect(box);
         }
     }
 
     /// <summary>How far the layer's effects reach beyond its pixels, in layer pixels.</summary>
-    public int EffectMargin => Pixels != null && Effects != null ? Effects.Margin() : 0;
+    public int EffectMargin => HasPixels && Effects != null ? Effects.Margin() : 0;
 
     /// <summary>The bounds of everything the layer draws: its pixels plus the room its effects take around them.</summary>
     public SKRect VisibleBounds
     {
         get
         {
-            if (Pixels == null) return SKRect.Empty;
+            if (!HasPixels) return SKRect.Empty;
             var margin = EffectMargin;
             if (LayoutFrame is { } frame) return frame.Bounds;
             if (margin == 0) return Bounds;
@@ -718,8 +742,9 @@ public sealed partial class Layer
         var copy = new Layer
         {
             Id = newIds ? Guid.NewGuid() : Id, Name = Name, ColorLabel = ColorLabel, Kind = Kind, Visible = Visible, Opacity = Opacity, FillOpacity = FillOpacity, Blend = Blend,
-            Pixels = Pixels, Transform = Transform, Warp = Warp, warpCache = warpCache, warpGeometry = warpGeometry, Mask = Mask, MaskLinked = MaskLinked, MaskFollowsWarp = MaskFollowsWarp, MaskTransform = MaskTransform, MaskDefault = MaskDefault, MaskEnabled = MaskEnabled, MaskDensity = MaskDensity, MaskFeather = MaskFeather, Clipped = Clipped, BlendIf = BlendIf,
-            Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, ArtworkSource = ArtworkSource, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
+            raster = raster, vector = vector, legacyShape = legacyShape, legacyText = legacyText, Transform = Transform, Warp = Warp, warpCache = warpCache, warpGeometry = warpGeometry, Mask = Mask, MaskLinked = MaskLinked, MaskFollowsWarp = MaskFollowsWarp, MaskTransform = MaskTransform, MaskDefault = MaskDefault, MaskEnabled = MaskEnabled, MaskDensity = MaskDensity, MaskFeather = MaskFeather, Clipped = Clipped, BlendIf = BlendIf,
+            SvgFilter = SvgFilter, SvgClip = SvgClip, SvgCoverage = SvgCoverage, SvgVector = SvgVector,
+            Generation = Generation, Adjustment = Adjustment, SmartObject = SmartObject, ArtworkSource = ArtworkSource, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
             AutoLayout = AutoLayout, AutoLayoutItem = AutoLayoutItem, LayoutFrame = LayoutFrame,
             SharedTextStyle = SharedTextStyle, SharedAppearanceStyle = SharedAppearanceStyle,
             SharedFillStyle = SharedFillStyle, SharedStrokeStyle = SharedStrokeStyle,
@@ -735,6 +760,8 @@ public sealed partial class Layer
         {
             var childCopy = child.Clone(newIds);
             copy.Children.Add(childCopy);
+            if (newIds && SvgCoverage is { } coverage && child.Id == coverage.Child)
+                copy.SvgCoverage = coverage with { Child = childCopy.Id };
             if (ContainsAiVariant(child.Id)) (copy.aiVariantIds ??= []).Add(childCopy.Id);
         }
         return copy;

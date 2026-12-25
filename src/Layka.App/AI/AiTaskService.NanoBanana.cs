@@ -85,6 +85,8 @@ public sealed partial class AiTaskService
     {
         if (!generator.IsNanoBanana3 || !generator.IsGeminiInteractions && generator.GatewayProfileId == null) return null;
         var api = generator.Api;
+        // A compatible gateway may implement POST interactions without Google's model resource.
+        if (api.Host != GeminiImageProfile.Host && api.Provider != ImageApiProvider.OpenRouter) return null;
         var key = generator.ConnectionKey(api.CredentialEndpoint);
         return string.IsNullOrWhiteSpace(key) ? null : new(api, generator.Model, key.Trim(), NanoBananaTransport);
     }

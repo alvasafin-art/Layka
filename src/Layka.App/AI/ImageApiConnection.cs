@@ -7,17 +7,40 @@ public sealed record ImageApiConnection(string Id, string Name, string Address, 
     ImageModelFamily ModelFamily = ImageModelFamily.Automatic, bool Enabled = true, bool Legacy = false)
 {
     internal const string LegacyId = "legacy";
-    internal DirectImageApi Api => DirectImageApi.Parse(Address, Provider);
+    public ImageApiProtocol Protocol { get; init; }
+    internal DirectImageApi Api => DirectImageApi.Parse(Address, Provider, Protocol);
     // Preserve existing keychain targets (including profiles originally created with Gemini).
     public ImageApiProvider? OriginalFormat { get; init; }
     private ImageApiProvider ScopeFormat => OriginalFormat ?? Provider;
-    internal bool CanReuse(string address, ImageApiProvider format) =>
-        Address == address && (format == Provider || ImageApiProviders.ServiceAt(address, Provider)
-            is { AlternateFormat: not null } service && service.Accepts(format));
+    internal bool CanReuse(string address, ImageApiProvider format)
+    {
+        if (Address == address && format == Provider) return true;
+        try
+        {
+            var next = DirectImageApi.Parse(address, format);
+            var previous = Api;
+            return previous.CatalogProvider == next.CatalogProvider &&
+                previous.CredentialEndpoint.AbsoluteUri == next.CredentialEndpoint.AbsoluteUri &&
+                previous.CatalogEndpoint.AbsoluteUri == next.CatalogEndpoint.AbsoluteUri;
+        }
+        catch (FormatException) { return false; }
+    }
+
+    // Before protocol selection was separate, Auto also represented explicit gateway
+    // adapters on custom hosts. Preserve only previously saved aliases, never new URLs.
+    internal static ImageApiProvider LegacyProvider(string address, ImageApiProvider provider)
+    {
+        if (provider != ImageApiProvider.Automatic || !Uri.TryCreate(address, UriKind.Absolute, out var url) ||
+            GeminiImageProfile.IsNativeAddress(url) || url.IdnHost is "openrouter.ai" or "polza.ai") return provider;
+        var path = url.AbsolutePath.TrimEnd('/');
+        if (path.EndsWith("/media", StringComparison.OrdinalIgnoreCase)) return ImageApiProvider.Polza;
+        if (path.EndsWith("/images", StringComparison.OrdinalIgnoreCase)) return ImageApiProvider.OpenRouter;
+        return provider;
+    }
     internal ImageApiConnection WithEndpoint(string address, ImageApiProvider format)
     {
         var reuse = CanReuse(address, format);
-        return this with { Address = address, Provider = format, Legacy = Legacy && reuse,
+        return this with { Address = address, Provider = format, Legacy = Legacy && reuse, Protocol = reuse ? Protocol : ImageApiProtocol.Automatic,
             OriginalFormat = reuse && ScopeFormat != format ? ScopeFormat : null };
     }
     internal string CatalogScope(Uri endpoint) => Legacy ? endpoint.AbsoluteUri : $"{Id}\n{(int)ScopeFormat}\n{endpoint.AbsoluteUri}";

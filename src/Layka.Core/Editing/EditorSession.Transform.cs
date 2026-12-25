@@ -525,6 +525,7 @@ public sealed partial class TransformEdit
     {
         if (maskTarget != null) maskTarget.MaskTransform = layers[0].Layer.Transform;
         session.UpdateChannelTransformPreview(this);
+        RefreshShapePreview();
     }
 
     private SKRectI Area()
@@ -549,7 +550,7 @@ public sealed partial class TransformEdit
             var next = new LayerTransform { X = frame.Left, Y = frame.Top, Width = frame.Width, Height = frame.Height, Rotation = Rotation, FlipHorizontal = flipX, FlipVertical = flipY }.Matrix(1, 1);
             if (Frame == StartFrame && Rotation == StartRotation) layer.Transform = start;
             else if (original.TryInvert(out var inverse))
-                layer.Transform = LayerTransform.FromMatrix(start.Matrix(layer.Pixels!.Width, layer.Pixels.Height).PostConcat(inverse.PostConcat(next)), layer.Pixels.Width, layer.Pixels.Height);
+                layer.Transform = LayerTransform.FromMatrix(start.Matrix(layer.SourceSize.Width, layer.SourceSize.Height).PostConcat(inverse.PostConcat(next)), layer.SourceSize.Width, layer.SourceSize.Height);
             return;
         }
         foreach (var (layer, start) in layers)
@@ -695,11 +696,11 @@ public sealed partial class TransformEdit
         if (startQuad != null) return (SKPoint[])startQuad.Clone();
         if (hasFrameOverride || layers.Count != 1) return FrameCorners(StartFrame, StartRotation);
         var (layer, start) = layers[0];
-        var pixels = layer.Pixels!;
+        var pixels = layer.SourceSize;
         return DistortionSourceCorners(SourceBounds(layer, pixels), start).Select(start.Matrix(pixels.Width, pixels.Height).MapPoint).ToArray();
     }
 
-    private SKRectI SourceBounds(Layer layer, SKBitmap pixels) =>
+    private SKRectI SourceBounds(Layer layer, SKSizeI pixels) =>
         maskTarget != null ? new(0, 0, pixels.Width, pixels.Height) : layer.ControlSourceBounds;
 
     private static SKPoint[] DistortionSourceCorners(SKRectI source, LayerTransform start)
@@ -724,7 +725,7 @@ public sealed partial class TransformEdit
             {
                 foreach (var (item, initial) in layers)
                 {
-                    var pixels = item.Pixels!;
+                    var pixels = item.SourceSize;
                     item.Transform = unchanged ? initial
                         : LayerTransform.FromMatrix(initial.Matrix(pixels.Width, pixels.Height).PostConcat(delta), pixels.Width, pixels.Height);
                 }
@@ -757,7 +758,7 @@ public sealed partial class TransformEdit
         var delta = inverse.PostConcat(Geometry.RectToQuad(1, 1, target));
         foreach (var (layer, start) in layers)
         {
-            var pixels = layer.Pixels!;
+            var pixels = layer.SourceSize;
             var size = layer.HasWarp ? layer.WarpBounds : SKRect.Create(pixels.Width, pixels.Height);
             var margin = layer.EffectMargin;
             size.Inflate(margin, margin);
@@ -776,7 +777,7 @@ public sealed partial class TransformEdit
     {
         var (layer, start) = layers[0];
         if (unchanged) { layer.Transform = start; return; }
-        var pixels = layer.Pixels!;
+        var pixels = layer.SourceSize;
         var source = SourceBounds(layer, pixels);
         var unrotate = SKMatrix.CreateRotationDegrees((float)-start.Rotation, start.Center.X, start.Center.Y);
         if (source == new SKRectI(0, 0, pixels.Width, pixels.Height))
@@ -832,7 +833,7 @@ public sealed partial class EditorSession
                 var selected = parentSelected || document.SelectedLayerIds.Contains(layer.Id);
                 if (layer.Children.Count > 0) Collect(layer.Children, selected);
                 if (!selected) continue;
-                if (layer.Pixels != null) targets.Add(layer);
+                if (layer.HasPixels) targets.Add(layer);
                 else if (layer.Mask != null && layer.MaskLinked) maskOwners?.Add(layer);
             }
         }
@@ -893,13 +894,13 @@ public sealed partial class EditorSession
             {
                 var placement = layer.Transform;
                 // Live shapes are redrawn at their new size instead of being stretched.
-                if (layer.Text != null && layer.Pixels != null) RescaleText(layer);
-                if (layer.Shape != null && layer.Pixels != null)
+                if (layer.Text != null && layer.HasPixels) RescaleText(layer);
+                if (layer.Shape != null && layer.HasPixels)
                 {
                     int w = Math.Max(1, (int)Math.Round(layer.Transform.Width)), h = Math.Max(1, (int)Math.Round(layer.Transform.Height));
-                    if ((w != layer.Pixels.Width || h != layer.Pixels.Height) &&
-                        DocumentLimits.FitsSurface(w, h, layer.Pixels.BytesPerPixel))
-                        ReplaceLivePixels(layer, RenderWorkingShape(layer.Shape, w, h));
+                    if ((w != layer.SourceSize.Width || h != layer.SourceSize.Height) &&
+                        DocumentLimits.FitsSurface(w, h, document.WorkingDepth == ColorDepth.Sixteen ? 16 : 4))
+                        ResizeShapeSource(layer, w, h);
                 }
                 // A live cache may round to whole pixels or reflow its text. Keep
                 // the exact shared transform so the selection doesn't jump on release.
@@ -946,9 +947,16 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Swaps in regenerated pixels for a live layer; its mask is resampled to stay the same size as the pixels.</summary>
-    private static void ReplaceLivePixels(Layer layer, SKBitmap pixels)
+    private void ResizeShapeSource(Layer layer, int width, int height)
     {
-        layer.Pixels = pixels;
+        if (layer.SourceSize != new SKSizeI(width, height))
+            UpdateShapeSource(layer, layer.Shape!, width, height);
+        AlignLiveFrame(layer);
+    }
+
+    private static void AlignLiveFrame(Layer layer)
+    {
+        var pixels = layer.SourceSize;
         // Freshly drawn pixels are only sharp when they sit on the pixel grid at their own size.
         var t = layer.Transform;
         if (t.Rotation == 0 && t.Distort == null && Math.Abs(t.Width - pixels.Width) < 1 && Math.Abs(t.Height - pixels.Height) < 1)
@@ -1006,7 +1014,7 @@ public sealed partial class EditorSession
     {
         if (IsInteracting || IsEditingMask || IsEditingChannel || IsEditingText) return;
         var roots = SelectedRoots();
-        if (roots.Count < 2 || roots.Any(l => l.Pixels == null || l.IsGroup || l.IsAdjustment ||
+        if (roots.Count < 2 || roots.Any(l => !l.HasPixels || l.IsGroup || l.IsAdjustment ||
             l.PlacedGradient != null || PositionLocked(l))) return;
         var frame = together ? SelectionControlFrame() : null;
         var next = frame == null ? null : change(frame);
@@ -1058,7 +1066,7 @@ public sealed partial class EditorSession
     /// </summary>
     public void SetTransform(Layer layer, LayerTransform transform)
     {
-        if (layer.Pixels == null || PositionLocked(layer) || TransformEdit.Same(transform, layer.Transform)) return;
+        if (!layer.HasPixels || PositionLocked(layer) || TransformEdit.Same(transform, layer.Transform)) return;
         Apply(InspectorEditName, () =>
         {
             layer.Transform = transform;
@@ -1066,9 +1074,7 @@ public sealed partial class EditorSession
             if (layer.Shape != null)
             {
                 int width = Math.Max(1, (int)Math.Round(transform.Width)), height = Math.Max(1, (int)Math.Round(transform.Height));
-                var pixels = layer.Pixels;
-                if (width != pixels.Width || height != pixels.Height) pixels = RenderWorkingShape(layer.Shape, width, height);
-                ReplaceLivePixels(layer, pixels);
+                ResizeShapeSource(layer, width, height);
             }
             ReflowLayoutAncestors(layer);
         });

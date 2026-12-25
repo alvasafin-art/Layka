@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-25
+
+- Shift-select artboards to move them together or Alt-drag to duplicate the selection. Pan with Space during edits and preview rounded corners accurately while resizing shapes.
+- Fill AI variant thumbnails with the edited region for easier comparison.
+- Paint and erase with continuous round or oval tips, a broader soft edge and immediate cursor tracking. Soft and Hard keep your current diameter. Right-click a brush to toggle Use preset size, or enable Separate stamps in Advanced settings for spaced marks.
+- Keep a consistent brush tip when switching pressure, speed, tilt or stamp spacing. Brush Studio and Advanced settings share the same stroke mode. Brush libraries retain the preset size option on export and import.
+- Show short strokes and their cursor together, and reuse native raster pixels when finishing a stroke.
+- Collapse the AI prompt when switching to manual editing while keeping drafts and references available. An open edit can seed an empty fill prompt when you make a selection.
+- Show the AI context frame during local generation setup, with a brief caption. Choose when to show it in Editor settings or preview it from the AI menu.
+- Open and place SVG artwork as editable vector layers. Keep paths, text, masks and supported filters through project saves and SVG export. Recover the original SVG from a top-level imported layer.
+- Choose automatic, vector or pixel previews from the View menu. Choose the RGB profile in New Canvas and the interpolation method in Image Size.
+- Choose an image API service and let Layka select the protocol for each model and operation. Override the protocol in Advanced, add models by ID, or connect to a local server without an API key. Existing connections and model assignments carry over.
+- Discover image models in OpenRouter, Polza AI, AI/ML API and DeepInfra catalogs, including separate editing entries for the same model. Connect to fal.ai, Replicate, Stability AI, Black Forest Labs, Ideogram and Fireworks AI through their image APIs. Settings distinguish documented examples from models returned by a service.
+- Match the output frame to the canvas on supported image APIs. Keep LoRA selections separate for each ComfyUI server and Comfy Cloud.
+
 ## [1.2.3] - 2026-12-24
 
 - Choose the configured Direct API for Nano Banana 3 instead of a hidden or disconnected ComfyUI route. Keep explicit model choices when providers share a name.

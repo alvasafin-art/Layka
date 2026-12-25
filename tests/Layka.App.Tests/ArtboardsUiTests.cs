@@ -12,6 +12,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Layka.App.Controls;
 using Layka.Editing;
+using Layka.IO;
 using Layka.Model;
 using Layka.Rendering;
 using SkiaSharp;
@@ -21,6 +22,97 @@ namespace Layka.App.Tests;
 
 public partial class ArtboardsUiTests(ITestOutputHelper output)
 {
+    [AvaloniaFact]
+    public async Task Placing_an_image_does_not_follow_a_switch_to_another_artboard()
+    {
+        Settings.Persist = false;
+        var window = new MainWindow { Width = 1000, Height = 700 };
+        var session = EditorSession.NewCanvas(96, 64, SKColors.White);
+        session.ConvertToArtboards("A");
+        var first = session.ActiveArtboard!.Id;
+        session.AddArtboard("B", SKRectI.Create(120, 0, 96, 64));
+        var path = Path.Combine(Path.GetTempPath(), $"layka-artboard-{Guid.NewGuid():N}.png");
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            using var pixels = Pixels.NewColor(512, 512);
+            pixels.Erase(SKColors.Teal);
+            ImageFiles.Save(pixels, path, ExportFormat.Png);
+            var history = session.History.CurrentId;
+            var placement = window.PlacePaths([path], null);
+            Assert.True(session.SelectArtboard(first));
+            await placement;
+            Assert.Single(session.Document.Layers);
+            Assert.Empty(session.Artboards[1].Contents.Layers);
+            Assert.Equal(history, session.History.CurrentId);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); Layka.Core.Tests.TempFiles.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData(ExportFormat.Png)]
+    [InlineData(ExportFormat.Jpeg)]
+    [InlineData(ExportFormat.Webp)]
+    [InlineData(ExportFormat.Tiff)]
+    [InlineData(ExportFormat.Pdf)]
+    [InlineData(ExportFormat.Svg)]
+    public void Exporting_hidden_and_duplicate_artboards_keeps_effects_masks_and_distinct_files(ExportFormat format)
+    {
+        var session = EditorSession.NewCanvas(64, 48);
+        var pixels = Pixels.NewColor(24, 24);
+        pixels.Erase(SKColors.Coral);
+        var layer = Layer.Raster("Badge", pixels, 12, 12);
+        layer.Mask = Pixels.NewMask(24, 24, 255);
+        layer.Mask.Erase(SKColors.Transparent, SKRectI.Create(12, 0, 12, 24));
+        layer.Effects = new LayerEffects { Stroke = new StrokeEffect { Size = 3, Color = 0xff0000ff } };
+        session.Document.Layers.Add(layer);
+        session.ConvertToArtboards("Card", -100, 10);
+        session.DuplicateArtboard("Card", 40, 10);
+        session.HideOtherArtboards = true;
+        var boards = session.CaptureProject().Artboards;
+        var folder = Directory.CreateTempSubdirectory("layka-artboard-export-");
+        try
+        {
+            var paths = MainWindow.ArtboardExportPaths(boards, folder.FullName, format);
+            MainWindow.WriteArtboards(boards, paths, format, 95, TestContext.Current.CancellationToken);
+            Assert.Equal(2, folder.GetFiles().Length);
+            foreach (var path in paths)
+            {
+                using var image = Decode(path);
+                Assert.Equal(new SKSizeI(64, 48), image.Info.Size);
+                var fill = image.GetPixel(17, 20);
+                var stroke = image.GetPixel(10, 20);
+                Assert.True(fill.Red > 210 && fill.Green is > 90 and < 165 && fill.Blue < 125, fill.ToString());
+                Assert.True(stroke.Blue > 160 && stroke.Red < 100, stroke.ToString());
+                var masked = image.GetPixel(33, 20);
+                if (format == ExportFormat.Jpeg)
+                    Assert.True(masked.Red > 230 && masked.Blue > 230 && masked.Green > 230, masked.ToString());
+                else Assert.Equal(0, masked.Alpha);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+
+        SKBitmap Decode(string path)
+        {
+            if (format == ExportFormat.Pdf)
+                return PdfImporter.LoadPage(path, 0, PdfImportMode.PageImage, 72,
+                    DocumentLimits.DocumentPixelBudget, out _).ActiveLayer!.Pixels!;
+            if (format == ExportFormat.Svg)
+            {
+                var image = System.Xml.Linq.XDocument.Load(path).Descendants().Single(e => e.Name.LocalName == "image");
+                var href = image.Attributes().Single(a => a.Name.LocalName == "href").Value;
+                return SKBitmap.Decode(Convert.FromBase64String(href.Split(',')[1]));
+            }
+            if (format == ExportFormat.Tiff)
+            {
+                using var tiff = new global::ImageMagick.MagickImage(path);
+                return SKBitmap.Decode(tiff.ToByteArray(global::ImageMagick.MagickFormat.Png));
+            }
+            return SKBitmap.Decode(path);
+        }
+    }
+
     [Fact]
     public void Webp_export_validates_every_artboard_before_writing_output()
     {

@@ -240,10 +240,10 @@ public static partial class DocumentRenderer
         foreach (var layer in document.AllLayers())
         {
             if (!layer.Visible || layer.Opacity <= 0 || !document.IsEffectivelyVisible(layer)) continue;
-            if (++visible > 8) return null;
+            if (layer.DrawVector || ++visible > 8) return null;
             if (layer.IsGroup)
             {
-                if (layer.Blend != BlendMode.PassThrough || !allowFadedGroups && layer.Opacity != 1 || !layer.BlendIf.IsIdentity ||
+                if (layer.HasSvgAppearance || layer.Blend != BlendMode.PassThrough || !allowFadedGroups && layer.Opacity != 1 || !layer.BlendIf.IsIdentity ||
                     layer.Mask != null || layer.VectorMask != null || layer.Effects != null) return null;
                 continue;
             }
@@ -331,14 +331,24 @@ public static partial class DocumentRenderer
     private static bool TryCopyRasterViewport(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options)
     {
         if (options is { Overrides: not null } or { EffectPatch: not null } or { WarpPreview: not null }
-            || view.Scale != 1 || view.OutputOffset != null || document.Layers.Count != 1
-            || target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul) return false;
+            || target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul
+            || !TryRasterSource(document, area, view, out var origin)) return false;
+        var pixels = document.Layers[0].Pixels!;
+        if (ReferenceEquals(pixels, target)) return false;
+        CopyRows(pixels, origin, target, area);
+        return true;
+    }
+
+    internal static bool TryRasterSource(Document document, SKRectI area, RenderView view, out SKPointI origin)
+    {
+        origin = default;
+        if (view.Scale != 1 || view.OutputOffset != null || document.Layers.Count != 1) return false;
         var workingType = document.WorkingDepth == ColorDepth.Sixteen ? SKColorType.RgbaF32 : SKColorType.Rgba8888;
         var layer = document.Layers[0];
         if (layer is not { Kind: LayerKind.Raster, Visible: true, Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal,
                 Clipped: false, Effects: null, Mask: null, VectorMask: null, LayoutFrame: null, HasWarp: false, HasSmartFilterMask: false }
             || !layer.BlendIf.IsIdentity || layer.Pixels is not { AlphaType: SKAlphaType.Premul } pixels
-            || pixels.ColorType != workingType || ReferenceEquals(pixels, target)
+            || pixels.ColorType != workingType
             || !RgbProfile.SameSpace(pixels.ColorSpace, document.Profile.Space)) return false;
         var matrix = layer.Matrix;
         if (matrix != SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY)
@@ -350,7 +360,7 @@ public static partial class DocumentRenderer
         var y = area.Top + view.Origin.Y - matrix.TransY;
         if (x < 0 || y < 0 || x + area.Width > pixels.Width || y + area.Height > pixels.Height)
             return false;
-        CopyRows(pixels, new((int)x, (int)y), target, area);
+        origin = new((int)x, (int)y);
         return true;
     }
 
@@ -362,7 +372,7 @@ public static partial class DocumentRenderer
         foreach (var layer in layers)
         {
             if (!layer.Visible || layer.Opacity <= 0) continue;
-            if (layer.IsGroup && layer.Mask == null && layer.VectorMask == null && IsIntegralRasterStack(layer.Children)) continue;
+            if (layer.IsGroup && !layer.HasSvgAppearance && layer.Mask == null && layer.VectorMask == null && IsIntegralRasterStack(layer.Children)) continue;
             if (layer.Kind != LayerKind.Raster || layer.HasWarp || layer.HasSmartFilterMask || layer.Pixels == null) return false;
             var matrix = layer.Matrix;
             if (matrix != SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY)
@@ -651,15 +661,28 @@ public static partial class DocumentRenderer
     public static double SamplingMargin(Document document, RenderOptions? options = null)
     {
         double margin = 0, depthMargin = 0;
+        var hasSvgFilter = false;
         foreach (var layer in document.AllLayers())
         {
             var shown = Resolve(layer, options);
+            hasSvgFilter |= shown.SvgFilter != null;
+            if (shown.Visible && VectorShadow(shown) is { } shadow)
+                margin = Math.Max(margin, shadow.Distance + shadow.Blur * 1.5 + 2);
             if (shown.Adjustment is { SamplingMargin: > 0 } adjustment && shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown))
                 margin = Math.Max(margin, adjustment.SamplingMargin);
             if (shown.SceneDepth is { SamplingMargin: > 0 } sceneDepth && shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown))
                 depthMargin += sceneDepth.SamplingMargin;
         }
-        return margin + depthMargin;
+        return margin + depthMargin + (hasSvgFilter ? FilterMargin(document.Layers) : 0);
+
+        static double FilterMargin(IEnumerable<Layer> layers)
+        {
+            double result = 0;
+            foreach (var layer in layers)
+                if (layer.IsGroup && layer.Visible)
+                    result = Math.Max(result, (layer.SvgFilter?.Margin ?? 0) + FilterMargin(layer.Children));
+            return result;
+        }
     }
 
     internal static unsafe void CopyRows(SKBitmap from, SKPointI fromOrigin, SKBitmap to, SKRectI area, bool inspectOpacity = false)
@@ -782,7 +805,7 @@ public static partial class DocumentRenderer
     private static bool TryRasterBounds(Layer layer, out SKRect bounds)
     {
         bounds = default;
-        if (layer.Kind != LayerKind.Raster || layer.Pixels == null || layer.HasWarp || layer.HasSmartFilterMask ||
+        if (!layer.HasPixels || layer.HasWarp || layer.HasSmartFilterMask ||
             layer.Transform.Distort != null) return false;
         bounds = layer.VisibleBounds;
         return float.IsFinite(bounds.Left) && float.IsFinite(bounds.Top) && float.IsFinite(bounds.Right) &&
@@ -791,6 +814,8 @@ public static partial class DocumentRenderer
 
     internal static SKRect? VisibilityBounds(Document document, Layer layer)
     {
+        for (var parent = document.ParentOf(layer.Id); parent != null; parent = document.ParentOf(parent.Id))
+            if (parent.HasSvgAppearance) return null;
         var bounds = SKRect.Empty;
         if (layer.Clipped)
         {
@@ -807,6 +832,7 @@ public static partial class DocumentRenderer
         {
             if (node.IsGroup)
             {
+                if (node.HasSvgAppearance) return false;
                 // Mixing a seeded pass-through group can affect the backdrop outside its children.
                 if (node.Blend == BlendMode.PassThrough &&
                     (node.Opacity < 1 || node.Mask != null || node.VectorMask != null || !node.BlendIf.IsIdentity))
@@ -832,8 +858,9 @@ public static partial class DocumentRenderer
         // Effects are drawn from an image that already has the mask applied, so the mask is not applied again.
         var effects = EffectsOf(layer, options, tile, out var localEffects);
         using var disposeLocal = localEffects;
-        var hasMask = layer.RenderMask() != null && effects == null;
-        if (layer.IsGroup && !hasMask && layer.Opacity >= 1 && layer.BlendIf.IsIdentity && layer.Blend == BlendMode.PassThrough && clipped.Count == 0)
+        var hasMask = effects == null && (layer.DrawVector && layer.Mask == null
+            ? layer.VectorMaskEnabled && layer.VectorMask != null : layer.RenderMask() != null);
+        if (layer.IsGroup && !layer.HasSvgAppearance && !hasMask && layer.Opacity >= 1 && layer.BlendIf.IsIdentity && layer.Blend == BlendMode.PassThrough && clipped.Count == 0)
         {
             RenderNodes(layer.Children, tile, options); // Pass-through folder.
             return;
@@ -845,7 +872,7 @@ public static partial class DocumentRenderer
     private static void RenderLayer(Tile tile, Layer layer, IReadOnlyList<Layer> clipped, RenderOptions? options,
         bool clearBackdrop, EffectImage? effects, bool hasMask)
     {
-        if (layer.Kind == LayerKind.Raster && !hasMask && layer.BlendIf.IsIdentity && clipped.Count == 0 && !layer.Blend.IsCustom())
+        if (layer.Kind is LayerKind.Raster or LayerKind.Vector && !hasMask && layer.BlendIf.IsIdentity && clipped.Count == 0 && !layer.Blend.IsCustom())
         {
             var highPrecision = tile.Depth == ColorDepth.Sixteen;
             DrawPixels(layer, tile.Canvas, layer.Opacity, layer.Blend, effects, highPrecision, options,
@@ -856,7 +883,7 @@ public static partial class DocumentRenderer
         // A Pass Through folder is rendered over a copy of what lies beneath it and then mixed back in by its mask and
         // opacity. For ordinary layers that equals compositing the folder on its own, and it is what lets adjustment
         // layers inside the folder see (and change) the picture below them.
-        if (layer.IsGroup && layer.Blend == BlendMode.PassThrough && clipped.Count == 0)
+        if (layer.IsGroup && !layer.HasSvgAppearance && layer.Blend == BlendMode.PassThrough && clipped.Count == 0)
         {
             tile.Canvas.Flush();
             using var seeded = tile.Sibling(trackUnlit: true);
@@ -874,7 +901,7 @@ public static partial class DocumentRenderer
         }
 
         using var content = tile.Sibling(trackUnlit: layer.IsGroup || clipped.Count > 0);
-        if (layer.IsGroup) RenderNodes(layer.Children, content, options);
+        if (layer.IsGroup) RenderGroup(layer, content, options);
         else
         {
             DrawPixels(layer, content.Canvas, 1, BlendMode.Normal, effects, content.Depth == ColorDepth.Sixteen, options);
@@ -934,7 +961,7 @@ public static partial class DocumentRenderer
         using var over = content.Sibling(trackUnlit: layer.IsGroup);
         var effects = EffectsOf(layer, options, over, out var localEffects);
         using var disposeLocal = localEffects;
-        if (layer.IsGroup) RenderNodes(layer.Children, over, options);
+        if (layer.IsGroup) RenderGroup(layer, over, options);
         else DrawPixels(layer, over.Canvas, 1, BlendMode.Normal, effects, over.Depth == ColorDepth.Sixteen, options);
         if (layer.RenderMask() != null && effects == null) MultiplyByMask(layer, over, options);
         over.Canvas.Flush();
@@ -1076,7 +1103,7 @@ public static partial class DocumentRenderer
         local = null;
         if (options?.EffectPatch is { } patch && patch.LayerId == layer.Id)
             return new EffectImage(patch.Image, patch.Inset, patch);
-        if (layer.Pixels == null || layer.Effects?.Visible() is not { IsEmpty: false } visible) return null;
+        if (layer.Effects?.Visible() is not { IsEmpty: false } visible || VectorShadow(layer) != null || !layer.HasPixels) return null;
         var pixels = layer.RenderFilterPixels()!;
         var mask = layer.RenderMask();
         if (tile.EffectFrame is { } frame)
@@ -1094,7 +1121,7 @@ public static partial class DocumentRenderer
 
     private static void DrawPixels(Layer layer, SKCanvas canvas, double opacity, BlendMode blend, EffectImage? effects, bool highPrecision, RenderOptions? options = null, bool replaceClear = false)
     {
-        if (layer.Pixels == null) return;
+        if (!layer.HasPixels) return;
         if (effects == null) opacity *= layer.FillOpacity;
         using var paint = new SKPaint { BlendMode = replaceClear ? SKBlendMode.Src : blend.ToSkia(), Color = SKColors.White.WithAlpha(ToByte(opacity)), IsAntialias = true };
         if (highPrecision) paint.ColorF = new(1, 1, 1, (float)Math.Clamp(opacity, 0, 1));
@@ -1117,15 +1144,28 @@ public static partial class DocumentRenderer
                 else DrawBitmap(target, built.Image, paint, options);
                 target.Restore();
                 // While a stroke is in progress the effects are those of the pixels at its start; the wet paint goes over them.
-                if (built.Patch == null && Pixels.IsLive(layer.Pixels) && layer.RenderMask() == null) DrawBitmap(target, layer.Pixels, paint, options);
+                if (built.Patch == null && Pixels.IsLive(layer.Pixels!) && layer.RenderMask() == null) DrawBitmap(target, layer.Pixels!, paint, options);
+            }
+            else if (layer.DrawVector)
+            {
+                // Isolate fill and stroke only when the layer needs a combined opacity or blend.
+                var shadow = VectorShadow(layer);
+                using var shadowFilter = shadow == null ? null : SKImageFilter.CreateDropShadow(
+                    (float)shadow.Offset.X, (float)shadow.Offset.Y, (float)shadow.Blur / 2, (float)shadow.Blur / 2,
+                    new SKColor(shadow.Color).WithAlpha(ToByte(shadow.Opacity)));
+                paint.ImageFilter = shadowFilter;
+                var isolate = shadowFilter != null || opacity < 1 || paint.BlendMode != SKBlendMode.SrcOver;
+                if (isolate) target.SaveLayer(paint);
+                VectorRenderer.Draw(target, layer.Vector!);
+                if (isolate) target.Restore();
             }
             else if (layer.SmartObject is { CanDrawVectors: true } source && layer.FilterSource == null && !layer.HasWarp
-                && layer.Pixels.Width == source.Width && layer.Pixels.Height == source.Height
+                && layer.Pixels!.Width == source.Width && layer.Pixels.Height == source.Height
                 && !layer.Transform.IsPureTranslation(source.Width, source.Height))
                 source.DrawVectors(target, paint);
-            else if (!layer.DrawSmartFilterPixels(target, paint)) DrawBitmap(target, layer.Pixels, paint, options);
+            else if (!layer.DrawSmartFilterPixels(target, paint)) DrawBitmap(target, layer.Pixels!, paint, options);
         }
-        var pixels = layer.Pixels;
+        var pixels = layer.SourceSize;
         var corners = layer.Transform.Distort == null ? null : layer.Transform.Corners(pixels.Width, pixels.Height);
         if (corners != null && !Geometry.IsConvex(corners))
         {
@@ -1159,8 +1199,23 @@ public static partial class DocumentRenderer
 
     private static void MultiplyByMask(Layer layer, Tile content, RenderOptions? options = null)
     {
+        if (layer.DrawVector && layer.Mask == null && layer.VectorMaskEnabled &&
+            layer.VectorMask is { } vector)
+        {
+            var pixels = layer.SourceSize;
+            using var plane = content.Sibling(mask: true);
+            var placement = layer.Matrix;
+            plane.Canvas.Concat(in placement);
+            using var path = vector.Build(pixels.Width, pixels.Height, closedOnly: false, straightEdges: true);
+            using var ink = new SKPaint { IsAntialias = true };
+            plane.Canvas.DrawPath(path, ink);
+            plane.Canvas.Flush();
+            using var apply = new SKPaint { BlendMode = SKBlendMode.DstIn };
+            content.DrawRaw(plane.Bitmap, apply);
+            return;
+        }
         var mask = layer.RenderMask()!;
-        if (layer.Pixels == null)
+        if (!layer.HasPixels)
         {
             using var coverage = content.Sibling(mask: true);
             var outside = (byte)Math.Clamp(Math.Round(255 - (255 - layer.MaskDefault) * Math.Clamp(layer.MaskDensity, 0, 1)), 0, 255);

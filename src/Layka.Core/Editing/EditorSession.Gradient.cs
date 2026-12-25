@@ -25,8 +25,8 @@ public sealed partial class EditorSession
         {
             FillGradient = new VectorGradient(DefaultGradientRamp, GradientRadial) { Endpoints = Endpoints(from, to, width, height) }
         }.Clamped();
-        var layer = Layer.Raster(document.UniqueName("Gradient"), RenderWorkingShape(style, width, height));
-        layer.Shape = style;
+        var layer = Layer.Artwork(document.UniqueName("Gradient"), new(width, height), shape: style,
+            depth: document.WorkingDepth, profile: document.Profile);
         layer.Opacity = Math.Clamp(GradientOpacity, 0, 1);
         if (document.Selection is { } selection) layer.Mask = Pixels.Clone(selection);
         Begin("Gradient");
@@ -44,8 +44,8 @@ public sealed partial class EditorSession
 
     public void MoveGradientEndpoints(Layer layer, SKPoint from, SKPoint to)
     {
-        if (layer.PlacedGradient is not { } gradient || layer.Pixels is not { } pixels || !layer.Matrix.TryInvert(out var inverse)) return;
-        var endpoints = Endpoints(inverse.MapPoint(from), inverse.MapPoint(to), pixels.Width, pixels.Height);
+        if (layer.PlacedGradient is not { } gradient || !layer.HasPixels || !layer.Matrix.TryInvert(out var inverse)) return;
+        var endpoints = Endpoints(inverse.MapPoint(from), inverse.MapPoint(to), layer.SourceSize.Width, layer.SourceSize.Height);
         ChangeGradientLayer(layer, gradient with { Endpoints = endpoints }, layer.Opacity, preview: true);
     }
 
@@ -53,7 +53,7 @@ public sealed partial class EditorSession
 
     public void ChangeGradientLayer(Layer layer, VectorGradient gradient, double opacity, bool preview = false, bool merge = false)
     {
-        if (layer.PlacedGradient is not { } current || layer.Pixels is not { } pixels ||
+        if (layer.PlacedGradient is not { } current || !layer.HasPixels ||
             document.Find(layer.Id) != layer || PixelsLocked(layer) || preview && !IsInteracting) return;
         gradient = gradient.Normalized();
         opacity = Math.Clamp(opacity, 0, 1);
@@ -63,9 +63,9 @@ public sealed partial class EditorSession
             if (current != gradient)
             {
                 var style = layer.Shape! with { FillGradient = gradient };
-                layer.Pixels = RenderWorkingShape(style, pixels.Width, pixels.Height);
-                layer.Shape = style;
-                if (preview && !ReferenceEquals(pixels, PendingCanvas?.Find(layer.Id)?.Pixels))
+                var pixels = layer.CachedPixels;
+                UpdateShapeSource(layer, style, layer.SourceSize.Width, layer.SourceSize.Height);
+                if (preview && !layer.IsVector && pixels != null && !ReferenceEquals(pixels, PendingCanvas?.Find(layer.Id)?.CachedPixels))
                 {
                     Pixels.Invalidate(pixels);
                     pixels.Dispose();

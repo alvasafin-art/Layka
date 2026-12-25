@@ -8,7 +8,7 @@ public enum ShapeOperation { Union, Difference, Intersect, Exclude }
 
 public sealed partial class EditorSession
 {
-    public static bool HasClosedOutline(Layer layer) => layer.Pixels != null && layer.Shape is { } shape &&
+    public static bool HasClosedOutline(Layer layer) => layer.HasPixels && layer.Shape is { } shape &&
         shape.Kind != ShapeKind.Line && (shape.Kind != ShapeKind.Path || shape.Path?.IsFullyClosed == true);
 
     public bool CanCombineShapes(bool asMask)
@@ -16,7 +16,7 @@ public sealed partial class EditorSession
         var layers = SelectedRoots();
         if (layers.Count < 2 || IsEditingMask || IsEditingChannel || IsEditingText) return false;
         var bottom = layers[0];
-        if (bottom.Pixels == null || bottom.IsAdjustment || !bottom.Matrix.TryInvert(out _)) return false;
+        if (!bottom.HasPixels || bottom.IsAdjustment || !bottom.Matrix.TryInvert(out _)) return false;
         var siblings = document.SiblingsOf(bottom.Id);
         if (siblings == null) return false;
         int index = -1;
@@ -44,7 +44,7 @@ public sealed partial class EditorSession
         var layers = SelectedRoots();
         var target = layers[0];
         if (!target.Matrix.TryInvert(out var inverse)) return false;
-        var source = target.Pixels!;
+        var source = target.SourceSize;
         var op = operation switch
         {
             ShapeOperation.Union => SKPathOp.Union,
@@ -69,7 +69,7 @@ public sealed partial class EditorSession
 
             foreach (var operand in layers.Skip(1))
             {
-                using var curve = EditableShapePath(operand)!.Build(operand.Pixels!.Width, operand.Pixels.Height);
+                using var curve = EditableShapePath(operand)!.Build(operand.SourceSize.Width, operand.SourceSize.Height);
                 curve.Transform(SKMatrix.Concat(inverse, operand.Matrix));
                 if (result == null)
                 {
@@ -102,9 +102,8 @@ public sealed partial class EditorSession
                 }
                 else
                 {
-                    target.Shape = next.Value.Shape;
+                    UpdateShapeSource(target, next.Value.Shape, next.Value.Size.Width, next.Value.Size.Height);
                     target.Transform = next.Value.Transform;
-                    target.Pixels = next.Value.Pixels;
                     foreach (var cutter in layers.Skip(1)) siblings.Remove(cutter);
                     ReflowLayoutAncestors(target);
                 }
@@ -126,10 +125,10 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
-    private (ShapeStyle Shape, LayerTransform Transform, SKBitmap Pixels)? PrepareCombinedShape(
+    private (ShapeStyle Shape, LayerTransform Transform, SKSizeI Size)? PrepareCombinedShape(
         Layer target, VectorPath path, SKRect bounds)
     {
-        var pixels = target.Pixels!;
+        var pixels = target.SourceSize;
         var style = WithEditedPath(target.Shape!, path).Clamped();
         if (style.StrokeEnabled && style.Stroke != null)
         {
@@ -143,9 +142,9 @@ public sealed partial class EditorSession
         var bytes = document.WorkingDepth == ColorDepth.Sixteen ? 16 : 4;
         if (!DocumentLimits.FitsSurface(width, height, bytes)) return null;
         var added = ((long)width * height - (long)pixels.Width * pixels.Height) * (bytes / 4);
-        if (added > 0 && ProjectRasterUsage().Units + added > DocumentLimits.DocumentPixelBudget) return null;
+        if (!target.IsVector && added > 0 && ProjectRasterUsage().Units + added > DocumentLimits.DocumentPixelBudget) return null;
         style = style with { Path = RemapVectorGrid(path, pixels.Width, pixels.Height, left, top, width, height) };
         var placement = LayerTransform.FromMatrix(SKMatrix.CreateTranslation(left, top).PostConcat(target.Matrix), width, height);
-        return (style, placement, RenderWorkingShape(style, width, height));
+        return (style, placement, new SKSizeI(width, height));
     }
 }

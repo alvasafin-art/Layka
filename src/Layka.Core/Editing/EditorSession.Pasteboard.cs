@@ -50,13 +50,34 @@ public sealed partial class EditorSession
         return area;
     }
 
+    // Include the outer effects in the new page, but not empty raster padding or the
+    // renderer's extra sampling border. Movement and hit testing still use the handles.
+    private SKRectI ArtboardSelectionFrame(List<Layer> roots)
+    {
+        var area = SKRectI.Empty;
+        foreach (var layer in Document.Flatten(roots))
+        {
+            var box = layer.ControlBounds;
+            if (box.IsEmpty) continue;
+            if (layer.LayoutFrame == null && layer.Effects?.Margin(renderPadding: 0) is > 0 and var margin)
+            {
+                SKRect source = layer.ControlSourceBounds;
+                source.Inflate(margin, margin);
+                box = layer.Matrix.MapRect(source);
+            }
+            area = Geometry.Union(area, Geometry.RoundOut(box));
+        }
+        if (ActiveArtboard is { } board) area.Offset(board.X, board.Y);
+        return area;
+    }
+
     public bool CanMakeArtboardFromSelection
     {
         get
         {
             if (Artboards.Count >= Artboard.MaxCount || IsEditingText || IsEditingChannel || IsEditingMask) return false;
             var roots = SelectedRoots();
-            return roots.Count != 0 && !roots.Any(PositionLocked) && FitsFrame(WorldFrame(roots, false));
+            return roots.Count != 0 && !roots.Any(PositionLocked) && FitsFrame(ArtboardSelectionFrame(roots));
         }
     }
 
@@ -65,7 +86,7 @@ public sealed partial class EditorSession
         if (!CanMakeArtboardFromSelection) return;
         var before = ActiveArtboard;
         var roots = SelectedRoots();
-        var frame = WorldFrame(roots, false);
+        var frame = ArtboardSelectionFrame(roots);
         var board = NewSurface(ValidateArtboardName(name), frame, false);
         Apply("Create Artboard from Selection", () =>
         {

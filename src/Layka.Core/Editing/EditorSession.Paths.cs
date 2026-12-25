@@ -18,68 +18,22 @@ public sealed partial class EditorSession
         if (!DocumentLimits.FitsSurface(width, height)) throw new InvalidOperationException("The path exceeds the surface size limit.");
         var local = RemapVectorGrid(documentPath, 1, 1, (int)left, (int)top, width, height);
         var style = new ShapeStyle(ShapeKind.Path, (uint)Foreground, 0) { Path = local, FillEnabled = documentPath.Closed, Stroke = (uint)Foreground, StrokeWidth = 2 };
-        var layer = Layer.Raster(document.UniqueName("Path"), RenderWorkingShape(style, width, height), left, top); layer.Shape = style;
+        var layer = Layer.Artwork(document.UniqueName("Path"), new(width, height), shape: style,
+            depth: document.WorkingDepth, profile: document.Profile, x: left, y: top);
         Apply("New Path", () => document.InsertAboveActive(layer)); InvalidateAll(); LayersChanged?.Invoke(); return layer;
     }
     public void ConvertShapeToPath(Layer layer)
     {
-        if (layer.Shape is not {} style || style.Kind == ShapeKind.Path || layer.Pixels is not {} pixels || PixelsLocked(layer)) return;
-        ChangeShapeStyle(layer, WithEditedPath(style, ShapeOutline(style, pixels)));
+        if (layer.Shape is not {} style || style.Kind == ShapeKind.Path || !layer.HasPixels || PixelsLocked(layer)) return;
+        ChangeShapeStyle(layer, WithEditedPath(style, VectorRenderer.ShapeOutline(style, layer.SourceSize)));
     }
 
     /// <summary>The outline in layer-local coordinates, including live shapes before their first point edit.</summary>
     public static VectorPath? EditableShapePath(Layer layer) =>
-        layer.Shape is { } style && layer.Pixels is { } pixels
-            ? style.Kind == ShapeKind.Path ? style.Path : ShapeOutline(style, pixels)
+        layer.Shape is { } style && layer.HasPixels
+            ? style.Kind == ShapeKind.Path ? style.Path : VectorRenderer.ShapeOutline(style, layer.SourceSize)
             : null;
 
-    private static VectorPath ShapeOutline(ShapeStyle style, SKBitmap pixels)
-    {
-        double w=pixels.Width, h=pixels.Height;
-        if (style.IsRadial() || style.Corners != null) return style.ParametricOutline(w, h, style.OutlineInset(w, h));
-        var nodes=new List<BezierNode>();
-        void Corner(double x,double y)
-        {
-            var point=BezierNode.Corner(x/w,y/h);
-            if(nodes.Count==0 || nodes[^1].X!=point.X || nodes[^1].Y!=point.Y) nodes.Add(point);
-        }
-        void Arc(double x1,double y1,double x2,double y2,double x,double y)
-        {
-            nodes[^1]=nodes[^1] with { OutX=x1/w, OutY=y1/h };
-            nodes.Add(BezierNode.Corner(x/w,y/h) with { InX=x2/w, InY=y2/h });
-        }
-        bool line=style.Kind==ShapeKind.Line;
-        if(line)
-        {
-            double dx=Math.Min(style.LineWidth,w)/2, dy=Math.Min(style.LineWidth,h)/2;
-            Corner(style.StartX*w ?? dx, style.StartY*h ?? dy);
-            Corner(style.EndX*w ?? w-dx, style.EndY*h ?? h-dy);
-            if(nodes.Count==1) nodes.Add(nodes[0]);
-        }
-        else
-        {
-            double inset=style.OutlineInset(w,h);
-            double l=inset,t=inset,r=w-inset,b=h-inset;
-            double radius=style.Kind==ShapeKind.RoundedRectangle ? Math.Clamp(style.CornerRadius-(style.StrokeOptions == null ? inset : 0),0,Math.Min(r-l,b-t)/2) : 0;
-            double rx=style.Kind==ShapeKind.Ellipse ? (r-l)/2 : radius;
-            double ry=style.Kind==ShapeKind.Ellipse ? (b-t)/2 : radius;
-            if(rx==0 || ry==0) { Corner(l,t); Corner(r,t); Corner(r,b); Corner(l,b); }
-            else
-            {
-                const double k=.5522847498307936;
-                Corner(r-rx,t); Arc(r-rx+k*rx,t,r,t+ry-k*ry,r,t+ry);
-                Corner(r,b-ry); Arc(r,b-ry+k*ry,r-rx+k*rx,b,r-rx,b);
-                Corner(l+rx,b); Arc(l+rx-k*rx,b,l,b-ry+k*ry,l,b-ry);
-                Corner(l,t+ry); Arc(l,t+ry-k*ry,l+rx-k*rx,t,l+rx,t);
-                if(nodes[^1].X==nodes[0].X && nodes[^1].Y==nodes[0].Y)
-                {
-                    nodes[0]=nodes[0] with { InX=nodes[^1].InX,InY=nodes[^1].InY };
-                    nodes.RemoveAt(nodes.Count-1);
-                }
-            }
-        }
-        return new VectorPath { Nodes=nodes.ToArray(), Closed=!line };
-    }
 
     private static ShapeStyle WithEditedPath(ShapeStyle style, VectorPath path)
     {
@@ -93,7 +47,8 @@ public sealed partial class EditorSession
 
     public static VectorPath? EditableTextCurve(Layer layer)
     {
-        if (layer.Text is not { Path: { } path } style || layer.Pixels is not { } pixels) return null;
+        if (layer.Text is not { Path: { } path } style || !layer.HasPixels) return null;
+        var pixels = layer.SourceSize;
         var origin = Text.TextLayout.PathOriginFor(style);
         return path.MapOutline(1.0 / pixels.Width, 1.0 / pixels.Height, -origin.X / pixels.Width, -origin.Y / pixels.Height);
     }
@@ -111,7 +66,7 @@ public sealed partial class EditorSession
 
     public void PreviewVectorPath(Layer layer, VectorPath path, bool mask, bool fitToPath = false)
     {
-        if (!IsInteracting || PixelsLocked(layer) || layer.Pixels == null) return;
+        if (!IsInteracting || PixelsLocked(layer) || !layer.HasPixels) return;
         if (mask) { if (layer.VectorMask == null) layer.VectorMaskFollowsWarp = !layer.HasWarp; layer.VectorMask = path; }
         else if (fitToPath && PendingCanvas?.Find(layer.Id) is { Shape: { } initial } basis)
         {
@@ -121,12 +76,13 @@ public sealed partial class EditorSession
                 Invalidate(Geometry.Union(before, AffectedArea(layer)));
             return;
         }
-        else if (layer.Shape is { } style) { layer.Shape = WithEditedPath(style, path); layer.Pixels = RenderWorkingShape(layer.Shape, layer.Pixels.Width, layer.Pixels.Height); }
+        else if (layer.Shape is { } style)
+            UpdateShapeSource(layer, WithEditedPath(style, path), layer.SourceSize.Width, layer.SourceSize.Height);
         InvalidateAll(); LayersChanged?.Invoke();
     }
     public void CompletePathEdit(Layer layer)
     {
-        if (layer.Shape is not { Path.Nodes.Length: >= 2 } style || layer.Pixels == null || PixelsLocked(layer)) return;
+        if (layer.Shape is not { Path.Nodes.Length: >= 2 } style || !layer.HasPixels || PixelsLocked(layer)) return;
         if (FitEditedPath(layer, layer, style)) { InvalidateAll(); LayersChanged?.Invoke(); }
     }
 
@@ -139,7 +95,7 @@ public sealed partial class EditorSession
     private bool FitEditedPath(Layer layer, Layer basis, ShapeStyle style)
     {
         var isPreview = !ReferenceEquals(layer, basis);
-        var old = basis.Pixels!;
+        var old = basis.SourceSize;
         var geometry = style.Path!;
         using var outline = geometry.Build(old.Width, old.Height);
         var bounds = outline.TightBounds;
@@ -167,10 +123,8 @@ public sealed partial class EditorSession
             ? LayerTransform.FromMatrix(SKMatrix.CreateTranslation(left, top).PostConcat(basis.Matrix), w, h)
             : basis.Transform;
         var next = grows ? style with { Path = Remap(geometry) } : style;
-        var rendered = RenderWorkingShape(next, w, h);
+        UpdateShapeSource(layer, next, w, h);
         layer.VectorMask = grows && basis.VectorMask is { } vectorMask ? Remap(vectorMask) : basis.VectorMask;
-        layer.Shape = next;
-        layer.Pixels = rendered;
         layer.Transform = transform;
         layer.MaskTransform = basis.MaskTransform;
         if (placement is { } maskPlacement) layer.PlaceMask(maskPlacement);
@@ -184,21 +138,21 @@ public sealed partial class EditorSession
     public void PathToSelection(Layer layer)
     {
         var geometry = layer.VectorMask ?? EditableShapePath(layer);
-        if (geometry == null || layer.Pixels == null) return;
-        using var path = geometry.Build(layer.Pixels.Width, layer.Pixels.Height); path.Transform(layer.Matrix);
+        if (geometry == null || !layer.HasPixels) return;
+        using var path = geometry.Build(layer.SourceSize.Width, layer.SourceSize.Height); path.Transform(layer.Matrix);
         using var mask = SelectionMask.FromPath(document.Width, document.Height, path); Select(mask, SelectionMode.Replace, "Path to Selection");
     }
     public void ApplyPathAsVectorMask(Layer source, Layer target)
     {
         var geometry = EditableShapePath(source);
-        if (geometry == null || !geometry.IsFullyClosed || source.Pixels == null || target.Pixels == null || PixelsLocked(target) || !target.Matrix.TryInvert(out var inverse)) return;
+        if (geometry == null || !geometry.IsFullyClosed || !source.HasPixels || !target.HasPixels || PixelsLocked(target) || !target.Matrix.TryInvert(out var inverse)) return;
         var matrix = SKMatrix.Concat(inverse, source.Matrix);
         BezierNode Convert(BezierNode n)
         {
-            var anchor = matrix.MapPoint((float)n.X * source.Pixels.Width, (float)n.Y * source.Pixels.Height);
-            var incoming = matrix.MapPoint((float)n.InX * source.Pixels.Width, (float)n.InY * source.Pixels.Height);
-            var outgoing = matrix.MapPoint((float)n.OutX * source.Pixels.Width, (float)n.OutY * source.Pixels.Height);
-            return new(anchor.X / target.Pixels.Width, anchor.Y / target.Pixels.Height, incoming.X / target.Pixels.Width, incoming.Y / target.Pixels.Height, outgoing.X / target.Pixels.Width, outgoing.Y / target.Pixels.Height) { StartsContour = n.StartsContour, StartsUnion = n.StartsUnion };
+            var anchor = matrix.MapPoint((float)n.X * source.SourceSize.Width, (float)n.Y * source.SourceSize.Height);
+            var incoming = matrix.MapPoint((float)n.InX * source.SourceSize.Width, (float)n.InY * source.SourceSize.Height);
+            var outgoing = matrix.MapPoint((float)n.OutX * source.SourceSize.Width, (float)n.OutY * source.SourceSize.Height);
+            return new(anchor.X / target.SourceSize.Width, anchor.Y / target.SourceSize.Height, incoming.X / target.SourceSize.Width, incoming.Y / target.SourceSize.Height, outgoing.X / target.SourceSize.Width, outgoing.Y / target.SourceSize.Height) { StartsContour = n.StartsContour, StartsUnion = n.StartsUnion };
         }
         Apply("Vector Mask", () => { target.VectorMask = geometry with { Nodes = geometry.Nodes.Select(Convert).ToArray() }; target.VectorMaskEnabled = true; target.VectorMaskFollowsWarp = !target.HasWarp; }); InvalidateAll(); LayersChanged?.Invoke();
     }

@@ -17,7 +17,7 @@ public static partial class DocumentRenderer
         for (var i = 0; i < layers.Count; i++)
         {
             var layer = layers[i];
-            if (!layer.IsGroup || !layer.Visible || layer.Opacity != 1 || layer.Blend != BlendMode.PassThrough ||
+            if (!layer.IsGroup || layer.HasSvgAppearance || !layer.Visible || layer.Opacity != 1 || layer.Blend != BlendMode.PassThrough ||
                 !layer.BlendIf.IsIdentity || layer.Pixels != null || layer.Mask != null || layer.VectorMask != null ||
                 layer.Effects != null || layer.Clipped || i + 1 < layers.Count && layers[i + 1].Clipped)
             {
@@ -139,11 +139,11 @@ public static partial class DocumentRenderer
                                 layer.Adjustment is not GaussianBlurAdjustment || ++blurs > 1)) return false;
                         continue;
                     }
-                    if (layer.Blend.IsCustom() || layer.Effects != null || options?.EffectPatch?.LayerId == layer.Id ||
+                    if (layer.IsVector || layer.Blend.IsCustom() || layer.Effects != null || options?.EffectPatch?.LayerId == layer.Id ||
                         layer.VectorMask != null || layer.LayoutFrame != null || layer.MaskTransform != null) return false;
                     if (layer.IsGroup)
                     {
-                        if (layer.Mask != null || !CanCut(layer.Children, root: false)) return false;
+                        if (layer.HasSvgAppearance || layer.Mask != null || !CanCut(layer.Children, root: false)) return false;
                     }
                     else if (layer.Pixels is { } pixels &&
                         (!layer.Transform.IsPureTranslation(pixels.Width, pixels.Height) ||
@@ -167,7 +167,7 @@ public static partial class DocumentRenderer
                         destination.Add(new() { OriginalClipping = original.Clipped });
                         continue;
                     }
-                    if (options?.EffectPatch?.LayerId == layer.Id || layer.HasWarp || layer.HasSmartFilterMask ||
+                    if (layer.IsVector || layer.HasSvgAppearance || options?.EffectPatch?.LayerId == layer.Id || layer.HasWarp || layer.HasSmartFilterMask ||
                         layer.SmartObject?.CanDrawVectors == true || layer.Transform.Distort != null ||
                         layer.MaskTransform?.Distort != null || layer.SceneDepth != null ||
                         layer.Adjustment is { SamplingMargin: > 0 } ||

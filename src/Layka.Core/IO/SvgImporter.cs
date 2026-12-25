@@ -10,6 +10,16 @@ public static partial class SvgImporter
 {
     public static readonly string[] Extensions = [".svg"];
 
+    /// <summary>Open, place and link SVG without converting unsupported artwork to pixels.</summary>
+    public static Document LoadEditable(string path, out bool approximate, long budget, SKSizeI? fitting = null, double scale = 1)
+    {
+        using var stream = File.OpenRead(path);
+        var source = SvgSource.Read(stream);
+        return ReadCore(source, budget, fitting, scale, null, Path.GetDirectoryName(Path.GetFullPath(path)), true, out approximate)
+            ?? throw new InvalidDataException("The SVG could not be opened as editable layers. Check the file and its dimensions.");
+    }
+
+    /// <summary>Compatibility import for callers explicitly requesting a rendered appearance.</summary>
     public static Document LoadSmartObject(string path, out bool rasterFallback, long budget, SKSizeI? fitting = null)
     {
         var fullPath = Path.GetFullPath(path);

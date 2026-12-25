@@ -38,8 +38,7 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, 
 
     internal DirectImageContract? Contract(AiTaskKind task, bool references = false, bool? masked = null, bool transparent = false)
     {
-        if (Route != ImageGenerationRoute.DirectApi || ConnectionDisabled || Model.Length == 0 ||
-            ModelFamily == ImageModelFamily.Basic && IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(task)) return null;
+        if (Route != ImageGenerationRoute.DirectApi || ConnectionDisabled || Model.Length == 0) return null;
         try
         {
             return DirectImageProtocols.Resolve(Api, Model, task, AdvertisedParameters, references,
@@ -47,32 +46,34 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, 
         }
         catch (FormatException) { return null; }
     }
-    internal bool UsesGeminiProtocol
-    {
-        get
-        {
-            try { return Api.Provider == ImageApiProvider.Gemini; }
-            catch (FormatException) { return false; }
-        }
-    }
-    internal bool HasGeminiProfile => IsGemini && IsNanoBanana3 && ModelFamily != ImageModelFamily.Basic &&
+    internal bool HasGeminiProfile => IsGemini && IsNanoBanana3 &&
         !DirectImageProtocols.IsBetterToken(Api);
     internal bool IsNanoBanana3 => Route == ImageGenerationRoute.DirectApi &&
         (GeminiImageProfile.IsNanoBanana3Model(Model) || Model == "nano-banana-3");
-    internal DirectImageApi Api => DirectImageApi.Parse(ApiAddress, ApiProvider);
+    internal DirectImageApi Api => DirectImageApi.Parse(ApiAddress, ApiProvider, Connection?.Protocol ?? ImageApiProtocol.Automatic);
     internal string? GatewayProfileId
     {
         get
         {
-            if (Route != ImageGenerationRoute.DirectApi || ModelFamily == ImageModelFamily.Basic ||
+            if (Route != ImageGenerationRoute.DirectApi ||
                 Model != GeminiImageProfile.GatewayModel) return null;
             try { return GeminiImageProfile.GatewayEngineId(Api.Provider); }
             catch (FormatException) { return null; }
         }
     }
-    internal int ReferenceLimit(AiTaskKind task) => IsNanoBanana3 && Contract(task)?.IsGemini == true || GatewayProfileId != null
-        ? 14 - NanoBanana.ImageSlots(NanoBanana.Model3, task)
-        : 6;
+    internal int ReferenceLimit(AiTaskKind task, bool? masked = null)
+    {
+        var reserved = task is AiTaskKind.GenerateImage or AiTaskKind.GenerateSvg ? 0 : 1;
+        if (Route == ImageGenerationRoute.DirectApi && AdvertisedParameters?.GetValueOrDefault("reference_limit") is [var max] &&
+            int.TryParse(max, out var count) && count >= 0)
+        {
+            if ((masked ?? task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand) &&
+                Contract(task, masked: true) is { Mask: false }) reserved++;
+            return Math.Max(0, count - reserved);
+        }
+        return IsNanoBanana3 && Contract(task)?.IsGemini == true || GatewayProfileId != null
+            ? 14 - NanoBanana.ImageSlots(NanoBanana.Model3, task) : 6;
+    }
     internal string Id => Route switch
     {
         ImageGenerationRoute.LocalCodex => "direct-codex-image",
@@ -106,7 +107,7 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, 
         if (Route != ImageGenerationRoute.DirectApi) return true;
         try
         {
-            return Contract(task, references: true) != null;
+            return ReferenceLimit(task) > 0 && Contract(task, references: true) != null;
         }
         catch (FormatException) { return true; }
     }
@@ -131,10 +132,15 @@ internal sealed partial record DirectImageGenerator(ImageGenerationRoute Route, 
         Model.StartsWith("gpt-image-2-20", StringComparison.Ordinal) ||
         Model.StartsWith("gpt-image-2.5-sunburst-20", StringComparison.Ordinal) ||
         Model.StartsWith("gpt-image-2.5-flare-20", StringComparison.Ordinal)) &&
-        Route == ImageGenerationRoute.DirectApi && DirectImageApi.SupportsNativeImageRequest(ApiAddress, ApiProvider);
+        Route == ImageGenerationRoute.DirectApi && Contract(Task)?.Protocol == DirectImageProtocol.Images;
 
     internal (int Width, int Height) GenerationSize(int width, int height)
     {
+        if (Route == ImageGenerationRoute.DirectApi && width > 0 && height > 0)
+        {
+            var frame = Api.LayoutFor(Model)?.Frame ?? (Contract(Task)?.Protocol == DirectImageProtocol.Images ? Options.Frame : null);
+            if (frame != null) return frame.Fit(width, height);
+        }
         if (!SupportsCustomSize || width <= 0 || height <= 0) return RequestSize(width, height);
         // Preserve the requested pixel budget when an extreme source aspect needs letterboxing.
         if (width > 3L * height || height > 3L * width)

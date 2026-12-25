@@ -45,8 +45,12 @@ public sealed partial class EditorSession
         => NewCanvas(width, height, background, depth, artboardName: null);
 
     public static EditorSession NewCanvas(int width, int height, SKColor? background, ColorDepth depth, string? artboardName)
+        => NewCanvas(width, height, background, depth, artboardName, null);
+
+    public static EditorSession NewCanvas(int width, int height, SKColor? background, ColorDepth depth, string? artboardName,
+        ColorManagement.RgbProfile? profile)
     {
-        var document = new Document(width, height) { Depth = depth };
+        var document = new Document(width, height) { Depth = depth, Profile = profile ?? ColorManagement.RgbProfile.Srgb };
         ValidateCanvasDepth(document.Width, document.Height, depth);
         Guid? backgroundLayerId = null;
         if (artboardName != null && background is { Alpha: > 0 } artboardColor)
@@ -56,7 +60,7 @@ public sealed partial class EditorSession
             backgroundLayerId = backgroundLayer.Id;
         }
         var pixels = Pixels.NewLayerColor(document.Width, document.Height, depth, document.Profile);
-        if (artboardName == null && background is { } color) pixels.Erase(color);
+        if (artboardName == null && background is { } color) Pixels.FillWorking(pixels, color);
         var layer = Layer.Raster(artboardName == null && background != null ? "Background" : "Layer 1", pixels);
         document.Layers.Add(layer);
         document.SetActive(layer.Id);
@@ -323,6 +327,7 @@ public sealed partial class EditorSession
                 foreach (var layer in source.Contents.AllLayers()) layer.PruneAiVariants();
         }
         History.Push(pendingName, pendingBefore, variantVisibility, promptRegionsOnly);
+        if (document.ActiveLayerId != null) additionalArtboards.Clear();
         if (!promptRegionsOnly) DepthSourceRevision++;
         pendingBefore = null;
         canvasPropertyEdit = false;
@@ -457,6 +462,8 @@ public sealed partial class EditorSession
         var regionsChanged = !document.PromptRegions.SequenceEqual(restored.PromptRegions);
         document = restored;
         if (before?.Id != ActiveArtboard?.Id) ResetArtboardTargets();
+        else if (document.ActiveLayerId != null) additionalArtboards.Clear();
+        else additionalArtboards.RemoveWhere(id => !Artboards.Any(board => board.Id == id));
         if (hadArtboards || project != null) NotifyArtboardChange(before);
         channelControls = null;
         if (editingAlphaChannel != null && !document.AlphaChannels.ContainsKey(editingAlphaChannel))
@@ -643,7 +650,7 @@ public sealed partial class EditorSession
 
     public bool CanReuseCanvasPan => CanUseRegularViewport && DocumentRenderer.CanReuseViewportPan(document);
 
-    public DocumentRenderer.CachedCanvasFrame? CaptureSmallCanvasFrame() => CanCaptureCanvasFrame && Transform != null &&
+    public DocumentRenderer.CachedCanvasFrame? CaptureSmallCanvasFrame() => CanCaptureCanvasFrame && Transform is { ShapePreview: null } &&
         !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All && SoloLayerId == null && comparisonGroup == null
         ? DocumentRenderer.CaptureCachedCanvasFrame(document) : null;
 
@@ -652,8 +659,8 @@ public sealed partial class EditorSession
     {
         if (!CanUseRegularViewport || IsEditingMask || IsEditingChannel || GpuAcceleration.EditorEnabled || !float.IsFinite(scale) || scale is < .0625f or > 1) return null;
         if (document.WorkingDepth == ColorDepth.Eight && !document.AllLayers().Any(l => l.Visible && l.Effects?.Visible().IsEmpty == false)) return null;
-        foreach (var layer in document.AllLayers().Where(l => l.Visible && l.Pixels != null))
-            if (layer.Pixels!.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(layer.Pixels).Equals(document.Profile) ||
+        foreach (var layer in document.AllLayers().Where(l => l.Visible && l.HasPixels))
+            if (layer.IsVector || layer.Pixels!.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(layer.Pixels).Equals(document.Profile) ||
                 layer.Matrix != SKMatrix.CreateTranslation(layer.Matrix.TransX, layer.Matrix.TransY) || layer.Clipped || layer.Blend != BlendMode.Normal) return null;
         var prepared = DocumentRenderer.CaptureCachedCanvasFrame(document, allowFadedGroups: true)?.HoldWarmSources(scale);
         if (prepared != null) finishingStrokeEffect = null;
@@ -661,7 +668,7 @@ public sealed partial class EditorSession
     }
 
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
-        GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
+        GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform is { ShapePreview: null } &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
             SoloLayerId == null && comparisonGroup == null && fontSample == null)
             ? DocumentRenderer.CaptureViewport(document, size, view) : null;
@@ -675,6 +682,7 @@ public sealed partial class EditorSession
         if (mockupViewport != null) return new(mockupViewport.Clone());
         return new EditorSession(document.Clone())
         {
+            capturedShapePreview = Transform?.ShapePreview ?? capturedShapePreview,
             editingAlphaChannel = editingAlphaChannel, VisibleRgbChannels = VisibleRgbChannels, AlphaChannelOverlay = AlphaChannelOverlay,
             SoloLayerId = SoloLayerId, comparisonGroup = comparisonGroup, fontSample = fontSample?.Clone()
         };
@@ -781,7 +789,7 @@ public sealed partial class EditorSession
     }
 
     public bool TryRenderLayerMove(SKBitmap target, SKRectI viewport, SKRectI area, RenderView view) =>
-        Transform != null && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All
+        Transform is { ShapePreview: null } && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All
         && SoloLayerId == null && comparisonGroup == null && fontSample == null
         && Transform.TryRenderMoveView(target, viewport, area, view);
 
@@ -801,7 +809,11 @@ public sealed partial class EditorSession
     {
         // Solo ends by itself when its layer is deleted, merged away or undone out of existence.
         if (SoloLayerId is { } id && document.Find(id) == null) SoloLayerId = null;
-        return SoloLayerId is { } solo ? SoloOptions(solo) : null;
+        var options = SoloLayerId is { } solo ? SoloOptions(solo) : null;
+        if ((Transform?.ShapePreview ?? capturedShapePreview) is not { } shapes) return options;
+        var replacements = options?.Overrides ?? new Dictionary<Guid, Layer>();
+        foreach (var layer in shapes.Value) replacements.TryAdd(layer.Id, layer);
+        return new RenderOptions { Overrides = replacements };
     }
 
     /// <summary>A fresh flattened copy, independent of the preview, for export and Copy Merged.</summary>
@@ -814,7 +826,7 @@ public sealed partial class EditorSession
     /// <summary>The document-space area a layer affects when it changes.</summary>
     public SKRectI AffectedArea(Layer layer)
     {
-        if (layer.Pixels == null) return document.Bounds;
+        if (!layer.HasPixels) return document.Bounds;
         var bounds = PaddedBounds(layer, DamageMargin);
         // A clipping base also changes what its clipped layers show.
         var siblings = document.SiblingsOf(layer.Id);
@@ -822,7 +834,7 @@ public sealed partial class EditorSession
         {
             var index = siblings.IndexOf(layer);
             for (var i = index + 1; i < siblings.Count && siblings[i].Clipped; i++)
-                bounds = siblings[i].Pixels == null ? document.Bounds : Geometry.Union(bounds, Geometry.RoundOut(siblings[i].VisibleBounds));
+                bounds = !siblings[i].HasPixels ? document.Bounds : Geometry.Union(bounds, Geometry.RoundOut(siblings[i].VisibleBounds));
         }
         return bounds;
     }
@@ -852,7 +864,7 @@ public sealed partial class EditorSession
             foreach (var layer in siblings)
             {
                 if (!layer.Clipped) followsMoving = false;
-                if (followsMoving) area = Geometry.Union(area, layer.Pixels == null ? document.Bounds : Geometry.RoundOut(layer.VisibleBounds));
+                if (followsMoving) area = Geometry.Union(area, !layer.HasPixels ? document.Bounds : Geometry.RoundOut(layer.VisibleBounds));
                 followsMoving |= ids.Contains(layer.Id);
                 if (layer.Children.Count > 0) IncludeClipped(layer.Children);
             }

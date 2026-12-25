@@ -225,9 +225,9 @@ public static partial class DocumentRenderer
 
     private static bool IsOrdinary(Layer layer, out SKBitmap pixels, out SKBitmap? mask)
     {
-        pixels = layer.Pixels!;
+        pixels = layer.IsVector ? null! : layer.Pixels!;
         mask = null;
-        return pixels != null && layer.Kind == LayerKind.Raster && !layer.Clipped && layer.BlendIf.IsIdentity &&
+        return pixels != null && !layer.DrawVector && layer.Kind == LayerKind.Raster && !layer.Clipped && layer.BlendIf.IsIdentity &&
             !layer.HasWarp && !layer.HasSmartFilterMask && layer.LayoutFrame == null && layer.Transform.Distort == null &&
             layer.Effects?.Visible() is not { IsEmpty: false } && layer.SmartObject?.CanDrawVectors != true &&
             !layer.Blend.IsCustom() && TryDirectMask(layer, pixels, out mask, allowLive: true);

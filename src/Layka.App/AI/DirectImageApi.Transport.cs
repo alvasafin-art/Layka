@@ -20,11 +20,23 @@ internal sealed partial class DirectImageApi
             images = new[] { new { type = "base64", data = DataUrl(png) } } }
     });
 
+    private static bool UsePolzaMedia(string model, DirectImageFiles? files, IReadOnlyDictionary<string, string[]>? advertised)
+    {
+        var routes = advertised?.GetValueOrDefault(ImageApiCatalog.EndpointTypes);
+        if (routes?.Contains("polza-media") == true) return true;
+        if (routes is ["polza-images"]) return false;
+        return files is { Images.Count: > 0 } || GeminiImageProfile.IsNanoBanana3Model(model);
+    }
+
     internal HttpContent CreateBody(string model, string prompt, int width, int height, DirectImageFiles? files,
         IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
         (int Width, int Height)? target = null, DirectImageProtocol? protocol = null, AiTaskKind? operation = null)
     {
         var task = operation ?? (files is { Images.Count: > 0 } ? AiTaskKind.ImageEdit : AiTaskKind.GenerateImage);
+        var count = files?.Images.Count ?? 0;
+        if (advertised?.GetValueOrDefault("reference_min") is [var min] && int.TryParse(min, out var required) && count < required ||
+            advertised?.GetValueOrDefault("reference_limit") is [var max] && int.TryParse(max, out var limit) && count > limit)
+            throw new AiOperationUnavailableException("The number of input images is outside the model’s supported range.");
         if (files is { Images.Count: > 1 } && DirectImageProtocols.Denied(advertised, "image[]"))
             throw new AiOperationUnavailableException("This image API model does not accept multiple input images.");
         if (files?.Mask != null && (DirectImageProtocols.Denied(advertised, "mask") ||
@@ -45,7 +57,7 @@ internal sealed partial class DirectImageApi
             if (!betterTokenChat) chat["modalities"] = new JsonArray("image", "text");
             if (betterTokenChat || format == ImageApiProvider.OpenRouter)
             {
-                var allowed = new[] { "1K", "2K", "4K" };
+                var allowed = ImageApiOptions.ForChat(this, model, advertised).ResolutionChoices;
                 DirectImageRequestOptions.ValidateTier(settings, allowed);
                 var config = new JsonObject
                 {
@@ -62,8 +74,7 @@ internal sealed partial class DirectImageApi
                 if (betterTokenChat) chat["google"] = new JsonObject { ["image_config"] = config };
                 else chat["image_config"] = config;
             }
-            else if (DirectImageProtocols.Offered(advertised, "size") || DirectImageProtocols.Offered(advertised, "resolution") ||
-                DirectImageRequestOptions.RequestedTier(settings) != null)
+            else if (DirectImageRequestOptions.RequestedTier(settings) != null)
                 throw new AiOperationUnavailableException("This image chat adapter has no documented size parameter. Choose an image endpoint to set the size.");
             var imageConfig = chat["google"]?["image_config"] as JsonObject ?? chat["image_config"] as JsonObject;
             DirectImageRequestOptions.ValidateLegacy(settings,
@@ -81,7 +92,6 @@ internal sealed partial class DirectImageApi
         };
         var profile = WireProfile();
         var betterNano = DirectImageProtocols.IsBetterTokenNano(this, model);
-        var nano = GeminiImageProfile.GatewayEngineId(requestProvider) != null && GeminiImageProfile.IsNanoBanana3Model(model);
         var size = $"{width}x{height}";
         var aspect = width == height ? "1:1" : width > height ? "3:2" : "2:3";
         var options = ImageApiOptions.For(requestProvider, model, advertised);
@@ -94,6 +104,12 @@ internal sealed partial class DirectImageApi
         var parameters = options.Request(model, requested.Width, requested.Height, settings);
         var input = new JsonObject { ["prompt"] = prompt };
         foreach (var (field, value) in parameters) input[field] = value;
+        if (requestProvider == ImageApiProvider.OpenAiImages && !betterNano && options.Frame is { } frame)
+        {
+            var pixels = frame.Fit(width, height);
+            input["width"] = pixels.Width;
+            input["height"] = pixels.Height;
+        }
         if (settings?.GetValueOrDefault("upscale_factor") is string factor &&
             DirectImageProtocols.Offered(advertised, "upscale_factor"))
             input["upscale_factor"] = int.Parse(factor, System.Globalization.CultureInfo.InvariantCulture);
@@ -128,9 +144,15 @@ internal sealed partial class DirectImageApi
         DirectImageRequestOptions.ValidateLegacy(settings, input.Where(entry => entry.Value is JsonValue value &&
             value.TryGetValue<string>(out _)).ToDictionary(entry => entry.Key, entry => entry.Value!.GetValue<string>()), advertised);
         DirectImageRequestOptions.Apply(input, wireProtocol, task,
-            wireProtocol == DirectImageProtocol.Images && files is { Images.Count: > 0 }, settings, advertised);
+            wireProtocol == DirectImageProtocol.Images && files is { Images.Count: > 0 } && UsesMultipartEdits, settings, advertised);
+        if (task == AiTaskKind.GenerateSvg)
+        {
+            if (DirectImageProtocols.Offered(advertised, "output_format") && advertised!["output_format"].Contains("svg"))
+                input["output_format"] = "svg";
+            else input.Remove("output_format");
+        }
         if (requestProvider == ImageApiProvider.OpenRouter ||
-            requestProvider == ImageApiProvider.Polza && (nano || files is { Images.Count: > 0 }))
+            requestProvider == ImageApiProvider.Polza && UsePolzaMedia(model, files, advertised))
         {
             if (advertised == null && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
             if (files is { Images.Count: > 0 })
@@ -144,6 +166,11 @@ internal sealed partial class DirectImageApi
             }
             if (requestProvider == ImageApiProvider.Polza)
                 return JsonContent.Create(new JsonObject { ["model"] = model, ["async"] = true, ["input"] = input });
+            if (requestProvider == ImageApiProvider.OpenRouter && model == "recraft/remove-background")
+            {
+                input.Remove("background");
+                input.Remove("prompt");
+            }
             input["model"] = model;
             return JsonContent.Create(input);
         }
@@ -151,18 +178,14 @@ internal sealed partial class DirectImageApi
             advertised == null && profile.Parameters?.Contains("size") != false) input["size"] = size;
         if (!DirectImageProtocols.Denied(advertised, "response_format") &&
             (profile.InlineResult || requestProvider == ImageApiProvider.Polza)) input["response_format"] = "b64_json";
-        if (task == AiTaskKind.GenerateSvg)
-        {
-            if (DirectImageProtocols.Offered(advertised, "output_format") && advertised!["output_format"].Contains("svg"))
-                input["output_format"] = "svg";
-            else input.Remove("output_format");
-        }
-        else if (!betterNano && !input.ContainsKey("output_format") && DirectImageProtocols.Offered(advertised, "output_format"))
+        if (task != AiTaskKind.GenerateSvg && !betterNano && !input.ContainsKey("output_format") && DirectImageProtocols.Offered(advertised, "output_format"))
         {
             var formats = advertised!["output_format"];
             var selected = new[] { "png", "webp", "jpeg" }.FirstOrDefault(format => formats.Length == 0 || formats.Contains(format));
             if (selected != null) input["output_format"] = selected;
         }
+        if (files is { Images.Count: > 0 } && Service?.Kind is ImageServiceKind.Grok or ImageServiceKind.BytePlus)
+            return ReferenceBody(Service.Kind, input, model, files);
         if (files is not { Images.Count: > 0 })
         {
             input["model"] = model;
@@ -190,14 +213,32 @@ internal sealed partial class DirectImageApi
         }
     }
 
+    internal bool UsesMultipartEdits => Service?.Kind is not (ImageServiceKind.Grok or ImageServiceKind.BytePlus);
+
+    private static HttpContent ReferenceBody(ImageServiceKind kind, JsonObject input, string model, DirectImageFiles files)
+    {
+        input["model"] = model;
+        var images = new JsonArray();
+        foreach (var image in files.Images)
+            images.Add(kind == ImageServiceKind.Grok
+                ? new JsonObject { ["type"] = "image_url", ["url"] = DataUrl(image) }
+                : JsonValue.Create(DataUrl(image)));
+        if (images.Count == 1) input["image"] = images[0]!.DeepClone();
+        else input[kind == ImageServiceKind.Grok ? "images" : "image"] = images;
+        return JsonContent.Create(input);
+    }
+
     internal async Task<SKBitmap> GenerateAsync(string key, string model, string prompt, int width, int height, DirectImageFiles? files,
         CancellationToken token, Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
         IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
         (int Width, int Height)? target = null, DirectImageProtocol? protocol = null, HttpClient? transport = null,
         AiTaskKind? operation = null, TimeSpan? requestTimeout = null, string? maskOutput = null)
     {
+        if (Adapter is { } adapter)
+            return await GenerateServiceImageAsync(adapter, key, model, prompt, files, token, progress, transport,
+                requestTimeout, onCharge, target ?? (width, height), settings, advertised, operation);
         var polza = protocol == DirectImageProtocol.Polza || protocol == null && format == ImageApiProvider.Polza;
-        var edit = files is { Images.Count: > 0 } || polza && GeminiImageProfile.IsNanoBanana3Model(model);
+        var edit = polza ? UsePolzaMedia(model, files, advertised) : files is { Images.Count: > 0 };
         return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target, protocol, operation),
             token, onCharge, progress, ResponseLimit(model, protocol), protocol, transport,
             requestTimeout, maskOutput, WireProfile());
@@ -252,27 +293,18 @@ internal sealed partial class DirectImageApi
         int maximumBytes = MaximumResponseBytes, DirectImageProtocol? protocol = null, HttpClient? transport = null,
         TimeSpan? requestTimeout = null, string? maskOutput = null, DirectImageWireProfile? profile = null)
     {
-        var prefix = baseAddress.AbsoluteUri.TrimEnd('/');
-        var endpoint = protocol switch
-        {
-            DirectImageProtocol.ImageChat => new Uri(prefix + "/chat/completions"),
-            DirectImageProtocol.Images => new Uri(prefix + (edit ? EditPath : GenerationPath)),
-            DirectImageProtocol.OpenRouterImages => new Uri(prefix + "/images"),
-            DirectImageProtocol.Polza when edit => new Uri(prefix + "/media"),
-            DirectImageProtocol.Polza => new Uri((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),
-            _ => Endpoint(edit)
-        };
+        var endpoint = protocol is { } selected ? RequestEndpoint(selected, edit) : Endpoint(edit);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new MeasuredHttpContent(body, progress, "Waiting for image provider…", singleUpload: true)
         };
-        key = DirectImageHttp.RequireKey(key);
+        key = RequestKey(key);
         using var deadline = DirectImageHttp.StartDeadline(token, requestTimeout);
         var costReported = false;
         var stage = "The image API did not return a response.";
         try
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            DirectImageHttp.Authorize(request, key);
             var http = transport ?? DirectImageHttp.ApiClient(endpoint);
             using var response = await SendAsync(http, request, deadline.Token);
             stage = "Could not read the image API response.";
@@ -334,7 +366,7 @@ internal sealed partial class DirectImageApi
         {
             await Task.Delay(TimeSpan.FromSeconds(3), token);
             using var request = new HttpRequestMessage(HttpMethod.Get, statusUrl);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            DirectImageHttp.Authorize(request, key);
             using var response = await SendAsync(client, request, token);
             using var body = await DirectImageHttp.ReadBoundedAsync(response.Content, null, maximumBytes, token);
             using var detail = await JsonDocument.ParseAsync(body, cancellationToken: token);

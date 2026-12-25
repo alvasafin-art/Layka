@@ -31,7 +31,7 @@ public sealed partial class CanvasView
     internal int ArtboardPreviewComputations { get; private set; }
 
     private readonly record struct ArtboardLayoutKey(Guid Active, int FocusRevision, int LayoutRevision,
-        SKMatrix View, Size Size, float Scaling, RgbProfile Profile, bool HideOthers);
+        SKMatrix View, Size Size, float Scaling, RgbProfile Profile, bool HideOthers, Vector GroupOffset);
     private readonly record struct ArtboardArtwork(Guid Id, long Version, RgbProfile Profile);
     private readonly record struct ArtboardLevel(ArtboardArtwork Artwork, float Scale, SKPoint Phase);
     private readonly record struct ArtboardTileKey(ArtboardLevel Level, SKRectI Region, SKRectI Sampled)
@@ -104,7 +104,8 @@ public sealed partial class CanvasView
     {
         if (session?.ActiveArtboard is not { } active) return null;
         var key = new ArtboardLayoutKey(active.Id, session.ArtboardRevision, session.ArtboardLayoutRevision,
-            view, size, (float)Scaling, DisplayProfile, session.HideOtherArtboards);
+            view, size, (float)Scaling, DisplayProfile, session.HideOtherArtboards,
+            session.HasMultipleArtboardsSelected ? ArtboardPreviewOffset : default);
         if (artboardLayout?.Key != key) PlanArtboardPreview(active, key);
         return artboardLayout;
     }
@@ -234,9 +235,13 @@ public sealed partial class CanvasView
         world.Inflate(1, 1);
         var areas = new List<ArtboardArea>();
         var names = new List<(Guid, string, SKRect)>();
-        foreach (var board in session!.Pasteboards.Concat(session.ArtboardsIn(world)))
+        // A selected board can enter the viewport from outside the stationary spatial index.
+        var candidates = key.GroupOffset == default ? session!.ArtboardsIn(world) : session!.VisibleArtboards;
+        foreach (var board in session.Pasteboards.Concat(candidates))
         {
             var screen = key.View.MapRect(SKRect.Create(board.X - active.X, board.Y - active.Y, board.Contents.Width, board.Contents.Height));
+            if (key.GroupOffset != default && board.Id != active.Id && session.IsArtboardSelected(board.Id))
+                screen.Offset((float)key.GroupOffset.X, (float)key.GroupOffset.Y);
             if (!board.IsPasteboard && screen.Top >= 0 && screen.Top <= viewport.Bottom + 20 && screen.Left <= viewport.Right && screen.Left >= -320)
                 names.Add((board.Id, board.Name, screen));
             var visible = SKRect.Intersect(screen, viewport);

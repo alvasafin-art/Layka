@@ -33,8 +33,16 @@ public sealed partial class MainWindow
                 flyout.Closed -= Persist;
                 if (target.Brush != original) RememberToolSettings();
             }
+            var stamps = Ui.Switch("Separate stamps", target.Brush.SeparateStamps, v =>
+            {
+                target.Brush = target.Brush with { StampMode = v };
+                canvas.InvalidateBrushCursor();
+            });
             var spacing = Ui.SliderField("Spacing", target.Brush.Spacing * 100, 1, 1000,
                 v => target.Brush = target.Brush with { Spacing = v / 100 }, width: 260, reset: BrushSettings.DefaultPaintSpacing * 100);
+            spacing.IsEnabled = target.Brush.SeparateStamps;
+            stamps.IsVisible = target.Brush.SupportsSweep;
+            stamps.IsCheckedChanged += (_, _) => spacing.IsEnabled = stamps.IsChecked == true;
             var smoothing = Ui.SliderField("Smoothing", target.Brush.Smoothing, 0, 100,
                 v => target.Brush = target.Brush with { Smoothing = v }, width: 260);
             spacing.Width = smoothing.Width = double.NaN;
@@ -44,7 +52,7 @@ public sealed partial class MainWindow
                 Width = 260, Spacing = 6,
                 Children =
                 {
-                    spacing, smoothing,
+                    stamps, spacing, smoothing,
                     Ui.Combo(Enum.GetValues<BrushStabilizer>(), target.Brush.Stabilizer,
                         m => m == BrushStabilizer.Adaptive ? "Adaptive" : "Pulled string",
                         m => target.Brush = target.Brush with { Stabilizer = m }, 260),
@@ -163,7 +171,7 @@ public sealed partial class MainWindow
         {
             changed = false;
             var list = Ui.Column(4);
-            var entries = new List<(BrushSettings Settings, Button Button, TextBlock Status)>();
+            var entries = new List<(BrushPreset Preset, bool Saved, Button Button, TextBlock Status)>();
             var preview = new TipSample(target.Brush, (int)AngleDial.DefaultSize);
             var tipFields = Ui.Column(12);
             void UpdateTip(BrushSettings brush)
@@ -207,6 +215,7 @@ public sealed partial class MainWindow
                 var favorite = new MenuItem { Header = Locale.T(index.Favorites.Contains(id) ? "Remove from favorites" : "Add to favorites") };
                 var menu = new ContextMenu { Items = { favorite } };
                 entry.ContextMenu = menu;
+                menu.Items.Add(SizePolicyItem(index, preset, saved, Refresh));
                 favorite.Click += (_, _) =>
                 {
                     if (!index.Favorites.Add(id)) index.Favorites.Remove(id);
@@ -260,15 +269,14 @@ public sealed partial class MainWindow
                 }
                 entry.Click += (_, _) =>
                 {
-                    index.Use(id);
-                    target.Brush = preset.Settings.ForEditor();
+                    target.Brush = index.Select(target, preset, saved);
                     BuildTipFields();
                     refreshOptions?.Invoke();
                     RememberToolSettings();
                     changed = false;
                     canvas.InvalidateBrushCursor();
                 };
-                entries.Add((preset.Settings, entry, status));
+                entries.Add((preset, saved, entry, status));
                 list.Children.Add(entry);
             }
 
@@ -323,13 +331,13 @@ public sealed partial class MainWindow
             refreshOpen = () =>
             {
                 preview.Update(target.Brush);
-                foreach (var (preset, entry, status) in entries)
+                foreach (var (preset, saved, entry, status) in entries)
                 {
-                    UpdateBrushPresetRow(entry, status, preset, target.Brush);
+                    UpdateBrushPresetRow(entry, status, index.Resolve(preset, saved, target.Brush), target.Brush);
                 }
             };
             Refresh();
-            var save = Ui.IconButton(Icons.Disk, "Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target.Brush, eraser); });
+            var save = Ui.IconButton(Icons.Disk, "Save preset…", () => { flyout.Hide(); _ = SaveBrushPreset(target, target.Brush, eraser); });
             save.Name = "SaveBrushPreset";
             save.Classes.Remove("flat");
             save.CornerRadius = new CornerRadius(17);
@@ -363,19 +371,25 @@ public sealed partial class MainWindow
     {
         var eraser = target.Tool == Tool.Eraser;
         var saved = eraser ? settings.EraserPresets : settings.BrushPresets;
+        var index = eraser ? settings.EraserIndex : settings.BrushIndex;
         var list = Ui.Column(4);
-        var entries = new List<(BrushSettings Settings, Button Button, TextBlock Status)>();
+        var entries = new List<(BrushPreset Preset, bool Saved, Button Button, TextBlock Status)>();
         void Add(BrushPreset preset, bool userPreset)
         {
             var (button, status) = BrushPresetRow(preset, userPreset);
+            void RefreshRows()
+            {
+                foreach (var entry in entries)
+                    UpdateBrushPresetRow(entry.Button, entry.Status, index.Resolve(entry.Preset, entry.Saved, target.Brush), target.Brush);
+            }
+            button.ContextMenu = new ContextMenu { Items = { SizePolicyItem(index, preset, userPreset, RefreshRows) } };
             button.Click += (_, _) =>
             {
-                apply(preset.Settings);
-                foreach (var entry in entries)
-                    UpdateBrushPresetRow(entry.Button, entry.Status, entry.Settings, target.Brush);
+                apply(index.Select(target, preset, userPreset));
+                RefreshRows();
             };
-            UpdateBrushPresetRow(button, status, preset.Settings, target.Brush);
-            entries.Add((preset.Settings, button, status));
+            UpdateBrushPresetRow(button, status, index.Resolve(preset, userPreset, target.Brush), target.Brush);
+            entries.Add((preset, userPreset, button, status));
             list.Children.Add(button);
         }
         foreach (var preset in BrushPresets.All) Add(preset, false);
@@ -383,6 +397,22 @@ public sealed partial class MainWindow
         foreach (var (name, brush) in saved.OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase))
             Add(new BrushPreset(name, brush), true);
         return new ScrollViewer { Content = list, MaxHeight = 190 };
+    }
+
+    private MenuItem SizePolicyItem(BrushLibraryIndex index, BrushPreset preset, bool saved, Action refresh)
+    {
+        var item = new MenuItem
+        {
+            Header = Locale.T("Use preset size"), ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = index.RestoresSize(preset, saved)
+        };
+        item.Click += (_, _) =>
+        {
+            index.UsePresetSize[BrushLibraryIndex.Key(preset.Name, saved)] = item.IsChecked;
+            settings.SaveInBackground();
+            refresh();
+        };
+        return item;
     }
 
     private static (Button Button, TextBlock Status) BrushPresetRow(BrushPreset preset, bool userPreset)
@@ -408,7 +438,7 @@ public sealed partial class MainWindow
         status.Text = selected ? "✓" : $"{preset.Size:0} px";
     }
 
-    private async Task SaveBrushPreset(BrushSettings brush, bool eraser)
+    private async Task SaveBrushPreset(EditorSession target, BrushSettings brush, bool eraser)
     {
         var presets = eraser ? settings.EraserPresets : settings.BrushPresets;
         var name = new TextBox { Text = Locale.T(eraser ? "My eraser" : "My brush"), Width = 240, MaxLength = 100 };
@@ -424,7 +454,7 @@ public sealed partial class MainWindow
         };
         if (!await dialog.Ask(this)) return;
         presets[name.Text!.Trim()] = brush;
-        (eraser ? settings.EraserIndex : settings.BrushIndex).Use(BrushLibraryIndex.Key(name.Text.Trim(), true));
+        (eraser ? settings.EraserIndex : settings.BrushIndex).Select(target, new(name.Text.Trim(), brush), true);
         settings.Save();
         RebuildOptions();
     }

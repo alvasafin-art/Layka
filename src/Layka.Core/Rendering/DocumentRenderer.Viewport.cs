@@ -128,10 +128,10 @@ public static partial class DocumentRenderer
             {
                 if (layer.Clipped) return false;
                 if (!layer.Visible || layer.Opacity <= 0) continue;
-                if (!layer.BlendIf.IsIdentity || layer.Blend.IsCustom()) return false;
+                if (layer.DrawVector || !layer.BlendIf.IsIdentity || layer.Blend.IsCustom()) return false;
                 if (layer.IsGroup)
                 {
-                    if (layer.MaskEnabled && layer.Mask != null || layer.VectorMaskEnabled && layer.VectorMask != null) return false;
+                    if (layer.HasSvgAppearance || layer.MaskEnabled && layer.Mask != null || layer.VectorMaskEnabled && layer.VectorMask != null) return false;
                     if (layer.Blend == BlendMode.PassThrough)
                     {
                         if (layer.Opacity < 1 || !Collect(layer.Children, destination, depth + 1)) return false;

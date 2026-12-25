@@ -75,7 +75,10 @@ public sealed partial class MainWindow
             if (string.IsNullOrWhiteSpace(direct.Model)) return new(T("Для этой операции не выбрана модель.","No model is assigned to this operation."),choose);
             var fields = direct.AdvertisedParameters;
             var role = ImageModelCapabilities.ForTask(task);
-            var supported = ImageModelCapabilities.Supports(fields, direct.ApiProvider, role);
+            bool? supported;
+            try { supported = ImageModelCapabilities.Supports(direct.Api, direct.Model,
+                fields == null ? null : new(fields, StringComparer.Ordinal), role); }
+            catch (FormatException) { return new(T("Проверьте адрес API.", "Check the API address."), check, 5, profile); }
             if (supported == false)
                 return new(T("По данным сервиса, модель не поддерживает эту операцию.","The provider reports that the model does not support this operation."),choose);
             var configured = fields?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);

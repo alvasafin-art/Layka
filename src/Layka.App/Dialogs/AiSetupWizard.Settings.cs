@@ -14,7 +14,7 @@ internal sealed partial class AiSetupWizard
 {
     private string apiName = "", endpoint = "", apiKey = "";
     private readonly Dictionary<AiTaskKind, string> assignments = [];
-    private int protocol;
+    private int sampleIndex;
     private bool useImageService = true;
     private bool enhancePrompts;
     private string textAddress = "", textKey = "", textModel = "";
@@ -69,11 +69,6 @@ internal sealed partial class AiSetupWizard
     }
     private readonly Dictionary<string, ImageApiCatalog.Model> discoveredImages = new(StringComparer.Ordinal);
     private ImageApiConnection? imageConnection;
-    internal static (string Name, string Url, ImageApiProvider Provider)[] ProviderChoices =>
-        new[] { (T("Совместимый с OpenAI", "OpenAI-compatible"), "", ImageApiProvider.OpenAiImages),
-            (T("Совместимый с Gemini", "Gemini-compatible"), "", ImageApiProvider.Gemini),
-            (T("Свой API", "Custom API"), "", ImageApiProvider.Automatic) }
-            .Concat(ImageApiProviders.Services.Select(item => (item.Name, item.Address, item.InitialFormat))).ToArray();
     private static readonly (string Provider, string Url, Entry Model)[] Samples =
     [
         ("OpenRouter", "https://openrouter.ai/api/v1", new("google/gemini-nano-banana-3", "Nano Banana 3", ImageModelRoles.Generate | ImageModelRoles.Edit)),
@@ -81,8 +76,6 @@ internal sealed partial class AiSetupWizard
         ("Google Gemini", "https://generativelanguage.googleapis.com", new("gemini-nano-banana-3", "Nano Banana 3", ImageModelRoles.Generate | ImageModelRoles.Edit))
     ];
     private readonly List<Entry> entries = [];
-    private bool NativeGemini(Entry e) => protocol == 2 && e.Id == Samples[2].Model.Id &&
-        Uri.TryCreate(endpoint, UriKind.Absolute, out var url) && url.Host == "generativelanguage.googleapis.com";
     private Entry? requestedEdit;
     private bool requestedAdd;
 #if DEBUG
@@ -141,6 +134,23 @@ internal sealed partial class AiSetupWizard
         add.IsVisible = false;
         add.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) editingEntry = add.IsVisible; };
         Button apply = null!;
+        void UpdateRoles(bool reset = false)
+        {
+            var model = id.Text?.Trim() ?? "";
+            DirectImageApi? api = null;
+            if (!demo && model.Length > 0)
+                try { api = ImageApi(); } catch (FormatException) { }
+            var fields = discoveredImages.GetValueOrDefault(model)?.Parameters;
+            if (reset && api != null)
+                selectedRoles = editing?.Id == model ? editing.Roles : ImageModelCapabilities.Defaults(api, model, fields);
+            roleHost.Content = ImageApiModelPicker.RolePicker("ApiRole", selectedRoles,
+                role => api == null ? null : ImageModelCapabilities.Supports(api, model, fields, role),
+                roles => selectedRoles = roles);
+        }
+        id.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.TextProperty) { warning.IsVisible = false; UpdateRoles(reset: true); }
+        };
         void Edit(Entry? entry)
         {
             showEditor?.Invoke();
@@ -148,10 +158,7 @@ internal sealed partial class AiSetupWizard
             alias.Text = entry?.Name ?? (demo ? T("Моя модель", "My model") : "");
             id.Text = entry?.Id ?? (demo ? "studio/image-v2" : "");
             selectedRoles = entry?.Roles ?? (ImageModelRoles.Generate | ImageModelRoles.Edit);
-            roleHost.Content = ImageApiModelPicker.RolePicker("ApiRole", selectedRoles,
-                role => entry != null && discoveredImages.TryGetValue(entry.Id, out var item)
-                    ? ImageModelCapabilities.Supports(item.Parameters, ImageApi().Provider, role) : null,
-                roles => selectedRoles = roles);
+            UpdateRoles();
             warning.IsVisible = false;
             add.IsVisible = true;
             updateApiAction?.Invoke();
@@ -175,6 +182,14 @@ internal sealed partial class AiSetupWizard
                 }
             }, Avalonia.Threading.DispatcherPriority.Background);
         }
+        string Capabilities(Entry entry)
+        {
+            if (!demo)
+                try { return ImageApiModelPicker.Capabilities(ImageApi(), entry.Id,
+                    discoveredImages.GetValueOrDefault(entry.Id)?.Parameters, entry.Roles); }
+                catch (FormatException) { }
+            return ImageApiModelPicker.RoleSummary(entry.Roles);
+        }
         void Refresh()
         {
             models.Children.Clear();
@@ -185,10 +200,10 @@ internal sealed partial class AiSetupWizard
             {
                 var active = entries.FirstOrDefault(row => row.Id == model.Id);
                 var entry = active ?? paused.GetValueOrDefault(model.Id) ??
-                    new Entry(model.Id, model.Name, ImageModelCapabilities.Confirmed(model.Parameters, ImageApi().Provider));
+                    new Entry(model.Id, model.Name, ImageModelCapabilities.Confirmed(ImageApi(), model));
                 var editSuggested = SetupLink(T("Изменить", "Edit"), () => Edit(entry), 12);
                 editSuggested.Name = "EditApi_" + entries.IndexOf(entry);
-                models.Children.Add(ImageApiModelPicker.SuggestedRow(entry.Id, entry.Name, entry.Roles, active != null,
+                models.Children.Add(ImageApiModelPicker.SuggestedRow(entry.Id, entry.Name, Capabilities(entry), active != null,
                     editSuggested, enabled =>
                     {
                         if (enabled) { paused.Remove(entry.Id); entries.Add(entry); }
@@ -216,7 +231,7 @@ internal sealed partial class AiSetupWizard
                 var title = Heading(entry.Name, 14);
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
                 title.TextWrapping = TextWrapping.NoWrap;
-                var detail = Note(ImageApiModelPicker.RoleSummary(entry.Roles) +
+                var detail = Note(Capabilities(entry) +
                     (discoveredImages.TryGetValue(entry.Id, out var item) && item.AcceptsImages == null
                         ? T(" · Поддержка референсов не заявлена", " · Reference support unspecified") : "") +
                     (entry.Name == entry.Id ? "" : " · " + entry.Id), size: 12);
@@ -251,10 +266,28 @@ internal sealed partial class AiSetupWizard
                 warning.IsVisible = true;
                 return;
             }
-            var updated = new Entry(key, label.Length == 0 ? key : label, selectedRoles);
-            if (editing is { } previous)
+            DirectImageApi? api = null;
+            if (!demo)
             {
-                entries[entries.IndexOf(previous)] = updated;
+                try { api = ImageApi(); }
+                catch (FormatException)
+                {
+                    warning.Text = T("Проверьте адрес сервиса.", "Check the service URL.");
+                    warning.IsVisible = true;
+                    return;
+                }
+            }
+            if (api != null && (selectedRoles == ImageModelRoles.None || ImageModelCapabilities.Available(api, key,
+                    discoveredImages.GetValueOrDefault(key)?.Parameters, selectedRoles) == ImageModelRoles.None))
+            {
+                warning.Text = T("Проверьте ID модели и выберите доступную операцию.", "Check the model ID and select an available operation.");
+                warning.IsVisible = true;
+                return;
+            }
+            var updated = new Entry(key, label.Length == 0 ? key : label, selectedRoles);
+            if (editing is { } previous && entries.IndexOf(previous) is >= 0 and var index)
+            {
+                entries[index] = updated;
                 foreach (var task in assignments.Keys.ToArray())
                     if (assignments[task] == "api:" + previous.Id) assignments[task] = "api:" + key;
             }
@@ -273,18 +306,18 @@ internal sealed partial class AiSetupWizard
             requestedAdd = false;
         }
         var textService = TextService(out var promptModel);
-        var formats = new[] { "OpenRouter Images", "OpenAI Images · GPT Image", "Google Gemini · Nano Banana" };
+        var sampleServices = Samples.Select(sample => sample.Provider).ToArray();
         var nameInput = Input(apiName, T("Например, Студия", "My studio"), v => apiName = v);
         var urlInput = Input(endpoint, "https://api.example.com/v1", v => { endpoint = v; Refresh(); });
         urlInput.Name = "ImageServiceUrl";
         nameInput.Name = "ImageServiceName";
         var name = Field(T("Название подключения", "Connection name"), nameInput);
-        var protocols = Pick(formats, protocol, v =>
+        var samplePicker = Pick(sampleServices, sampleIndex, v =>
         {
-            var previous = Samples[protocol];
-            if (useImageService && promptModel.Text == TextSamples[protocol] && urlInput.Text == previous.Url)
+            var previous = Samples[sampleIndex];
+            if (useImageService && promptModel.Text == TextSamples[sampleIndex] && urlInput.Text == previous.Url)
                 promptModel.Text = textModel = TextSamples[v];
-            protocol = v;
+            sampleIndex = v;
             if (urlInput.Text != previous.Url || add.IsVisible) return;
             var sample = Samples[v];
             if (nameInput.Text == previous.Provider) nameInput.Text = apiName = sample.Provider;
@@ -293,24 +326,10 @@ internal sealed partial class AiSetupWizard
                 entries[i] = sample.Model;
             Refresh();
         });
-        protocols.Name = "ApiFormat";
-        Control formatControl = protocols;
-        if (!demo)
-        {
-            var providers = Enum.GetValues<ImageApiProvider>();
-            var labels = providers.Select(value => value switch
-            {
-                ImageApiProvider.Automatic => T("По адресу API", "Detect from URL"),
-                ImageApiProvider.OpenAiImages => "OpenAI Images",
-                ImageApiProvider.OpenRouter => "OpenRouter Images",
-                ImageApiProvider.Gemini => "Google Gemini",
-                _ => value.ToString()
-            }).ToArray();
-            formatControl = Pick(labels, Array.IndexOf(providers, providerOverride ?? (ReusingApi ? destination.ImageApiProvider : ImageApiProvider.Automatic)),
-                index => providerOverride = providers[index]);
-            formatControl.Name = "ApiFormat";
-        }
-        var format = Field(T("Формат API для изображений", "Image API format"), formatControl);
+        samplePicker.Name = "ApiFormat";
+        var picker = new ImageProtocolPicker("ApiFormat");
+        var format = Field(demo ? T("Сервис", "Service") : T("Протокол", "Protocol"),
+            demo ? samplePicker : SetupInput(picker.Control));
         var url = Field(T("Базовый адрес API", "API base URL"), urlInput);
         var keyInput = Input(apiKey, !demo && ReusingApi ? T("Сохранённый ключ можно оставить", "Keep the saved key or enter a new one") : "sk-…", v => apiKey = v, true);
         if (!demo && !ReusingApi) keyInput.PlaceholderText = T("Вставьте ключ сервиса", "Paste your service key");
@@ -318,13 +337,10 @@ internal sealed partial class AiSetupWizard
         var keyField = Field(T("Ключ API", "API key"), keyInput);
         if (!demo)
         {
-            var presets = ProviderChoices;
-            var selectedService = ImageApiProviders.ServiceAt(endpoint, providerOverride ?? imageConnection?.Provider ?? destination.ImageApiProvider);
-            var selectedProvider = Array.FindIndex(presets, item => item.Url == selectedService?.Address);
-            if (selectedProvider < 0) selectedProvider = (providerOverride ?? imageConnection?.Provider) switch
-            {
-                ImageApiProvider.OpenAiImages => 0, ImageApiProvider.Gemini => 1, _ => 2
-            };
+            var presets = ImageProtocolPicker.Services;
+            var selectedProvider = ImageProtocolPicker.ServiceIndex(presets, endpoint,
+                providerOverride ?? imageConnection?.Provider ?? ImageApiProvider.Automatic);
+            var syncingService = false;
             var editAddress = SetupLink(T("Изменить адрес API", "Change API URL"), () =>
             {
                 url.IsVisible = true;
@@ -334,18 +350,23 @@ internal sealed partial class AiSetupWizard
             url.IsVisible = presets[selectedProvider].Url.Length == 0;
             editAddress.IsVisible = !url.IsVisible;
             Button choose = null!;
-            var provider = Pick(presets.Select(item => item.Name).ToArray(), selectedProvider, index =>
+            var provider = SetupInput(new ComboBox { ItemsSource = presets.Select(item => item.Name).ToArray(),
+                SelectedIndex = selectedProvider, FontSize = 12 });
+            void ChooseService(int index)
             {
                 var selected = presets[index];
                 keyInput.Text = apiKey = "";
                 providerOverride = selected.Provider;
+                protocolPreference = ImageApiProtocol.Automatic;
                 nameInput.Text = apiName = selected.Url.Length > 0 ? selected.Name : "";
+                syncingService = true;
                 urlInput.Text = endpoint = selected.Url;
+                syncingService = false;
                 url.IsVisible = selected.Url.Length == 0;
                 editAddress.IsVisible = !url.IsVisible;
-                if (formatControl is ComboBox picker) picker.SelectedIndex = (int)selected.Provider;
+                RefreshProtocol();
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => (url.IsVisible ? urlInput : keyInput).Focus());
-            });
+            }
             provider.Name = "ImageServiceProvider";
             var information = Note("", size: 12);
             information.VerticalAlignment = VerticalAlignment.Center;
@@ -355,16 +376,18 @@ internal sealed partial class AiSetupWizard
             var modelTitle = Heading(T("Модели", "Models"), 17);
             StackPanel modelSection = null!;
             check.Name = "CheckImageService";
-            choose = SetupLink(T("Все модели", "All models"), () => _ = PickModels());
-            choose.Name = "ChooseImageModels";
+            var manual = SetupLink(T("Ввести ID", "Enter ID"), () => Edit(null));
+            manual.Name = "EnterImageModelId";
             var extra = Disclosure(T("Дополнительно", "Advanced"),
                 Ui.Column(12, editAddress, SetupColumns(name, format), open, add, textService), out var extraToggle);
+            choose = SetupLink(T("Все модели", "All models"), () => _ = PickModels());
+            choose.Name = "ChooseImageModels";
             showEditor = () => extraToggle.IsChecked = true;
             modelTitle.VerticalAlignment = VerticalAlignment.Center;
             var retry = SetupLink(T("Повторить", "Retry"), () => { });
             retry.Click += (_, _) => _ = Discover(false);
             retry.IsVisible = false;
-            var catalogHeading = Columns("*,Auto,Auto", modelTitle, choose, check);
+            var catalogHeading = Columns("*,Auto,Auto,Auto", modelTitle, choose, check, manual);
             catalogHeading.ColumnSpacing = 20;
             modelSection = Ui.Column(12, catalogHeading, models);
             check.Click += (_, _) => _ = Discover(false);
@@ -375,8 +398,11 @@ internal sealed partial class AiSetupWizard
             UpdateSectionsVisibility();
             void UpdateSections()
             {
-                modelSection.IsVisible = entries.Count > 0 || suggestions.Length > 0 || choose.IsVisible || check.IsVisible;
+                manual.IsVisible = !add.IsVisible && !extraToggle.IsChecked.GetValueOrDefault() && ImageScope() != null;
+                modelSection.IsVisible = manual.IsVisible || entries.Count > 0 || suggestions.Length > 0 || choose.IsVisible || check.IsVisible;
             }
+            extraToggle.IsCheckedChanged += (_, _) => UpdateSections();
+            add.PropertyChanged += (_, change) => { if (change.Property == Control.IsVisibleProperty) UpdateSections(); };
             updateSuggestions = UpdateRecommendations;
 
             void AddSelected(IEnumerable<ImageApiCatalog.Model> selection)
@@ -384,7 +410,7 @@ internal sealed partial class AiSetupWizard
                 var api = ImageApi();
                 foreach (var model in selection)
                     if (entries.All(entry => entry.Id != model.Id))
-                        entries.Add(new(model.Id, model.Name, ImageModelCapabilities.Confirmed(model.Parameters, api.Provider)));
+                        entries.Add(new(model.Id, model.Name, ImageModelCapabilities.Defaults(api, model.Id, model.Parameters, manual: false)));
                 Refresh();
             }
 
@@ -392,7 +418,7 @@ internal sealed partial class AiSetupWizard
             {
                 if (ImageScope() is not { } scope) return;
                 var api = ImageApi();
-                var selected = await ImageApiModelPicker.Show(wizard, api.Provider, apiName, discoveredImages.Values,
+                var selected = await ImageApiModelPicker.Show(wizard, api, apiName, discoveredImages.Values,
                     entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal));
                 if (selected == null || ImageScope() != scope) return;
                 AddSelected(selected);
@@ -427,7 +453,7 @@ internal sealed partial class AiSetupWizard
                     var currentScope = ImageScope();
                     information.Foreground = Palette.Secondary;
                     check.IsVisible = retry.IsVisible = false;
-                    check.IsEnabled = currentScope != null && secret.Length > 0;
+                    check.IsEnabled = currentScope != null && (ImageApi().UsesExamples || ImageApi().HasAccess(secret));
                     if (!check.IsEnabled)
                     {
                         information.Text = currentScope == null && secret.Length > 0
@@ -436,14 +462,18 @@ internal sealed partial class AiSetupWizard
                         return;
                     }
                     UpdateSections();
-                    information.Text = T("Проверяем подключение…", "Checking connection…");
-                    if (debounce) await Task.Delay(450, token);
-                    information.Text = T("Читаем каталог моделей…", "Reading model catalog…");
                     var api = ImageApi();
-                    var found = await ImageApiCatalog.ReadAsync(api, secret, token, includeUnknown: true);
+                    if (!api.UsesExamples)
+                    {
+                        information.Text = T("Проверяем подключение…", "Checking connection…");
+                        if (debounce) await Task.Delay(450, token);
+                        information.Text = T("Читаем каталог моделей…", "Reading model catalog…");
+                    }
+                    var result = await ImageApiCatalog.DiscoverAsync(api, secret, token);
+                    var found = result.Models;
                     token.ThrowIfCancellationRequested();
                     if (ImageScope() != currentScope) return;
-                    foreach (var previous in discoveredImages.Where(pair => entries.Any(entry => entry.Id == pair.Key) &&
+                    foreach (var previous in discoveredImages.Where(pair => result.FromCatalog && entries.Any(entry => entry.Id == pair.Key) &&
                         found.All(model => model.Id != pair.Key)).ToArray())
                     {
                         var fields = new Dictionary<string, string[]>(previous.Value.Parameters ?? new(), StringComparer.Ordinal)
@@ -454,16 +484,12 @@ internal sealed partial class AiSetupWizard
                     var registered = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
                     foreach (var stale in discoveredImages.Keys.Where(id => !seen.Contains(id) && !registered.Contains(id)).ToArray())
                         discoveredImages.Remove(stale);
-                    foreach (var model in found) discoveredImages[model.Id] = model;
-                    suggestions = ImageApiModelPicker.Recommend(found, api.Provider, service.Engines);
+                    foreach (var model in found)
+                        if (result.FromCatalog || !discoveredImages.ContainsKey(model.Id)) discoveredImages[model.Id] = model;
+                    suggestions = ImageApiModelPicker.Recommend(found, api, service.Engines);
                     if (string.IsNullOrWhiteSpace(apiName)) nameInput.Text = apiName = api.CredentialEndpoint.IdnHost;
-                    var graphics = found.Count(item => item.ProducesImages == true);
-                    information.Text = graphics == 0
-                        ? T("Нет подтверждённых моделей для изображений. Укажите ID в разделе «Дополнительно».",
-                            "No confirmed image models. Enter a model ID in Advanced.")
-                        : T("Подключено", "Connected");
-                    if (graphics > 0) information.Foreground = Palette.SettingsSuccessText;
-                    check.IsVisible = true;
+                    information.Text = ImageApiModelPicker.DiscoveryStatus(api, result);
+                    check.IsVisible = !api.UsesExamples;
                     check.Content = T("Обновить", "Refresh");
                     UpdateRecommendations();
                     Refresh();
@@ -480,8 +506,8 @@ internal sealed partial class AiSetupWizard
                     {
                         InvalidOperationException or FormatException => Locale.Message(error.Message),
                         OperationCanceledException => T("Каталог не ответил вовремя. Повторите проверку.", "The catalog timed out. Try again."),
-                        _ => T("Каталог недоступен. Проверьте адрес или добавьте модель по ID в дополнительных настройках.",
-                            "The catalog is unavailable. Check the URL or add a model by ID in Advanced.")
+                        _ => T("Каталог недоступен. Проверьте адрес или добавьте модель по ID.",
+                            "The catalog is unavailable. Check the URL or add a model by ID.")
                     };
                 }
                 finally { if (pendingCheck == checkLifetime) { pendingCheck = null; UpdateSections(); } }
@@ -493,6 +519,8 @@ internal sealed partial class AiSetupWizard
                 {
                     loadedScope = scope;
                     keyInput.Text = apiKey = "";
+                    editing = null;
+                    add.IsVisible = false;
                     entries.Clear();
                     discoveredImages.Clear();
                     suggestions = [];
@@ -504,14 +532,40 @@ internal sealed partial class AiSetupWizard
             }
             urlInput.PropertyChanged += (_, e) =>
             {
-                if (e.Property != TextBox.TextProperty) return;
+                if (e.Property != TextBox.TextProperty || syncingService) return;
                 endpoint = urlInput.Text ?? "";
+                (providerOverride, protocolPreference) = ImageApiProviders.ForAddressEdit(e.OldValue as string, endpoint,
+                    providerOverride ?? imageConnection?.Provider ?? ImageApiProvider.Automatic, protocolPreference);
+                RefreshProtocol();
                 Invalidate();
             };
-            formatControl.PropertyChanged += (_, e) =>
+            void RefreshProtocol()
             {
-                if (e.Property == ComboBox.SelectedIndexProperty) Invalidate();
+                var current = providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic);
+                syncingService = true;
+                provider.SelectedIndex = ImageProtocolPicker.ServiceIndex(presets, endpoint, current);
+                syncingService = false;
+                format.IsVisible = picker.Refresh(endpoint, current, protocolPreference);
+                if (Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && uri.IsLoopback)
+                    keyInput.PlaceholderText = T("Необязательно для локального API", "Optional for a local API");
+                else keyInput.PlaceholderText = ReusingApi ? T("Сохранённый ключ можно оставить", "Keep the saved key or enter a new one")
+                    : T("Вставьте ключ сервиса", "Paste your service key");
+            }
+            provider.SelectionChanged += (_, _) =>
+            {
+                if (syncingService || provider.SelectedIndex < 0) return;
+                ChooseService(provider.SelectedIndex);
+                Invalidate();
             };
+            picker.Changed += selected =>
+            {
+                providerOverride = ImageApiProviders.ForProtocol(endpoint,
+                    providerOverride ?? imageConnection?.Provider ?? ImageApiProvider.Automatic, selected);
+                protocolPreference = selected;
+                RefreshProtocol();
+                Invalidate();
+            };
+            RefreshProtocol();
             keyInput.PropertyChanged += (_, e) =>
             {
                 if (e.Property != TextBox.TextProperty) return;

@@ -50,7 +50,22 @@ public class AiAdvancedTests
         Assert.Equal(3, local.GetVisualDescendants().OfType<ComboBox>().Count(combo => combo.Items.Cast<string>().Contains("portrait.safetensors")));
         var localText = local.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
         Assert.DoesNotContain(localText, label => label?.StartsWith("Mask ") == true || label is "Color match" or "GPT context padding");
-        Assert.True(Screenshots.Save(local, "ai-advanced-loras")); local.Close(); Assert.False(await pending);
+        Assert.True(Screenshots.Save(local, "ai-advanced-loras"));
+        var master = Assert.Single(local.GetVisualDescendants().OfType<ToggleSwitch>(),
+            toggle => Avalonia.Automation.AutomationProperties.GetName(toggle) == Locale.T("Enable LoRAs"));
+        var add = Assert.Single(local.GetVisualDescendants().OfType<Button>(), item => item.Name == "AddLora");
+        var weights = local.GetVisualDescendants().OfType<NumericUpDown>().Where(n => n.Name?.StartsWith("LoraWeight") == true).ToArray();
+        Assert.DoesNotContain(weights, n => n.IsEffectivelyVisible);
+        master.IsChecked = true;
+        Assert.Single(weights, n => n.IsEffectivelyVisible);
+        Assert.False(add.IsEnabled);
+        var first = Assert.Single(local.GetVisualDescendants().OfType<ComboBox>(),
+            combo => combo.IsEffectivelyVisible && combo.Items.Cast<string>().Contains("portrait.safetensors"));
+        first.SelectedItem = "portrait.safetensors";
+        Assert.True(add.IsEnabled);
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(2, weights.Count(n => n.IsEffectivelyVisible));
+        local.Close(); Assert.False(await pending);
         window.AiTasks.SelectedEngine = window.AiTasks.Engines.Find("chatgpt-image-2.5");
         pending = AiDialogs.Advanced(window, settings, window.AiTasks); Dispatcher.UIThread.RunJobs();
         var paid = Assert.Single(window.OwnedWindows); var text = paid.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();

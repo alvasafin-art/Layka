@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Layka.AI;
 
@@ -7,62 +5,43 @@ namespace Layka.App.AI;
 
 internal static class DirectImageRequestOptions
 {
-    internal const string Schema = "image_parameter_schema";
-    internal const string SettingsKey = "imageApiFields";
-
-    // The catalog owns descriptors and labels. This list limits what an untrusted
-    // catalog can cause the client to serialize on an authenticated request.
-    private static readonly HashSet<string> OptionFields = new(StringComparer.Ordinal)
+    // Both the settings UI and serializer resolve the same whitelisted field
+    // against the selected operation and request encoding. Empty means top level.
+    internal static string? Target(ImageApiField field, DirectImageProtocol protocol, AiTaskKind task, bool multipart)
     {
-        "seed", "strength", "guidance_scale", "steps", "num_inference_steps",
-        "negative_prompt", "sampler", "creativity", "upscale_factor", "watermark"
-    };
-    private sealed record Parameter(string Name, string Type, string[] Values, decimal? Minimum,
-        decimal? Maximum, decimal? Step, string? Container, string[] Operations);
+        if (field.Operations.Length > 0 && !field.Operations.Any(operation => Matches(operation, task))) return null;
+        return protocol switch
+        {
+            DirectImageProtocol.Images or DirectImageProtocol.OpenRouterImages or DirectImageProtocol.Polza
+                when field.Container == null => "",
+            DirectImageProtocol.Images or DirectImageProtocol.OpenRouterImages or DirectImageProtocol.Polza
+                when !multipart && field.Container == "parameters" => "parameters",
+            DirectImageProtocol.GeminiContent when field.Name == "seed" && field.Container == "generation_config" => "generationConfig",
+            DirectImageProtocol.GeminiInteractions when field.Container == "generation_config" => "generation_config",
+            _ => null
+        };
+    }
 
     internal static void Apply(JsonObject payload, DirectImageProtocol protocol, AiTaskKind task, bool multipart,
         IReadOnlyDictionary<string, object?>? settings, IReadOnlyDictionary<string, string[]>? advertised)
     {
-        if (settings?.GetValueOrDefault(SettingsKey) is not IReadOnlyDictionary<string, string> values || values.Count == 0)
+        if (settings?.GetValueOrDefault(ImageApiFields.Setting) is not IReadOnlyDictionary<string, string> values || values.Count == 0)
             return;
-        var fields = new Dictionary<string, Parameter>(StringComparer.Ordinal);
-        foreach (var json in advertised?.GetValueOrDefault(Schema) ?? [])
-        {
-            if (json.Length > 8192) continue;
-            try
-            {
-                if (JsonSerializer.Deserialize<Parameter>(json) is { Name: { } name } field && OptionFields.Contains(name))
-                    fields.TryAdd(name, field);
-            }
-            catch (JsonException) { }
-        }
+        var fields = ImageApiFields.Read(advertised).ToDictionary(field => field.Name, StringComparer.Ordinal);
         foreach (var (name, value) in values)
         {
             if (string.IsNullOrEmpty(value)) continue;
-            if (!OptionFields.Contains(name)) throw new AiOperationUnavailableException("An image API setting is not recognized. Review the model settings.");
+            if (!ImageApiFields.IsKnown(name)) throw new AiOperationUnavailableException("An image API setting is not recognized. Review the model settings.");
             if (DirectImageProtocols.Denied(advertised, name) || !fields.TryGetValue(name, out var spec) ||
-                spec.Operations is { Length: > 0 } && !spec.Operations.Any(operation => Matches(operation, task)))
-                throw Unsupported(name);
-
-            var target = protocol switch
-            {
-                DirectImageProtocol.Images or DirectImageProtocol.OpenRouterImages or DirectImageProtocol.Polza
-                    when spec.Container == null => payload,
-                DirectImageProtocol.Images or DirectImageProtocol.OpenRouterImages or DirectImageProtocol.Polza
-                    when !multipart && spec.Container == "parameters" => Section(payload, "parameters"),
-                DirectImageProtocol.GeminiContent when name == "seed" && spec.Container == "generation_config" =>
-                    Section(payload, "generationConfig"),
-                DirectImageProtocol.GeminiInteractions when spec.Container == "generation_config" =>
-                    Section(payload, "generation_config"),
-                _ => throw Unsupported(name)
-            };
+                Target(spec, protocol, task, multipart) is not { } container) throw Unsupported(name);
+            var target = container.Length == 0 ? payload : Section(payload, container);
             if (name == "upscale_factor" && task == AiTaskKind.Upscale && target.ContainsKey(name))
             {
                 if (target[name]?.ToJsonString().Trim('"') != value)
                     throw new AiOperationUnavailableException("The upscale factor differs from the selected scale.");
                 continue;
             }
-            target[name] = Parse(spec, value) ?? throw InvalidValue(spec);
+            target[name] = spec.Value(value) ?? throw InvalidValue(spec);
         }
     }
 
@@ -113,31 +92,14 @@ internal static class DirectImageRequestOptions
 
     private static bool Matches(string operation, AiTaskKind task)
     {
-        var expected = DirectImageProtocols.Operation(task);
+        var expected = task == AiTaskKind.GenerateSvg ? "generate" : DirectImageProtocols.Operation(task);
         var normalized = operation.ToLowerInvariant().Replace('_', '-');
         return normalized == expected ||
             expected == "edit" && normalized is "image-edit" or "edit-image" ||
             expected == "generate" && normalized is "generate-image" or "image-generation";
     }
 
-    private static JsonNode? Parse(Parameter spec, string value)
-    {
-        if (value.Length > 4096 || spec.Values is { Length: > 0 } && !spec.Values.Contains(value)) return null;
-        if (spec.Type == "boolean") return bool.TryParse(value, out var flag) ? JsonValue.Create(flag) : null;
-        if (spec.Type == "string") return JsonValue.Create(value);
-        if (!decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out var number) ||
-            number < spec.Minimum || number > spec.Maximum ||
-            spec.Step is > 0 && (number - (spec.Minimum ?? 0)) % spec.Step.Value != 0) return null;
-        return spec.Type switch
-        {
-            "integer" when number == decimal.Truncate(number) && number is >= long.MinValue and <= long.MaxValue => JsonValue.Create((long)number),
-            "number" => JsonValue.Create(number),
-            _ => null
-        };
-    }
-
-    private static AiOperationUnavailableException InvalidValue(Parameter spec)
+    private static AiOperationUnavailableException InvalidValue(ImageApiField spec)
     {
         var values = spec.Values?.Where(value => value.Length is > 0 and <= 24 &&
             value.All(character => char.IsAsciiDigit(character) || character is '.' or '-' ||

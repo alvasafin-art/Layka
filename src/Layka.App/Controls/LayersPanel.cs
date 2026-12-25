@@ -509,14 +509,14 @@ public sealed partial class LayersPanel : UserControl
             Locale.Tip(chevron, layer.Collapsed ? "Expand group" : "Collapse group");
             chevron.Click += (_, _) => { entry.Layer.Collapsed = !entry.Layer.Collapsed; Rebuild(); };
             content.Children.Add(chevron);
-            content.Children.Add(Icons.Create(Icons.Folder, 18, Palette.IconForeground));
+            content.Children.Add(Icons.Create(layer.HasAiVariants ? Icons.AiMark : Icons.Folder, 18, Palette.IconForeground));
         }
         else if (layer.IsAdjustment)
         {
             host.PixelThumb = Thumb(Icons.Create(Icons.Adjust, 18), state.ActivePixels);
             content.Children.Add(host.PixelThumb);
         }
-        else if (layer.Pixels != null)
+        else if (layer.HasPixels)
         {
             var pixelThumb = Thumb(new Image { Source = state.Pixels, Stretch = Stretch.Uniform }, state.ActivePixels);
             host.PixelThumb = pixelThumb;
@@ -959,7 +959,7 @@ public sealed partial class LayersPanel : UserControl
                     Store(image);
                     if (displayProfile.Equals(profile))
                         foreach (var item in realized)
-                            if (item is Entry { Host: { } host } entry && (entry.Layer.Pixels == source || entry.Layer.Mask == source ||
+                            if (item is Entry { Host: { } host } entry && (entry.Layer.ThumbnailSource == source || entry.Layer.Mask == source ||
                                 entry.Layer.SmartFilterMask == source || entry.Layer.HasWarp)) RefreshHost(entry, host);
                 }
                 else image.Dispose();
@@ -1094,7 +1094,7 @@ public sealed partial class LayersPanel : UserControl
         Add(layer.MaskLinked ? "Unlink Mask" : "Link Mask", () => current.SetMaskLinked(layer, !layer.MaskLinked), !current.IsLocked(layer));
         Add("Select Mask", () => current.SelectLayerMask(layer));
         menu.Items.Add(new Separator());
-        Add("Apply Mask", () => current.ApplyMask(layer), editable && layer.Pixels != null && !layer.IsSmartObject &&
+        Add("Apply Mask", () => current.ApplyMask(layer), editable && layer.HasPixels && !layer.IsSmartObject &&
             !layer.IsLive && layer.FilterSource == null && !current.EffectiveLocks(layer).HasFlag(LayerLocks.Transparency));
         Add("Delete Mask", () => current.DeleteMask(layer), editable);
     }
@@ -1145,7 +1145,7 @@ public sealed partial class LayersPanel : UserControl
         }
 
         Add("Transform Layer", () => TransformRequested?.Invoke(),
-            several ? current.TransformTargets().Count > 0 : layer.Pixels != null && !current.PositionLocked(layer),
+            several ? current.TransformTargets().Count > 0 : layer.HasPixels && !current.PositionLocked(layer),
             gesture: "Transform Layer");
         Add(several ? "Duplicate Layers" : "Duplicate Layer", () => current.DuplicateSelectedLayers(),
             gesture: current.Selection == null ? "Duplicate Layer / Layer via Copy" : null);
@@ -1216,7 +1216,7 @@ public sealed partial class LayersPanel : UserControl
         if (EditorSession.HasClosedOutline(layer))
         {
             var targets = new MenuItem { Header = Locale.T("Use path as vector mask") };
-            foreach (var target in current.Document.AllLayers().Where(l => l.Id != layer.Id && l.Pixels != null))
+            foreach (var target in current.Document.AllLayers().Where(l => l.Id != layer.Id && l.HasPixels))
                 Add(target.Name, () => current.ApplyPathAsVectorMask(layer, target), !current.PixelsLocked(target), targets);
             destination.Add(targets);
         }
@@ -1260,11 +1260,11 @@ public sealed partial class LayersPanel : UserControl
             Add(layer.MaskEnabled ? "Disable Mask" : "Enable Mask", () => current.SetMaskEnabled(layer, !layer.MaskEnabled), !current.IsLocked(layer));
             Add(layer.MaskLinked ? "Unlink Mask" : "Link Mask", () => current.SetMaskLinked(layer, !layer.MaskLinked), !current.IsLocked(layer));
             if (!targetsMask) Add("Delete Mask", () => current.DeleteMask(layer), editable);
-            Add("Apply Mask", () => current.ApplyMask(layer), editable && layer.Pixels != null && !layer.IsLive &&
+            Add("Apply Mask", () => current.ApplyMask(layer), editable && layer.HasPixels && !layer.IsLive &&
                 !layer.IsSmartObject && layer.FilterSource == null && !current.EffectiveLocks(layer).HasFlag(LayerLocks.Transparency));
             Add("Select Mask", () => current.SelectLayerMask(layer));
         }
-        if (!several && layer.Pixels != null) Add("Layer's Pixels", () => current.SelectLayerPixels(layer));
+        if (!several && layer.HasPixels) Add("Layer's Pixels", () => current.SelectLayerPixels(layer));
         destination.Add(new Separator());
         Add(layer.Visible ? "Hide Layer" : "Show Layer", () => current.SetVisible(layer, !layer.Visible));
     }

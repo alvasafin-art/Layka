@@ -40,6 +40,17 @@ public class BrushStudioTests
             var studio = new BrushStudio(session, 1);
             var task = studio.Ask(window);
             Dispatcher.UIThread.RunJobs();
+            var step = studio.GetVisualDescendants().OfType<SliderField>().Single(x => x.Label == "Spacing");
+            var separate = studio.GetVisualDescendants().OfType<CheckBox>()
+                .Single(x => Equals(x.Content, Locale.T("Separate stamps")));
+            Assert.False(step.IsEnabled);
+            separate.IsChecked = true;
+            Assert.True(step.IsEnabled);
+            step.Nudge(1);
+            Assert.True(studio.Result.SeparateStamps);
+            separate.IsChecked = false;
+            Assert.False(studio.Result.SeparateStamps);
+            Assert.False(step.IsEnabled);
             var pad = studio.GetVisualDescendants().OfType<BrushPad>().Single();
             Screenshots.WaitForCanvas(studio);
             var pos = pad.TranslatePoint(new Point(24, 35), studio)!.Value;

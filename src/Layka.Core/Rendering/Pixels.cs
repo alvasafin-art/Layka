@@ -377,7 +377,7 @@ public static partial class Pixels
                 if (!layer.Visible) continue;
                 Visit(layer.Children);
                 // Warp builds its own reduced material.
-                if (layer.HasWarp || layer.Pixels == null && layer.Mask == null) continue;
+                if (layer.DrawVector || layer.HasWarp || layer.Pixels == null && layer.Mask == null) continue;
                 var layerScale = (double)scale;
                 if (layer.Pixels is { } pixels)
                 {

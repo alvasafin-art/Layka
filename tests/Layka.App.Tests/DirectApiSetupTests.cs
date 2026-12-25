@@ -55,6 +55,10 @@ public sealed class DirectApiSetupTests
         Assert.Equal(["gemini-2.5-flash-image", "gemini-nano-banana-3", "image-preview-x"],
             models.Select(model => model.Id).ToArray());
         var api = DirectImageApi.Parse(server.Address, ImageApiProvider.Gemini);
+        var gatewayModel = models.Single(model => model.Id == "gemini-nano-banana-3");
+        Assert.Equal(DirectImageProtocol.GeminiContent,
+            DirectImageProtocols.Resolve(api, gatewayModel.Id, AiTaskKind.GenerateImage, gatewayModel.Parameters)?.Protocol);
+        Assert.Null(DirectImageProtocols.Resolve(api, gatewayModel.Id, AiTaskKind.Upscale, gatewayModel.Parameters));
         var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", server.Address, "image-preview-x")
         {
             ApiProvider = ImageApiProvider.Gemini,
@@ -289,6 +293,9 @@ public sealed class DirectApiSetupTests
             Press("Start_api");
             Snapshot("start");
             var preset = Find<ComboBox>("ImageServiceProvider");
+            var protocol = Find<ComboBox>("ApiFormat");
+            Assert.DoesNotContain(protocol.Items.OfType<string>(), name => name.Contains("Polza") || name.Contains("OpenRouter"));
+            Assert.Contains("OpenAI Chat Completions", protocol.Items.OfType<string>());
             preset.SelectedItem = "BetterToken";
             Dispatcher.UIThread.RunJobs();
             Assert.False(Find<TextBox>("ImageServiceUrl").IsEffectivelyVisible);
@@ -471,7 +478,7 @@ public sealed class DirectApiSetupTests
                 "supported_parameters":{"background":false} } ] }
             """, timeout.Token);
         var model = Assert.Single(await lookup);
-        Assert.True(ImageModelCapabilities.Supports(model.Parameters, api.Provider, ImageModelRoles.Cutout));
+        Assert.True(ImageModelCapabilities.Supports(api, model.Id, model.Parameters, ImageModelRoles.Cutout));
         var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", "", model.Id)
         {
             Task = AiTaskKind.ObjectSelection,
@@ -517,10 +524,10 @@ public sealed class DirectApiSetupTests
         var model = Assert.Single(models);
         Assert.Equal("nano-banana-3", model.Id);
         Assert.True(model.AcceptsImages);
-        Assert.Equal(["openai-images", "gemini"], model.Parameters![ImageApiCatalog.EndpointTypes]);
+        Assert.Equal(["openai-images", "gemini", "openai-chat"], model.Parameters![ImageApiCatalog.EndpointTypes]);
         Assert.Equal(["gemini"], model.Parameters["mask_protocols"]);
         Assert.Contains("transparent", model.Parameters["background"]);
-        Assert.False(ImageModelCapabilities.Supports(model.Parameters, ImageApiProvider.OpenAiImages, ImageModelRoles.Upscale));
+        Assert.False(ImageModelCapabilities.Supports(DirectImageApi.Parse("https://bettertoken.ai/v1", format), model.Id, model.Parameters, ImageModelRoles.Upscale));
         Assert.DoesNotContain("8K", model.Parameters["image_size"]);
         Assert.Equal(["1K", "2K"], ImageApiOptions.ForTask(ImageApiProvider.OpenAiImages, model.Id, model.Parameters,
             AiTaskKind.GenerativeFill).ResolutionChoices);
@@ -693,7 +700,7 @@ public sealed class DirectApiSetupTests
             var models = Enumerable.Range(1, 520).Select(index => new ImageApiCatalog.Model(
                 $"studio/ink-{index:000}", index == 1 ? "Ink 001 · Studio Edition · Fine detail · High resolution · Architectural illustration · Watercolor and ink" : $"Ink {index:000}",
                 true, new() { [ImageApiCatalog.ImageOutput] = ["true"], [ImageApiCatalog.Operations] = ["generate", "edit"] }, null)).ToArray();
-            var pending = ImageApiModelPicker.Show(owner, ImageApiProvider.OpenAiImages, "Studio", models, new HashSet<string>());
+            var pending = ImageApiModelPicker.Show(owner, DirectImageApi.Parse("https://studio.example/v1"), "Studio", models, new HashSet<string>());
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(owner.OwnedWindows);
             var search = dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageCatalogSearch");
@@ -807,13 +814,18 @@ public sealed class DirectApiSetupTests
             // The isolated host disables OS credential writes. Supply the same test key in its session.
             UserApiKeys.WriteSession(target, secret);
             Assert.Equal("gpt-image-2", DirectImageGenerator.For(window.Settings, AiTaskKind.GenerateImage).Model);
-            Press(window, "ConnectAiModels");
+            // Loopback servers are usable immediately, even before a session key is supplied.
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
+                button => button.Name == "ConnectAiModels" && button.IsEffectivelyVisible);
+            var reopen = window.ShowAiSettings(0);
+            Dispatcher.UIThread.RunJobs();
             var reopened = Assert.IsType<StudioSettingsWindow>(Assert.Single(window.OwnedWindows));
             Press(reopened, "ConnectionOverview");
             Press(reopened, "ConfigureConnection5");
             Assert.True(Screenshots.Save(reopened, "ux-toolbar-saved"));
             reopened.FooterButtons.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => !reopened.IsVisible);
+            await reopen;
             Dispatcher.UIThread.RunJobs();
             var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(field => field.IsEffectivelyVisible);
             prompt.Text = "Градиент от тёмно-синего к песочному";

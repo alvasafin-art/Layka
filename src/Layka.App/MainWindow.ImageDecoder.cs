@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (!OperatingSystem.IsWindows() || error is not InvalidDataException || Layka.IO.ImageMagick.IsAvailable ||
-            !(RawImporter.IsRaw(path) || SvgImporter.IsSvg(path) || extension is ".heic" or ".heif" or ".avif" or ".tif" or ".tiff"))
+            !(RawImporter.IsRaw(path) || extension is ".heic" or ".heif" or ".avif" or ".tif" or ".tiff"))
         {
             await Prompts.Alert(this, title, error.Message);
             return;

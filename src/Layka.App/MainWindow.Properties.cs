@@ -138,6 +138,12 @@ public sealed partial class MainWindow
         if (VisibleDepthEdit is { } depth) { body.Spacing = 3; BuildDepthProperties(body, depth); return; }
         if (VisibleMockup is { } mockup) { body.Spacing = 3; BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
+        if (s.HasMultipleArtboardsSelected)
+        {
+            SetPropertiesHeading($"{Locale.T("Artboards")} · {s.SelectedArtboardCount}");
+            BuildArtboardSelectionProperties(body, s);
+            return;
+        }
         if (s.Tool == Tool.Artboard)
         {
             var selectedArtboard = layer == null && s.ActiveArtboard is { IsPasteboard: false } ? s.ActiveArtboard : null;

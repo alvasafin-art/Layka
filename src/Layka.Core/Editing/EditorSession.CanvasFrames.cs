@@ -25,7 +25,8 @@ public sealed partial class EditorSession
         mockupViewport == null && fontSample == null && !IsEditingText;
 
     /// <summary>Captures render metadata and the source damage since the last stroke capture.</summary>
-    public CanvasFrameCapture? CaptureCanvasRenderFrame()
+    public CanvasFrameCapture? CaptureCanvasRenderFrame(RenderView? viewport = null, SKRectI[]? regions = null,
+        ColorManagement.RgbProfile? display = null)
     {
         if (!CanCaptureCanvasRenderFrame) return null;
         var snapshot = CaptureCanvasFrameState();
@@ -53,6 +54,21 @@ public sealed partial class EditorSession
         snapshot.strokeLayer = layer;
         snapshot.strokeMode = strokeMode;
         current.TrackDamage ??= pixels.Damage;
+        // On the native grid the raster is already the final composite. Freeze
+        // only the requested rows in viewport coordinates. No full-layer mirror
+        // or live plane is exposed to the render worker.
+        var all = viewport != null && regions is { Length: > 0 } ? regions.Aggregate(Geometry.Union) : SKRectI.Empty;
+        if (viewport is { } view && regions != null && !all.IsEmpty && !IsEditingChannel && !mask && VisibleRgbChannels == RgbChannels.All &&
+            document.SceneCamera == null && SoloLayerId == null && comparisonGroup == null &&
+            document.Profile.Equals(display) && document.WorkingDepth == ColorDepth.Eight &&
+            ReferenceEquals(owner.Pixels, current.Working) && document.Layers.Count == 1 &&
+            ReferenceEquals(document.Layers[0], owner) && owner is { FilterSource: null, SceneDepth: null, SmartObject: null } &&
+            DocumentRenderer.TryRasterSource(document, all, view, out var origin))
+        {
+            var local = pixels.CaptureViewport(current.Working, regions, new(origin.X - all.Left, origin.Y - all.Top));
+            return local == null ? null : new(snapshot, local, null);
+        }
+        if (installingBrushCopy is { } pending && pixels.NeedsResync) pending.Ensure(current.Touched);
         var update = pixels.Capture(current.Working, current.Touched);
         return update == null ? null : new(snapshot, update, SetPlane);
     }
@@ -75,6 +91,15 @@ public sealed partial class EditorSession
 
         public EditorSession Snapshot { get; }
         public bool IsStroke => update != null;
+        public bool IsNativeViewport => update != null && setPlane == null;
+
+        // After commit the immutable document is the source. Use the renderer's
+        // own eligibility check before scheduling a copy on the caller's thread.
+        public bool CanCopyRaster(RenderView view, SKRectI[] regions, ColorManagement.RgbProfile display) =>
+            !IsStroke && committedEffect == null && Snapshot.CanUseRegularViewport &&
+            Snapshot.document is { WorkingDepth: ColorDepth.Eight, SceneCamera: null } doc &&
+            doc.Profile.Equals(display) && regions.Length != 0 &&
+            DocumentRenderer.TryRasterSource(doc, regions.Aggregate(Geometry.Union), view, out _);
         internal long PatchedBytes => update?.PatchedBytes ?? 0;
 
         // A commit can end the stroke without replacing the Document.
@@ -85,13 +110,21 @@ public sealed partial class EditorSession
         public bool IsFinishedStrokeCurrent(EditorSession source) => update != null && source.IsStroking != true &&
             source.MatchesCanvasPresentation(Snapshot);
 
+        public bool CopyNativeViewport(SKBitmap target)
+        {
+            if (update == null || setPlane != null) return false;
+            update.CopyViewportTo(target);
+            return true;
+        }
+
         public void Prepare()
         {
             if (committedEffect is { } effect && Snapshot.document.Find(effect.LayerId) is { Mask: null } layer &&
                 ReferenceEquals(layer.Pixels, effect.Pixels) && layer.Matrix == effect.Matrix)
                 LayerEffectsRenderer.CacheStroke(layer, effect.Basis);
             if (update == null) return;
-            setPlane!(update.Apply());
+            if (setPlane == null) throw new InvalidOperationException("Use CopyNativeViewport for a viewport-only capture.");
+            setPlane(update.Apply());
             Snapshot.strokeEffectGrid = update.Owner.EffectGrid;
         }
 
@@ -112,6 +145,7 @@ public sealed partial class EditorSession
         private int references = 1;
         private int leased, needsResync;
 
+        internal bool NeedsResync => Volatile.Read(ref needsResync) != 0;
         internal bool HasCapture { get; private set; }
         internal bool PreferWorker { get; } = preferWorker;
         internal SKBitmap Original { get; } = original;
@@ -128,6 +162,23 @@ public sealed partial class EditorSession
                 var part = SKRectI.Intersect(area, SKRectI.Create(x * TileSide, y * TileSide, TileSide, TileSide));
                 dirty[key] = dirty.TryGetValue(key, out var earlier) ? Geometry.Union(earlier, part) : part;
             }
+        }
+
+        internal Update? CaptureViewport(SKBitmap working, SKRectI[] regions, SKPointI offset)
+        {
+            if (Interlocked.Exchange(ref leased, 1) != 0) return null;
+            Interlocked.Increment(ref references);
+            var update = new Update(this);
+            try
+            {
+                foreach (var area in regions) update.Copy(working, area, offset);
+                // A later zoom, effect or channel change can require the general
+                // compositor again. Its mirror must then receive all stroke damage.
+                dirty.Clear();
+                Volatile.Write(ref needsResync, 1);
+                return update;
+            }
+            catch { update.Dispose(); throw; }
         }
 
         internal Update? Capture(SKBitmap working, SKRectI touched)
@@ -163,7 +214,7 @@ public sealed partial class EditorSession
             internal StrokeFramePixels Owner { get; } = owner;
             internal long PatchedBytes { get; private set; }
 
-            internal void Copy(SKBitmap source, SKRectI area)
+            internal void Copy(SKBitmap source, SKRectI area, SKPointI offset = default)
             {
                 var rowBytes = area.Width * source.BytesPerPixel;
                 var bytes = ArrayPool<byte>.Shared.Rent(rowBytes * area.Height);
@@ -171,8 +222,25 @@ public sealed partial class EditorSession
                 PatchedBytes += rowBytes * (long)area.Height;
                 var input = source.GetPixelSpan();
                 for (var y = 0; y < area.Height; y++)
-                    input.Slice((area.Top + y) * source.RowBytes + area.Left * source.BytesPerPixel, rowBytes)
+                    input.Slice((area.Top + offset.Y + y) * source.RowBytes + (area.Left + offset.X) * source.BytesPerPixel, rowBytes)
                         .CopyTo(bytes.AsSpan(y * rowBytes, rowBytes));
+            }
+
+            internal void CopyViewportTo(SKBitmap target)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul)
+                    throw new ArgumentException("Expected premultiplied RGBA pixels.", nameof(target));
+                var output = target.GetPixelSpan();
+                foreach (var (area, bytes) in patches)
+                {
+                    if (!target.Info.Rect.Contains(area)) throw new ArgumentOutOfRangeException(nameof(target));
+                    var stride = area.Width * 4;
+                    for (int y = 0; y < area.Height; y++)
+                        bytes.AsSpan(y * stride, stride).CopyTo(output.Slice((area.Top + y) * target.RowBytes + area.Left * 4, stride));
+                }
+                applied = true;
+                ReturnPatches();
             }
 
             internal SKBitmap Apply()

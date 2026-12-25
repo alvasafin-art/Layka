@@ -51,13 +51,13 @@ public sealed partial class Layer
         warpCache.RequestRelease(retainAppearance ? Warp : null);
     }
 
-    public bool HasWarp => Pixels != null && Warp is { IsIdentity: false };
+    public bool HasWarp => Warp is { IsIdentity: false } && HasPixels;
     internal SKRect WarpBounds
     {
         get
         {
-            if (Pixels == null) return SKRect.Empty;
-            if (!HasWarp) return new(0, 0, Pixels.Width, Pixels.Height);
+            if (!HasPixels) return SKRect.Empty;
+            if (!HasWarp) return new(0, 0, SourceSize.Width, SourceSize.Height);
             var bounds = GeometryForWarp(Warp!).Bounds;
             if (FilterSource != null) bounds.Offset(FilterPaddingX, FilterPaddingY);
             return bounds;
@@ -175,7 +175,7 @@ public sealed partial class Layer
             }
             finally { warpCache.ApplyRelease(); }
         }
-        var proxy = Clone(); proxy.Warp = null; proxy.Pixels = appearance.Bitmap;
+        var proxy = Clone(); proxy.Warp = null; proxy.SetRasterSource(appearance.Bitmap);
         var frame = SKMatrix.CreateScale((float)appearance.Bounds.Width / appearance.Bitmap.Width, (float)appearance.Bounds.Height / appearance.Bitmap.Height)
             .PostConcat(SKMatrix.CreateTranslation(appearance.Bounds.Left, appearance.Bounds.Top)).PostConcat(WarpMatrix);
         proxy.Transform = LayerTransform.FromMatrix(frame, appearance.Bitmap.Width, appearance.Bitmap.Height);

@@ -15,12 +15,13 @@ public sealed partial class MainWindow
     {
         var studio = new BrushStudio(target, canvas.TabletPressure);
         var eraser = target.Tool == Tool.Eraser;
+        var index = eraser ? settings.EraserIndex : settings.BrushIndex;
         var saved = eraser ? settings.EraserPresets : settings.BrushPresets;
         studio.AddSecondaryAction("Export brush…", () => _ = ExportBrushes(studio,
-            [new BrushPreset(Locale.T("My brush"), studio.Result)], false));
+            [index.ExportCurrent(target, Locale.T("My brush"), studio.Result)], false));
         if (saved.Count != 0)
             studio.AddSecondaryAction("Export set…", () => _ = ExportBrushes(studio,
-                saved.Select(b => new BrushPreset(b.Key, b.Value)).ToArray(), true));
+                saved.Select(b => index.ExportSaved(b.Key, b.Value)).ToArray(), true));
         studio.ValidateAcceptAsync = async () =>
         {
             try
@@ -95,14 +96,14 @@ public sealed partial class MainWindow
             if (session != target || target.Tool != tool) return;
             var presets = tool == Tool.Eraser ? settings.EraserPresets : settings.BrushPresets;
             var names = new HashSet<string>(presets.Keys, StringComparer.OrdinalIgnoreCase);
-            var add = new Dictionary<string, BrushSettings>();
+            var add = new List<BrushPreset>();
             var list = Ui.Column(4);
             foreach (var item in result.Brushes)
             {
                 var name = item.Name;
                 for (int copy = 2; !names.Add(name); copy++)
                     name = $"{item.Name[..Math.Min(90, item.Name.Length)]} ({copy})";
-                add.Add(name, item.Settings);
+                add.Add(item with { Name = name });
                 if (list.Children.Count < 40)
                 {
                     var label = Ui.Label(name);
@@ -132,17 +133,17 @@ public sealed partial class MainWindow
             }
             var dialog = new DialogWindow("Import brushes", content, "Import");
             if (!await dialog.Ask(this)) return;
-            await Task.Run(() => BrushResources.Store(add.Values));
+            await Task.Run(() => BrushResources.Store(add.Select(item => item.Settings)));
             if (session != target || target.Tool != tool) return;
             var index = tool == Tool.Eraser ? settings.EraserIndex : settings.BrushIndex;
             var collection = Path.GetFileNameWithoutExtension(path);
-            foreach (var (name, brush) in add)
+            foreach (var preset in add)
             {
-                if (presets.TryAdd(name, brush) && add.Count > 1)
-                    index.Collections[BrushLibraryIndex.Key(name, true)] = collection;
+                if (!presets.TryAdd(preset.Name, preset.Settings)) continue;
+                index.Import(preset);
+                if (add.Count > 1) index.Collections[BrushLibraryIndex.Key(preset.Name, true)] = collection;
             }
-            index.Use(BrushLibraryIndex.Key(add.First().Key, true));
-            target.Brush = add.First().Value;
+            target.Brush = index.Select(target, add[0], true);
             RememberToolSettings();
             RebuildOptions();
             canvas.InvalidateBrushCursor();

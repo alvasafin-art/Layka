@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <filter id="metal" x="0" y="0" width="320" height="200" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="6" result="height"/>
+      <feDiffuseLighting in="height" surfaceScale="14" diffuseConstant=".9" lighting-color="#ffb660" result="body">
+        <feDistantLight azimuth="225" elevation="48"/>
+      </feDiffuseLighting>
+      <feSpecularLighting in="height" surfaceScale="14" specularConstant="1.1" specularExponent="18" lighting-color="white" result="rim">
+        <fePointLight x="114" y="44" z="90"/>
+      </feSpecularLighting>
+      <feBlend in="body" in2="rim" mode="screen"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="beam" filterUnits="userSpaceOnUse" x="0" y="0" width="320" height="200" color-interpolation-filters="sRGB">
+      <feDiffuseLighting surfaceScale="1" lighting-color="#4762ac">
+        <feSpotLight x="158" y="32" z="108" pointsAtX="160" pointsAtY="90" pointsAtZ="0" limitingConeAngle="57" specularExponent="4"/>
+      </feDiffuseLighting>
+    </filter>
+  </defs>
+  <rect width="320" height="200" filter="url(#beam)"/>
+  <g filter="url(#metal)">
+    <circle cx="98" cy="100" r="58"/>
+    <rect x="174" y="42" width="106" height="116" rx="26"/>
+  </g>
+</svg>

@@ -17,7 +17,7 @@ internal static class ImageModelCapabilities
 
     internal static ImageModelRoles ForTask(AiTaskKind task) => task switch
     {
-        AiTaskKind.GenerateImage => ImageModelRoles.Generate,
+        AiTaskKind.GenerateImage or AiTaskKind.GenerateSvg => ImageModelRoles.Generate,
         AiTaskKind.Upscale => ImageModelRoles.Upscale,
         AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection => ImageModelRoles.Cutout,
         _ => ImageModelRoles.Edit
@@ -54,53 +54,67 @@ internal static class ImageModelCapabilities
     internal static string[] WriteRoles(ImageModelRoles roles) =>
         RoleFields.Where(option => roles.HasFlag(option.Role)).Select(option => option.Field).ToArray();
 
-    internal static bool? Supports(IReadOnlyDictionary<string, string[]>? fields, ImageApiProvider provider, ImageModelRoles role)
+    // The same contract decides which operations can be offered, assigned and executed.
+    // Ignore the user's current toggles here so that a disabled role can be enabled again.
+    internal static bool? Supports(DirectImageApi api, string model, Dictionary<string, string[]>? metadata, ImageModelRoles role)
     {
-        if (fields?.GetValueOrDefault(ImageApiCatalog.MissingFromCatalog)?.Contains("true") == true ||
-            fields?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("false") == true) return false;
-        if (role != ImageModelRoles.Generate &&
-            fields?.GetValueOrDefault(ImageApiCatalog.ImageInput)?.Contains("false") == true) return false;
-        if (fields?.GetValueOrDefault(ImageApiCatalog.EndpointTypes) is { Length: 0 }) return false;
-        if (role == ImageModelRoles.Upscale && ImageApiOptions.IsDenied(fields, "upscale_factor")) return false;
-        var separateMask = MaskOutput(fields);
-        if (role == ImageModelRoles.Cutout && separateMask == null && ImageApiOptions.IsDenied(fields, "background") &&
-            fields?.GetValueOrDefault("transparent_protocols") is null or { Length: 0 }) return false;
-        var declared = fields?.GetValueOrDefault(ImageApiCatalog.Operations);
-        var known = declared == null ? (ImageModelRoles?)null : ReadRoles(declared);
-        if (known.HasValue && !known.Value.HasFlag(role)) return false;
+        var fields = ImageApiCatalog.ParametersFor(api, model, metadata, includeRoles: false);
+        bool Can(AiTaskKind task) => DirectImageProtocols.Resolve(api, model, task, fields) != null;
+        var possible = role switch
+        {
+            ImageModelRoles.Generate => Can(AiTaskKind.GenerateImage) || Can(AiTaskKind.GenerateSvg),
+            ImageModelRoles.Edit => Can(AiTaskKind.ImageEdit) || Can(AiTaskKind.DecomposeImage),
+            ImageModelRoles.Upscale => Can(AiTaskKind.Upscale),
+            ImageModelRoles.Cutout => Can(AiTaskKind.ObjectSelection),
+            _ => false
+        };
+        if (!possible) return role is ImageModelRoles.Upscale or ImageModelRoles.Cutout &&
+            ImageApiCatalog.CanSpecifyEditFields(api, fields) ? null : false;
+        if (fields?.ContainsKey(ImageApiCatalog.Operations) == true) return true;
         return role switch
         {
-            ImageModelRoles.Generate => known != null || fields?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("true") == true ? true : null,
-            ImageModelRoles.Edit => known != null || fields?.GetValueOrDefault(ImageApiCatalog.ImageInput)?.Contains("true") == true ||
-                fields?.ContainsKey("input_references") == true ? true : null,
-            ImageModelRoles.Upscale => provider is ImageApiProvider.OpenAiImages or ImageApiProvider.Polza &&
-                (fields?.ContainsKey("upscale_factor") == true || provider == ImageApiProvider.Polza && known != null) ||
-                fields?.GetValueOrDefault(ImageApiCatalog.EndpointTypes)?.Contains("interactions") == true && known != null
-                ? true : known != null ? false : null,
-            ImageModelRoles.Cutout => separateMask != null || fields?.GetValueOrDefault("background")?.Contains("transparent") == true ||
-                fields?.GetValueOrDefault("transparent_protocols")?.Length > 0 || known != null ? true : null,
-            _ => false
+            ImageModelRoles.Generate when fields?.GetValueOrDefault(ImageApiCatalog.ImageOutput)?.Contains("true") != true => null,
+            ImageModelRoles.Edit when fields?.GetValueOrDefault(ImageApiCatalog.ImageInput)?.Contains("true") != true &&
+                fields?.ContainsKey("input_references") != true => null,
+            _ => true
         };
     }
 
-    internal static string? MaskOutput(IReadOnlyDictionary<string, string[]>? fields) =>
-        fields?.GetValueOrDefault("mask_output_protocols") is { Length: 0 } ? null :
-        fields?.GetValueOrDefault(ImageApiCatalog.MaskOutput)?.FirstOrDefault(value => value is "white_foreground" or "black_foreground");
+    // Start with declared operations. A manual ID without metadata may still be
+    // used with compatible image endpoints, without claiming verified support.
+    internal static ImageModelRoles Defaults(DirectImageApi api, string id, Dictionary<string, string[]>? metadata,
+        bool manual = true)
+    {
+        var confirmed = ImageModelRoles.None;
+        var possible = ImageModelRoles.None;
+        foreach (var (role, _, _) in RoleFields)
+        {
+            var support = Supports(api, id, metadata, role);
+            if (support == true) confirmed |= role;
+            if (support == null && role is ImageModelRoles.Generate or ImageModelRoles.Edit) possible |= role;
+        }
+        if (confirmed != ImageModelRoles.None) return confirmed;
+        return !manual && possible.HasFlag(ImageModelRoles.Generate) ? ImageModelRoles.Generate : possible;
+    }
 
-    internal static ImageModelRoles Confirmed(IReadOnlyDictionary<string, string[]>? fields, ImageApiProvider provider)
+    internal static ImageModelRoles Available(DirectImageApi api, string id, Dictionary<string, string[]>? metadata,
+        ImageModelRoles requested)
+    {
+        foreach (var (role, _, _) in RoleFields)
+            if (requested.HasFlag(role) && Supports(api, id, metadata, role) == false) requested &= ~role;
+        return requested;
+    }
+
+    internal static ImageModelRoles Confirmed(DirectImageApi api, ImageApiCatalog.Model model) =>
+        model.Inferred ? ImageModelRoles.None : Suggested(api, model);
+
+    // A service-specific ID namespace is a hint only. Show it on manual selection,
+    // but keep it out of automatic recommendations and confirmed counts.
+    internal static ImageModelRoles Suggested(DirectImageApi api, ImageApiCatalog.Model model)
     {
         var roles = ImageModelRoles.None;
         foreach (var (role, _, _) in RoleFields)
-            if (Supports(fields, provider, role) == true) roles |= role;
+            if (Supports(api, model.Id, model.Parameters, role) == true) roles |= role;
         return roles;
-    }
-
-    internal static bool IsAvailable(DirectImageGenerator generator, AiTaskKind task)
-    {
-        var required = ForTask(task);
-        var fields = generator.AdvertisedParameters;
-        var configured = fields?.GetValueOrDefault(ImageApiCatalog.ConfiguredRoles);
-        return (configured == null || ReadRoles(configured).HasFlag(required)) &&
-            Supports(fields, generator.Api.Provider, required) != false;
     }
 }

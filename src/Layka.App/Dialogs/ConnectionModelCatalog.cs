@@ -28,7 +28,7 @@ internal sealed class ConnectionModelCatalog
     private readonly Func<DirectImageApi>? imageApi;
     private readonly Func<Uri, string>? catalogScope;
     private readonly EngineCatalog? engines;
-    private readonly Dictionary<string, ImageApiCatalog.Model[]> discovery = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ImageApiCatalog.Discovery> discovery = new(StringComparer.Ordinal);
     private readonly Button? recommend, choose;
     private readonly Dictionary<(string Scope, string Id), Entry> paused = [];
     private string? focusModel;
@@ -249,11 +249,12 @@ internal sealed class ConnectionModelCatalog
             var (endpoint, list) = address();
             if (imageApi != null)
             {
-                var models = await ImageApiCatalog.ReadAsync(imageApi(), credential(endpoint), token, includeUnknown: true);
+                var result = await ImageApiCatalog.DiscoverAsync(imageApi(), credential(endpoint), token);
                 token.ThrowIfCancellationRequested();
                 if (version != revision || activeFetch != requestLifetime) return 0;
-                ImportImages(current!, models);
-                return models.Length;
+                discovery[current!] = result;
+                ImportImages(current!);
+                return result.Models.Length;
             }
             using var client = new HttpClient(new HttpClientHandler { UseProxy = !list.IsLoopback, AllowAutoRedirect = false })
             {
@@ -307,13 +308,13 @@ internal sealed class ConnectionModelCatalog
 
     internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> DraftParameters() => SaveImageParameters();
 
-    internal IReadOnlyList<ImageApiCatalog.Model> Detected => current == null ? [] : discovery.GetValueOrDefault(current) ?? [];
+    internal IReadOnlyList<ImageApiCatalog.Model> Detected => current == null ? [] : discovery.GetValueOrDefault(current)?.Models ?? [];
 
     private ImageApiCatalog.Model[] Recommendations()
     {
         if (imageApi == null || engines == null || current == null) return [];
         var assigned = Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
-        return ImageApiModelPicker.Recommend(Detected, imageApi().Provider, engines)
+        return ImageApiModelPicker.Recommend(Detected, imageApi(), engines)
             .Where(item => !assigned.Contains(item.Id)).ToArray();
     }
 
@@ -324,7 +325,7 @@ internal sealed class ConnectionModelCatalog
         if (imageApi == null || current == null || TopLevel.GetTopLevel(View) is not Window owner) return;
         var scope = current;
         var api = imageApi();
-        var choices = await ImageApiModelPicker.Show(owner, api.Provider, api.CredentialEndpoint.IdnHost,
+        var choices = await ImageApiModelPicker.Show(owner, api, api.CredentialEndpoint.IdnHost,
             Detected, Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal));
         if (choices != null && current == scope) AddDetected(choices);
     }
@@ -336,14 +337,16 @@ internal sealed class ConnectionModelCatalog
         var entries = Entries();
         foreach (var item in choices)
             if (entries.All(row => row.Id != item.Id))
-                entries.Add(new(item.Id, item.Name, ImageModelCapabilities.Confirmed(item.Parameters, api.Provider)));
-        ImportImages(current, Detected.ToArray());
+                entries.Add(new(item.Id, item.Name, ImageModelCapabilities.Defaults(api, item.Id, item.Parameters, manual: false)));
+        ImportImages(current);
     }
 
-    private void ImportImages(string scope, ImageApiCatalog.Model[] models)
+    private void ImportImages(string scope)
     {
         var entries = Entries();
-        discovery[scope] = models;
+        var api = imageApi!();
+        var result = discovery[scope];
+        var models = result.Models;
         var seen = models.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var key in paused.Keys.Where(key => key.Scope == scope && !seen.Contains(key.Id)).ToArray())
             paused.Remove(key);
@@ -353,6 +356,7 @@ internal sealed class ConnectionModelCatalog
         var registered = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var model in models.Where(model => registered.Contains(model.Id)))
         {
+            if (!result.FromCatalog && parameters.ContainsKey(model.Id)) continue;
             if (model.AcceptsImages == false) generation.Add(model.Id);
             else if (model.AcceptsImages == true) generation.Remove(model.Id);
             if (model.Parameters != null)
@@ -365,7 +369,7 @@ internal sealed class ConnectionModelCatalog
             if (model.Rate is { } rate) prices[model.Id] = rate;
 
         }
-        foreach (var entry in entries.Where(entry => !seen.Contains(entry.Id)))
+        foreach (var entry in entries.Where(entry => result.FromCatalog && !seen.Contains(entry.Id)))
         {
             if (!parameters.TryGetValue(entry.Id, out var previous) || !previous.ContainsKey(ImageApiCatalog.Discovered)) continue;
             parameters[entry.Id] = new Dictionary<string, string[]>(previous, StringComparer.Ordinal) { [ImageApiCatalog.MissingFromCatalog] = ["true"] };
@@ -373,8 +377,7 @@ internal sealed class ConnectionModelCatalog
         generationOnly[scope] = generation;
         rates[scope] = prices;
         imageParameters[scope] = parameters;
-        var message = ImageApiModelPicker.DiscoveryStatus(models.Count(model => model.ProducesImages == true));
-        SetCheckStatus(message, checkedConnection: models.Length > 0);
+        SetCheckStatus(ImageApiModelPicker.DiscoveryStatus(api, result));
         Render();
     }
 
@@ -442,13 +445,12 @@ internal sealed class ConnectionModelCatalog
             InvalidateCheck();
         }
         fetch.IsEnabled = add.IsEnabled = reset.IsEnabled = current != null;
-        Render();
-    }
-
-    internal void AddKnownModel(string id, string name)
-    {
-        if (current == null || Entries().Any(entry => entry.Id == id)) return;
-        Entries().Add(new(id, name));
+        if (current != null && imageApi?.Invoke() is { UsesExamples: true } api)
+        {
+            var examples = ImageApiCatalog.Discovery.Examples(api);
+            discovery[current] = examples;
+            SetCheckStatus(ImageApiModelPicker.DiscoveryStatus(api, examples));
+        }
         Render();
     }
 
@@ -457,7 +459,8 @@ internal sealed class ConnectionModelCatalog
         revision++;
         activeFetch?.Cancel();
         efforts.Clear();
-        SetCheckStatus("");
+        SetCheckStatus(current != null && discovery.TryGetValue(current, out var result) && !result.FromCatalog &&
+            imageApi?.Invoke() is { UsesExamples: true } api ? ImageApiModelPicker.DiscoveryStatus(api, result) : "");
     }
 
     private void SetCheckStatus(string message, bool checkedConnection = false, bool failed = false, bool hide = false)
@@ -496,7 +499,7 @@ internal sealed class ConnectionModelCatalog
     {
         rows.Children.Clear();
         var suggestions = !compactSetup && current != null && imageApi != null && engines != null
-            ? ImageApiModelPicker.Recommend(Detected, imageApi().Provider, engines) : [];
+            ? ImageApiModelPicker.Recommend(Detected, imageApi(), engines) : [];
         var suggestedIds = suggestions.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
         if (choose != null)
         {
@@ -516,7 +519,7 @@ internal sealed class ConnectionModelCatalog
                 Locale.Language == "ru" ? "Загрузите каталог или укажите ID модели." : "Load the catalog or enter a model ID.";
             hint.IsVisible = !rows.IsVisible && ids.Count == 0 && Detected.Count == 0 && !status.IsVisible;
             if (assign != null) assign.IsVisible = ids.Count > 0;
-            fetch.IsVisible = current != null;
+            fetch.IsVisible = current != null && imageApi?.Invoke().UsesExamples != true;
             if (!compactSetup) fetch.Content = ids.Count == 0 && Detected.Count == 0
                 ? Locale.Language == "ru" ? "Загрузить каталог" : "Load catalog"
                 : Locale.Language == "ru" ? "Обновить" : "Refresh";
@@ -542,7 +545,7 @@ internal sealed class ConnectionModelCatalog
             foreach (var model in suggestions)
             {
                 var item = entries.FirstOrDefault(row => row.Id == model.Id) ?? paused.GetValueOrDefault((scope, model.Id)) ??
-                    new Entry(model.Id, model.Name, ImageModelCapabilities.Confirmed(model.Parameters, imageApi().Provider));
+                    new Entry(model.Id, model.Name, ImageModelCapabilities.Confirmed(imageApi(), model));
                 order.Add(item);
             }
             order.AddRange(visible.Where(item => !suggestedIds.Contains(item.Id)));
@@ -555,8 +558,10 @@ internal sealed class ConnectionModelCatalog
             if (showRoles && expanded != row)
             {
                 var assigned = (assignedRoles?.Invoke(current, row.Id) ?? ImageModelRoles.None) & row.Roles;
-                var missing = imageParameters.GetValueOrDefault(current)?.GetValueOrDefault(row.Id)?
-                    .ContainsKey(ImageApiCatalog.MissingFromCatalog) == true;
+                var metadata = imageParameters.GetValueOrDefault(current)?.GetValueOrDefault(row.Id) ??
+                    Detected.FirstOrDefault(item => item.Id == row.Id)?.Parameters;
+                var missing = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true;
+                var capabilities = ImageApiModelPicker.Capabilities(imageApi!(), row.Id, metadata, row.Roles);
                 var edit = SettingsAction(Locale.Language == "ru" ? "Изменить" : "Edit", () =>
                 {
                     expanded = row;
@@ -570,7 +575,7 @@ internal sealed class ConnectionModelCatalog
                 if ((!active || assigned == ImageModelRoles.None) && (suggestedIds.Contains(row.Id) || paused.ContainsKey(key) ||
                     !missing && imageParameters.GetValueOrDefault(scope)?.GetValueOrDefault(row.Id)?.ContainsKey(ImageApiCatalog.Discovered) == true))
                 {
-                    rows.Children.Add(ImageApiModelPicker.SuggestedRow(row.Id, row.Name, row.Roles, active,
+                    rows.Children.Add(ImageApiModelPicker.SuggestedRow(row.Id, row.Name, capabilities, active,
                         edit, enabled =>
                         {
                             if (scope != current) return;
@@ -581,7 +586,7 @@ internal sealed class ConnectionModelCatalog
                                 entries.Add(row);
                                 if (Detected.Any(model => model.Id == row.Id))
                                 {
-                                    ImportImages(scope, Detected.ToArray());
+                                    ImportImages(scope);
                                     return;
                                 }
                             }
@@ -599,7 +604,7 @@ internal sealed class ConnectionModelCatalog
                 title.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
                 ToolTip.SetTip(title, row.Name + "\n" + row.Id);
                 var summary = Caption(missing ? Locale.T("Model no longer listed. Choose another model.") :
-                    ImageApiModelPicker.RoleSummary(row.Roles));
+                    capabilities);
                 if (missing) summary.Foreground = Palette.SettingsWarningText;
                 var state = Caption(assigned == ImageModelRoles.None || missing ? "" :
                     Locale.Language == "ru" ? "Назначена" : "Assigned");
@@ -637,15 +642,32 @@ internal sealed class ConnectionModelCatalog
             Control? roleFields = null;
             if (showRoles)
             {
-                var metadata = imageParameters.GetValueOrDefault(current)?.GetValueOrDefault(row.Id);
-                var roles = ImageApiModelPicker.RolePicker("CatalogRole", row.Roles,
-                    role => imageApi != null ? ImageModelCapabilities.Supports(metadata, imageApi().Provider, role) : null,
-                    selected => { row.Roles = selected; Changed?.Invoke(); });
-                roleFields = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true
-                    ? Ui.Column(3, roles, Caption(Locale.T("Model no longer listed. Choose another model.")))
-                    : roles.Children.OfType<CheckBox>().Any(box => !box.IsEnabled)
-                        ? Ui.Column(3, roles, Caption(Locale.Language == "ru" ? "Серым отмечены операции, которые модель не поддерживает."
-                            : "This model does not support the dimmed operations.")) : roles;
+                var roleHost = new ContentControl();
+                var scope = current;
+                void UpdateRoles(bool changedId = false)
+                {
+                    if (scope != current || imageApi == null) return;
+                    var api = imageApi();
+                    var model = id.Text?.Trim() ?? "";
+                    var metadata = Detected.FirstOrDefault(item => item.Id == model)?.Parameters ??
+                        imageParameters.GetValueOrDefault(scope)?.GetValueOrDefault(model);
+                    if (changedId && model.Length > 0)
+                        row.Roles = ImageModelCapabilities.Defaults(api, model, metadata);
+                    var roles = ImageApiModelPicker.RolePicker("CatalogRole", row.Roles,
+                        role => model.Length == 0 ? null : ImageModelCapabilities.Supports(api, model, metadata, role),
+                        selected => { row.Roles = selected; Changed?.Invoke(); });
+                    roleHost.Content = metadata?.ContainsKey(ImageApiCatalog.MissingFromCatalog) == true
+                        ? Ui.Column(3, roles, Caption(Locale.T("Model no longer listed. Choose another model.")))
+                        : roles.Children.OfType<CheckBox>().Any(box => !box.IsEnabled)
+                            ? Ui.Column(3, roles, Caption(Locale.Language == "ru" ? "Серым отмечены операции, которые модель не поддерживает."
+                                : "This model does not support the dimmed operations.")) : roles;
+                }
+                id.PropertyChanged += (_, change) =>
+                {
+                    if (change.Property == TextBox.TextProperty) UpdateRoles(changedId: true);
+                };
+                UpdateRoles();
+                roleFields = roleHost;
             }
             var fields = CatalogRow(id, name, remove);
             if (roleFields == null) rows.Children.Add(fields);
@@ -659,9 +681,23 @@ internal sealed class ConnectionModelCatalog
                         id.Focus();
                         return;
                     }
+                    var model = id.Text.Trim();
+                    var metadata = Detected.FirstOrDefault(item => item.Id == model)?.Parameters ??
+                        imageParameters.GetValueOrDefault(current!)?.GetValueOrDefault(model);
+                    if (ImageModelCapabilities.Available(imageApi!(), model, metadata, row.Roles) == ImageModelRoles.None)
+                    {
+                        SetCheckStatus(Locale.Language == "ru" ? "Проверьте ID модели и выберите доступную операцию."
+                            : "Check the model ID and select an available operation.", failed: true);
+                        id.Focus();
+                        return;
+                    }
+                    row.Id = model;
+                    row.Name = name.Text?.Trim() ?? "";
                     expanded = null;
-                    Render();
+                    if (Detected.Any(item => item.Id == row.Id)) ImportImages(current!);
+                    else Render();
                 });
+                done.Name = "SaveCatalogModel";
                 var editor = SettingsGroup(Ui.Column(12,
                     Ui.Column(5, CatalogRow(Caption("Model ID"), Caption("Display name")), fields), roleFields, done), 16);
                 rows.Children.Add(editor);

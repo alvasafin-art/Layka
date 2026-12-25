@@ -8,7 +8,12 @@ namespace Layka.IO;
 
 public static partial class SvgImporter
 {
-    private readonly record struct Viewport(float Width, float Height);
+    private readonly record struct Viewport(float Width, float Height)
+    {
+        public float Diagonal => MathF.Sqrt((Width * Width + Height * Height) / 2);
+        public float StrokeLength(string raw, float em) =>
+            raw.TrimEnd().EndsWith('%') ? Fraction(raw) * Diagonal : Length(raw, em);
+    }
 
     private enum PaintStatus { Ok, Unsupported, Invalid }
 
@@ -25,6 +30,8 @@ public static partial class SvgImporter
         public string StrokeCap { get; init; } = "butt";
         public string StrokeJoin { get; init; } = "miter";
         public string Color { get; init; } = "black";
+        public string FontKerning { get; init; } = "auto";
+        public string Shift { get; init; } = "baseline";
         public string LetterSpacing { get; init; } = "normal";
         public string Dash { get; init; } = "none";
         public string DashOffset { get; init; } = "0";
@@ -38,6 +45,9 @@ public static partial class SvgImporter
         public string Visibility { get; init; } = "visible";
         public string DominantBaseline { get; init; } = "auto";
         public string AlignmentBaseline { get; init; } = "auto";
+        public string MarkerStart { get; init; } = "none";
+        public string MarkerMid { get; init; } = "none";
+        public string MarkerEnd { get; init; } = "none";
         public string ClipRule { get; init; } = "nonzero";
         public string VectorEffect { get; init; } = "none";
     }
@@ -58,19 +68,24 @@ public static partial class SvgImporter
             StrokeCap = Attr(element, "stroke-linecap", inherited.StrokeCap),
             StrokeJoin = Attr(element, "stroke-linejoin", inherited.StrokeJoin),
             Color = Attr(element, "color", inherited.Color),
+            FontKerning = Attr(element, "font-kerning", inherited.FontKerning),
+            Shift = Attr(element, "baseline-shift", inherited.Shift),
             LetterSpacing = Attr(element, "letter-spacing", inherited.LetterSpacing),
             Dash = Attr(element, "stroke-dasharray", inherited.Dash),
             DashOffset = Attr(element, "stroke-dashoffset", inherited.DashOffset),
             Miter = Attr(element, "stroke-miterlimit", inherited.Miter),
             FontFamily = Attr(element, "font-family", inherited.FontFamily),
             FontSize = fontSize,
-            EmSize = ResolveFontSize(fontSize, inherited.EmSize),
+            EmSize = element.Attribute("font-size") == null ? inherited.EmSize : ResolveFontSize(fontSize, inherited.EmSize),
             FontWeight = Attr(element, "font-weight", inherited.FontWeight),
             FontStyle = Attr(element, "font-style", inherited.FontStyle),
             TextAnchor = Attr(element, "text-anchor", inherited.TextAnchor),
             Visibility = Attr(element, "visibility", inherited.Visibility),
             DominantBaseline = Attr(element, "dominant-baseline", inherited.DominantBaseline),
             AlignmentBaseline = Attr(element, "alignment-baseline", inherited.AlignmentBaseline),
+            MarkerStart = Attr(element, "marker-start", Attr(element, "marker", inherited.MarkerStart)),
+            MarkerMid = Attr(element, "marker-mid", Attr(element, "marker", inherited.MarkerMid)),
+            MarkerEnd = Attr(element, "marker-end", Attr(element, "marker", inherited.MarkerEnd)),
             ClipRule = Attr(element, "clip-rule", inherited.ClipRule),
             VectorEffect = Attr(element, "vector-effect", "none")
         };
@@ -90,25 +105,12 @@ public static partial class SvgImporter
         return float.IsFinite(size) && size > 0 ? Math.Min(size, 4096) : parentSize;
     }
 
-    private static float BaselineShift(Style style, float em)
-    {
-        static float Shift(string value, float em) => value switch
-        {
-            "middle" => em * .35f, "central" => em * .35f, "hanging" => em * .8f,
-            "text-before-edge" or "before-edge" => em * .8f, "text-after-edge" or "after-edge" => -em * .2f,
-            "ideographic" => em * .85f, "mathematical" => em * .25f, _ => 0
-        };
-        var baseline = style.DominantBaseline.Trim().ToLowerInvariant();
-        if (baseline is "auto" or "alphabetic" or "baseline") baseline = style.AlignmentBaseline.Trim().ToLowerInvariant();
-        return Shift(baseline, em);
-    }
-
     private static BlendMode ReadBlend(XElement element, bool group)
     {
         var raw = ((string?)element.Attribute("mix-blend-mode") ?? "normal").Trim().ToLowerInvariant();
         return raw switch
         {
-            "normal" => group && element.Attribute("mix-blend-mode") == null ? BlendMode.PassThrough : BlendMode.Normal,
+            "normal" => group && element.Attribute("mix-blend-mode") == null && Attr(element, "isolation", "auto") != "isolate" ? BlendMode.PassThrough : BlendMode.Normal,
             "multiply" => BlendMode.Multiply,
             "screen" => BlendMode.Screen,
             "overlay" => BlendMode.Overlay,
@@ -189,9 +191,21 @@ public static partial class SvgImporter
         if (value.EndsWith('%'))
         {
             var number = Length(value[..^1], emSize);
-            return number * MathF.Sqrt((viewport.Width * viewport.Width + viewport.Height * viewport.Height) / 2) / 100;
+            return number * viewport.Diagonal / 100;
         }
         return Length(value, emSize);
+    }
+
+    private static float AngleDegrees(string raw)
+    {
+        raw = raw.Trim().ToLowerInvariant();
+        float value;
+        if (raw.EndsWith("deg")) value = Length(raw[..^3]);
+        else if (raw.EndsWith("grad")) value = Length(raw[..^4]) * .9f;
+        else if (raw.EndsWith("rad")) value = Length(raw[..^3]) * 180 / MathF.PI;
+        else if (raw.EndsWith("turn")) value = Length(raw[..^4]) * 360;
+        else value = Length(raw);
+        return value;
     }
 
     private static bool Color(string value, string alpha, out uint? color, string? currentColor = null)
@@ -254,7 +268,7 @@ public static partial class SvgImporter
             }
             else
             {
-                var hue = ParseHue(parts[0]);
+                var hue = AngleDegrees(parts[0]);
                 var saturation = parts[1].EndsWith('%') ? Number(parts[1]) : Number(parts[1]) / 100;
                 var lightness = parts[2].EndsWith('%') ? Number(parts[2]) : Number(parts[2]) / 100;
                 if (!float.IsFinite(hue) || !float.IsFinite(saturation) || !float.IsFinite(lightness)) return false;
@@ -268,17 +282,6 @@ public static partial class SvgImporter
         color = (uint)parsed.WithAlpha((byte)Math.Round(parsed.Alpha * factor));
         return true;
 
-        static float ParseHue(string raw)
-        {
-            raw = raw.Trim().ToLowerInvariant();
-            float value;
-            if (raw.EndsWith("deg")) value = Length(raw[..^3]);
-            else if (raw.EndsWith("grad")) value = Length(raw[..^4]) * .9f;
-            else if (raw.EndsWith("rad")) value = Length(raw[..^3]) * 180 / MathF.PI;
-            else if (raw.EndsWith("turn")) value = Length(raw[..^4]) * 360;
-            else value = Length(raw);
-            return value;
-        }
         static (float R, float G, float B) Hsl(float hue, float saturation, float lightness)
         {
             hue = ((hue % 360) + 360) % 360 / 360;
@@ -301,8 +304,8 @@ public static partial class SvgImporter
     private static readonly Regex PaintUrl = new(@"^\s*url\(\s*[""']?#([^""')]+)[""']?\s*\)\s*(.*)$",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking);
 
-    private static PaintStatus Paint(string value, string alpha, IReadOnlyDictionary<string, XElement> definitions, SKRect ink,
-        string currentColor, out uint? color, out Func<SKRectI, VectorGradient>? gradient)
+    private static PaintStatus Paint(string value, string alpha, IReadOnlyDictionary<string, XElement> definitions, SKRect ink, Viewport viewport,
+        string currentColor, out uint? color, out Func<SKRect, VectorGradient>? gradient)
     {
         gradient = null;
         value = value.Trim();
@@ -316,12 +319,12 @@ public static partial class SvgImporter
             return fallback.Length != 0 ? (Color(fallback, alpha, out color, currentColor) ? PaintStatus.Ok : PaintStatus.Invalid) : PaintStatus.Ok;
         if (definition.Name.LocalName is not ("linearGradient" or "radialGradient"))
         {
-            // Patterns, meshes and other paint servers are genuinely non-vector in the native model.
+            // Simple patterns expand to paths before reaching the single-paint reader.
             return definition.Name.LocalName is "pattern" or "meshgradient" ? PaintStatus.Unsupported : PaintStatus.Invalid;
         }
         var opacity = Fraction(alpha);
         if (!float.IsFinite(opacity) || opacity is < 0 or > 1) return PaintStatus.Invalid;
-        if (!Gradient(definition, definitions, ink, currentColor, opacity, out var parsedGradient, out var solid))
+        if (!Gradient(definition, definitions, ink, viewport, currentColor, opacity, out var parsedGradient, out var solid))
             return fallback.Length != 0 && Color(fallback, alpha, out color, currentColor) ? PaintStatus.Ok : PaintStatus.Invalid;
         if (solid is { } valueColor) { color = valueColor; return PaintStatus.Ok; }
         if (parsedGradient is not { } factory) return PaintStatus.Ok; // zero stops paint nothing
@@ -329,8 +332,8 @@ public static partial class SvgImporter
         gradient = factory;
         return PaintStatus.Ok;
 
-        static bool Gradient(XElement gradientElement, IReadOnlyDictionary<string, XElement> all, SKRect ink, string currentColor,
-            float opacity, out Func<SKRectI, VectorGradient>? factory, out uint? solid)
+        static bool Gradient(XElement gradientElement, IReadOnlyDictionary<string, XElement> all, SKRect ink, Viewport viewport, string currentColor,
+            float opacity, out Func<SKRect, VectorGradient>? factory, out uint? solid)
         {
             factory = null;
             solid = null;
@@ -363,7 +366,14 @@ public static partial class SvgImporter
             float Position(string attr, string defaultValue)
             {
                 var raw = Attribute(attr) ?? defaultValue;
-                return relative ? Fraction(raw) : Length(raw);
+                if (relative) return Fraction(raw);
+                if (!raw.TrimEnd().EndsWith('%')) return Length(raw);
+                return Fraction(raw) * (attr switch
+                {
+                    "y1" or "y2" or "cy" or "fy" => viewport.Height,
+                    "r" or "fr" => viewport.Diagonal,
+                    _ => viewport.Width
+                });
             }
             var stops = chain.FirstOrDefault(e => e.HasElements)?.Elements().Take(65).ToArray() ?? [];
             if (stops.Length > 64) return false;
@@ -400,7 +410,7 @@ public static partial class SvgImporter
                 var across = transform.MapPoint(start + new SKPoint(-delta.Y, delta.X)) - from;
                 var along = to - from;
                 if (!float.IsFinite(from.X) || !float.IsFinite(from.Y) || !float.IsFinite(to.X) || !float.IsFinite(to.Y)) return false;
-                if (across.LengthSquared > 0)
+                if (transform != SKMatrix.Identity && across.LengthSquared > 0)
                 {
                     var normal = new SKPoint(across.Y, -across.X);
                     var factor = (along.X * normal.X + along.Y * normal.Y) / (normal.X * normal.X + normal.Y * normal.Y);
@@ -414,8 +424,8 @@ public static partial class SvgImporter
                 var x1 = from.X; var y1 = from.Y; var x2 = to.X; var y2 = to.Y;
                 factory = rect => new VectorGradient(ramp, false)
                 {
-                    Endpoints = new((x1 - rect.Left) / rect.Width, (y1 - rect.Top) / rect.Height,
-                        (x2 - rect.Left) / rect.Width, (y2 - rect.Top) / rect.Height) { IsShapePaint = true },
+                    Endpoints = new(((double)x1 - rect.Left) / rect.Width, ((double)y1 - rect.Top) / rect.Height,
+                        ((double)x2 - rect.Left) / rect.Width, ((double)y2 - rect.Top) / rect.Height) { IsShapePaint = true },
                     Spread = spreadMode
                 };
                 return true;
@@ -431,8 +441,8 @@ public static partial class SvgImporter
             var center = transform.MapPoint(new SKPoint(cx, cy));
             var focal = transform.MapPoint(new SKPoint(fx, fy));
             // The image of the outer circle under the full affine transform: two conjugate radius vectors.
-            var u = transform.MapPoint(new SKPoint(cx + radius, cy)) - center;
-            var v = transform.MapPoint(new SKPoint(cx, cy + radius)) - center;
+            var u = new SKPoint(transform.ScaleX * radius, transform.SkewY * radius);
+            var v = new SKPoint(transform.SkewX * radius, transform.ScaleY * radius);
             if (!float.IsFinite(center.X) || !float.IsFinite(center.Y) || !float.IsFinite(u.X) || !float.IsFinite(u.Y) ||
                 !float.IsFinite(v.X) || !float.IsFinite(v.Y) || !float.IsFinite(focal.X) || !float.IsFinite(focal.Y)) return false;
             if (u.LengthSquared + v.LengthSquared < 1e-10f) return false;
@@ -443,16 +453,16 @@ public static partial class SvgImporter
             {
                 var gradient = new VectorGradient(ramp, true)
                 {
-                    Endpoints = new((center.X - rect.Left) / rect.Width, (center.Y - rect.Top) / rect.Height,
-                        (center.X + u.X - rect.Left) / rect.Width, (center.Y + u.Y - rect.Top) / rect.Height) { IsShapePaint = true },
+                    Endpoints = new(((double)center.X - rect.Left) / rect.Width, ((double)center.Y - rect.Top) / rect.Height,
+                        ((double)center.X + u.X - rect.Left) / rect.Width, ((double)center.Y + u.Y - rect.Top) / rect.Height) { IsShapePaint = true },
                     Spread = spreadMode
                 };
                 if (!circular)
-                    gradient = gradient with { MinorX = v.X / rect.Width, MinorY = v.Y / rect.Height };
+                    gradient = gradient with { MinorX = (double)v.X / rect.Width, MinorY = (double)v.Y / rect.Height };
                 if (hasFocal)
                     gradient = gradient with
                     {
-                        FocalX = (focal.X - rect.Left) / rect.Width, FocalY = (focal.Y - rect.Top) / rect.Height,
+                        FocalX = ((double)focal.X - rect.Left) / rect.Width, FocalY = ((double)focal.Y - rect.Top) / rect.Height,
                         FocalRadius = Math.Clamp(fr / radius, 0, 1)
                     };
                 return gradient;

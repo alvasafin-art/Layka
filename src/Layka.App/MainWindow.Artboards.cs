@@ -23,6 +23,39 @@ public sealed partial class MainWindow
         FocusProperty("ArtboardName");
     }
 
+    private void BuildArtboardSelectionProperties(StackPanel body, EditorSession editor)
+    {
+        var binding = optionsTarget;
+        var syncing = false;
+        var bounds = editor.ArtboardSelectionBounds;
+        NumericUpDown Coordinate(bool horizontal)
+        {
+            var field = Ui.Number(horizontal ? bounds.Left : bounds.Top, -Artboard.MaxPosition, Artboard.MaxPosition, value =>
+            {
+                if (syncing || binding != optionsTarget || session != editor || !editor.HasMultipleArtboardsSelected) return;
+                var current = editor.ArtboardSelectionBounds;
+                var target = (int)Math.Round(value);
+                editor.MoveSelectedArtboards(horizontal ? target - current.Left : 0, horizontal ? 0 : target - current.Top);
+                refreshOptions?.Invoke();
+            }, format: "0", width: double.NaN);
+            field.Name = horizontal ? "ArtboardsX" : "ArtboardsY";
+            return field;
+        }
+        var x = Coordinate(true);
+        var y = Coordinate(false);
+        body.Children.Add(Ui.Column(6, InspectorHeading("Position"),
+            PropertyPair(GeometryCell(Ui.Label("X"), x), GeometryCell(Ui.Label("Y"), y)), InspectorRule()));
+        body.Children.Add(ObjectSpacing(editor, artboards: true));
+        refreshOptions += () =>
+        {
+            if (binding != optionsTarget || !editor.HasMultipleArtboardsSelected) return;
+            var current = editor.ArtboardSelectionBounds;
+            syncing = true;
+            try { x.Value = current.Left; y.Value = current.Top; }
+            finally { syncing = false; }
+        };
+    }
+
     private void BuildArtboardProperties(StackPanel body, Guid id)
     {
         // An inactive board may still be held by a history snapshot. Resolve the

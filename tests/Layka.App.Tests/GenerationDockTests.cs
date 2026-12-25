@@ -19,8 +19,20 @@ using System.Text.Json.Nodes;
 
 namespace Layka.App.Tests;
 
-public class GenerationDockTests
+public partial class GenerationDockTests
 {
+    [AvaloniaFact]
+    public void VariantPreview_crops_offset_mask_before_downsampling()
+    {
+        using var image = Layka.Rendering.Pixels.NewColor(800, 600);
+        image.Erase(SKColors.White);
+        using var mask = Layka.Rendering.Pixels.NewMask(800, 600);
+        mask.Erase(SKColors.Transparent);
+        mask.Erase(SKColors.White, new SKRectI(530, 410, 730, 510));
+        using var preview = MainWindow.CreateVariantPreview(image, mask, Layka.ColorManagement.RgbProfile.Srgb);
+        Assert.Equal(new PixelSize(176, 88), preview.PixelSize);
+    }
+
     private static void ClickToolbar(MainWindow window, string name)
     {
         var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
@@ -1627,9 +1639,13 @@ public class GenerationDockTests
                 window.SelectTool(Tool.Brush);
                 Pump();
                 Assert.False(VisibleRegions());
-                Assert.True(prompt.IsEffectivelyVisible);
+                Assert.False(prompt.IsEffectivelyVisible);
+                Assert.Equal(Tool.Brush, session.Tool);
+                Assert.Equal("Красная ручка", session.Document.PromptRegions[1].Prompt);
                 Assert.True(Screenshots.Save(window, "ai-regions-brush-1280"));
                 Click("AiRegions");
+                Assert.True(prompt.IsEffectivelyVisible);
+                Assert.Equal("Mori", prompt.Text);
                 Assert.True(Find("RegionPrompt1").IsEffectivelyVisible);
                 Assert.True(Find("RegionPrompt2").IsEffectivelyVisible);
                 Assert.Equal(["Фильтр из белой бумаги", "Красная ручка"], session.Document.PromptRegions.Select(r => r.Prompt));
@@ -1924,6 +1940,7 @@ public class GenerationDockTests
         };
         var window = new MainWindow(null, _ => server) { Width = 1440, Height = 940 };
         window.Settings.AiToolbarLabels = false;
+        window.Settings.ShowToolTipsOnFirstUse = false;
         window.Settings.AiShiftCanvas = true;
         window.Settings.ComfyServerUrl = server.Address.ToString();
         window.Settings.ComfyAdditionalPromptEnabled = false;
@@ -2022,7 +2039,7 @@ public class GenerationDockTests
             Assert.Equal(3, window.GetVisualDescendants().OfType<Button>()
                 .Count(b => b.IsEffectivelyVisible && b.Name?.StartsWith("AiVariant") == true));
             Screenshots.Save(window, "ai-toolbar-strip");
-            Click("AiReturn");
+            Click("AiPrimary");
             Assert.True(prompt.IsEffectivelyVisible);
             Assert.Equal("Сохрани фактуру керамики и тёплые оттенки", prompt.Text);
 
@@ -2049,7 +2066,7 @@ public class GenerationDockTests
     }
 
     [AvaloniaFact]
-    public void Toolbar_close_restores_selection_context_while_collapse_keeps_the_manual_task()
+    public void Toolbar_close_and_collapse_hide_context_and_preserve_operation_drafts()
     {
         var language = Locale.Language;
         Locale.Language = "ru";
@@ -2057,7 +2074,7 @@ public class GenerationDockTests
         var owner = EditorSession.NewCanvas(520, 340, SKColors.CornflowerBlue);
         try
         {
-            window.Settings.AiShowContextBounds = true;
+            window.Settings.AiContextMode = AiContextDisplay.Preparing;
             window.Settings.RememberAiPrompts = true;
             window.Show();
             window.AddSession(owner);
@@ -2094,6 +2111,11 @@ public class GenerationDockTests
             Create();
             prompt.Text = "Создать градиент";
             Pump();
+            window.SelectTool(Tool.Text);
+            Pump();
+            Assert.False(prompt.IsEffectivelyVisible);
+            ClickToolbar(window, "AiResumeDraft");
+            Assert.Equal("Создать градиент", prompt.Text);
             Create("AiMoreTools");
             Assert.False(prompt.IsEffectivelyVisible);
             Create("AiMoreTools");
@@ -2103,7 +2125,8 @@ public class GenerationDockTests
             {
                 ClickToolbar(window, collapse ? "CollapseAiPrompt" : "CloseAiPrompt");
                 Assert.False(prompt.IsEffectivelyVisible);
-                Assert.Equal(!collapse, window.Canvas.AiContextBounds.HasValue);
+                Assert.Null(window.Canvas.AiContextBounds);
+                Assert.Equal(collapse ? "Создать градиент" : "Заменить выделение", prompt.Text);
                 Assert.True(Screenshots.Save(window, collapse ? "ux-toolbar-minimized" : "ux-toolbar-closed"));
                 ClickToolbar(window, "AiPrimary");
                 Assert.Equal("Заменить выделение", prompt.Text);

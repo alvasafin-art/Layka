@@ -9,6 +9,36 @@ namespace Layka.Core.Tests;
 public class PsdArtboardTests
 {
     [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Placing_a_layered_psd_retains_artboard_backgrounds_and_clips_overflow(ColorDepth depth)
+    {
+        var source = EditorSession.NewCanvas(20, 20, SKColors.Coral, depth, "First");
+        source.SetArtboard("First", SKRectI.Create(-20, -10, 20, 20), SKColors.Coral);
+        var pixels = Pixels.NewColor(20, 8);
+        pixels.Erase(SKColors.Blue);
+        source.Document.Layers.Add(Layer.Raster("Overflow", pixels, 10, 5));
+        source.AddArtboard("Second", SKRectI.Create(20, -10, 20, 20));
+        source.SetArtboard("Second", source.ActiveArtboard!.Bounds, SKColors.Green);
+        using var encoded = new MemoryStream();
+        PsdExport.Write(source.CaptureProject(), encoded);
+        var target = EditorSession.NewCanvas(100, 60);
+        target.PlacePhotoshop(PsdImport.Load(encoded.ToArray()), "Poster", new SKPoint(50, 30));
+        using var rendered = DocumentRenderer.Flatten(target.Document);
+        Assert.Equal(SKColors.Coral, rendered.GetPixel(24, 24));
+        Assert.Equal(SKColors.Blue, rendered.GetPixel(35, 28));
+        Assert.Equal(0, rendered.GetPixel(45, 28).Alpha);
+        Assert.Equal(SKColors.Green, rendered.GetPixel(64, 24));
+        Assert.Contains(target.Document.AllLayers(), layer => layer.Name == "Overflow" && layer.Pixels?.Width == 20);
+        using var saved = new MemoryStream();
+        PsdExport.Write(target.Document, saved);
+        using var reopened = DocumentRenderer.Flatten(PsdImport.Load(saved.ToArray()).ToDocument());
+        Assert.Equal(rendered.Pixels, reopened.Pixels);
+        target.Undo();
+        Assert.Single(target.Document.Layers);
+    }
+
+    [Theory]
     [InlineData("photoshop-type.psd", "White card", 0, 0, 0xffffffffu, 240, 25, true)]
     [InlineData("photoshop-offset.psd", "Colored card", -75, -35, 0xff235a9bu, -260, -275, false)]
     public void Photoshop_artboards_round_trip_with_local_geometry_background_and_editable_layers(

@@ -9,11 +9,16 @@ public sealed partial class MainWindow
 {
     private AlignmentReference alignmentReference = AlignmentReference.Selection;
     private double objectGap = 16;
+    private int artboardGap = 16;
 
-    private Control ObjectSpacing(EditorSession s)
+    private Control ObjectSpacing(EditorSession s, bool artboards = false)
     {
-        var number = Ui.Number(objectGap, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, value => objectGap = value,
-            format: "0.##", width: double.NaN);
+        var number = Ui.Number(artboards ? artboardGap : objectGap, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, value =>
+            {
+                if (artboards) artboardGap = (int)Math.Round(value);
+                else objectGap = value;
+            },
+            format: artboards ? "0" : "0.##", width: double.NaN);
         number.Name = "ObjectGap";
         var input = PropertyNumber(number, Icons.Ruler, Locale.T("Gap (px)"), Ui.Label(Locale.T("px"), Palette.Secondary, 12));
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 4 };
@@ -22,25 +27,33 @@ public sealed partial class MainWindow
         {
             var button = Ui.IconButton(Icons.Packed(horizontal ? "distribute-x" : "distribute-y"),
                 horizontal ? "Set horizontal gap from the leftmost object" : "Set vertical gap from the topmost object",
-                () => { if (session == s) s.DistributeObjectGaps(horizontal, (float)objectGap); }, 16);
+                () =>
+                {
+                    if (session != s) return;
+                    if (artboards) s.DistributeArtboardGaps(horizontal, artboardGap);
+                    else s.DistributeObjectGaps(horizontal, (float)objectGap);
+                }, 16);
             button.Name = horizontal ? "SetHorizontalGap" : "SetVerticalGap";
             button.Width = button.Height = 30;
             button.MinWidth = 0;
             button.Padding = default;
             AddAt(row, button, horizontal ? 1 : 2);
         }
-        row.IsEnabled = s.CanSetObjectSpacing;
+        row.IsEnabled = artboards ? s.HasMultipleArtboardsSelected : s.CanSetObjectSpacing;
         return Ui.Column(6, InspectorHeading("Spacing"), row, InspectorRule());
     }
 
-    private void BuildAlignmentFields(StackPanel row)
+    private void BuildAlignmentFields(StackPanel row, bool artboards = false)
     {
         var s = session!;
-        var reference = Ui.Combo(new[] { AlignmentReference.Selection, AlignmentReference.Canvas }, alignmentReference,
-            v => v == AlignmentReference.Canvas ? "Align to Canvas" : "Selection", v => { alignmentReference = v; refreshOptions?.Invoke(); }, 127);
-        reference.Name = "AlignmentReference";
-        Locale.Tip(reference, "Align to the selection bounds. Click a selected object again to keep it in place as the key object.");
-        row.Children.Add(reference);
+        if (!artboards)
+        {
+            var reference = Ui.Combo(new[] { AlignmentReference.Selection, AlignmentReference.Canvas }, alignmentReference,
+                v => v == AlignmentReference.Canvas ? "Align to Canvas" : "Selection", v => { alignmentReference = v; refreshOptions?.Invoke(); }, 127);
+            reference.Name = "AlignmentReference";
+            Locale.Tip(reference, "Align to the selection bounds. Click a selected object again to keep it in place as the key object.");
+            row.Children.Add(reference);
+        }
         var alignButtons = new List<Button>();
         var distributeButtons = new List<Button>();
         Button AlignmentButton(string name, string glyph, string tip, Action click)
@@ -64,20 +77,30 @@ public sealed partial class MainWindow
         })
         {
             var button = AlignmentButton("Align" + alignment, glyph, "Align " + alignment.ToString().ToLowerInvariant(),
-                () => { s.AlignObjects(alignment, alignmentReference); refreshOptions?.Invoke(); });
+                () =>
+                {
+                    if (artboards) s.AlignArtboards(alignment);
+                    else s.AlignObjects(alignment, alignmentReference);
+                    refreshOptions?.Invoke();
+                });
             alignButtons.Add(button);
         }
         foreach (var horizontal in new[] { true, false })
         {
             var button = AlignmentButton(horizontal ? "DistributeHorizontal" : "DistributeVertical", horizontal ? "distribute-x" : "distribute-y",
                 horizontal ? "Equal horizontal gaps (3+ objects)" : "Equal vertical gaps (3+ objects)",
-                () => { s.DistributeObjectGaps(horizontal); refreshOptions?.Invoke(); });
+                () =>
+                {
+                    if (artboards) s.DistributeArtboardGaps(horizontal);
+                    else s.DistributeObjectGaps(horizontal);
+                    refreshOptions?.Invoke();
+                });
             distributeButtons.Add(button);
         }
         refreshOptions += () =>
         {
-            var count = s.AlignableObjectCount;
-            foreach (var button in alignButtons) button.IsEnabled = count >= 1;
+            var count = artboards ? s.SelectedArtboardCount : s.AlignableObjectCount;
+            foreach (var button in alignButtons) button.IsEnabled = count >= (artboards ? 2 : 1);
             foreach (var button in distributeButtons) button.IsEnabled = count >= 3;
         };
         var alignGroup = Ui.Row(1, alignButtons.ToArray());
@@ -86,6 +109,7 @@ public sealed partial class MainWindow
         alignmentActions.Resources[Icons.StyleResource] = IconStyle.Filled;
         alignmentActions.Margin = new Avalonia.Thickness(8, 0, 0, 0);
         row.Children.Add(alignmentActions);
+        if (artboards) { refreshOptions?.Invoke(); return; }
         var flips = Ui.Row(1);
         flips.Name = "TransformActions";
         flips.Resources[Icons.StyleResource] = IconStyle.Filled;

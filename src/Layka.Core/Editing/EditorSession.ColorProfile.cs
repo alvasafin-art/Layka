@@ -65,6 +65,12 @@ public sealed partial class EditorSession
                 foreach (var layer in next.AllLayers())
                 {
                     // A smart object's embedded original remains color-managed independently of its parent.
+                    if (layer.IsVector)
+                    {
+                        if (!assign) ConvertStyleColors(layer, swatches);
+                        layer.SetVector(layer.SourceSize, layer.Shape, layer.Text, next.WorkingDepth, profile);
+                        continue;
+                    }
                     layer.Pixels = Transform(layer.Pixels, assign && !layer.IsSmartObject);
                     layer.FilterSource = Transform(layer.FilterSource, assign && !layer.IsSmartObject);
                     if (!assign)

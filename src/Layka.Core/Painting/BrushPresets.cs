@@ -1,6 +1,6 @@
 namespace Layka.Painting;
 
-public sealed record BrushPreset(string Name, BrushSettings Settings);
+public sealed record BrushPreset(string Name, BrushSettings Settings, bool RestoreSize = true);
 
 public static class BrushPresets
 {
@@ -8,8 +8,8 @@ public static class BrushPresets
     private static readonly BrushMask Bristles = MakeBristles();
 
     public static IReadOnlyList<BrushPreset> All { get; } = [
-        new("Soft", BrushSettings.PaintDefaults with { Hardness = 0, Spacing = BrushSettings.SoftPresetSpacing }),
-        new("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }),
+        new("Soft", BrushSettings.PaintDefaults with { Hardness = 0 }, RestoreSize: false),
+        new("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }, RestoreSize: false),
         new("Studio ink", BrushSettings.PaintDefaults with
         {
             Size = 14, Hardness = 1, MinimumSize = .02, PressureCurve = 1.35, PressureSmoothing = .18, Smoothing = 47

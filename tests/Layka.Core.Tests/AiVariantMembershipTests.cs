@@ -10,6 +10,51 @@ namespace Layka.Core.Tests;
 public class AiVariantMembershipTests
 {
     [Fact]
+    public void NamedVariantsKeepTheirSettingsAndSupportUndoableCleanup()
+    {
+        var session = EditorSession.NewCanvas(32, 32, SKColors.White);
+        var info = new AiGeneration(AiGeneration.ShortTitle("Красный\n  чайник"), "Test model", 10);
+        var results = session.InsertAiOutput(AiTaskKind.ImageEdit,
+            [new("A", Pixels.NewColor(8, 8)), new("B", Pixels.NewColor(8, 8))], variants: true, generation: info);
+        var group = session.AiVariantGroup!;
+        Assert.True(group.Collapsed);
+        Assert.Equal("Красный чайник", group.Name);
+        Assert.Equal("Красный чайник · 2", results[1].Name);
+        var foreign = Layer.Raster("note", Pixels.NewColor(1, 1));
+        group.Children.Add(foreign);
+        session.SelectAiVariant(group, 1);
+        using var stream = new MemoryStream();
+        ProjectFile.Write(session.Document, stream);
+        stream.Position = 0;
+        var saved = ProjectFile.Read(stream);
+        Assert.Equal(info with { Seed = 11 }, saved.Find(results[1].Id)!.Generation);
+        Assert.True(saved.Find(group.Id)!.Collapsed);
+        session.DeleteOtherAiVariants(group, results[1]);
+        Assert.Same(results[1], Assert.Single(group.AiVariants()));
+        Assert.Contains(foreign, group.Children);
+        session.Undo();
+        group = session.AiVariantGroup!;
+        Assert.Equal(2, group.AiVariants().Count);
+        var chosen = group.AiVariants()[1];
+        group.AiVariants()[0].Locks = LayerLocks.All;
+        Assert.False(session.CanDeleteOtherAiVariants(group, chosen));
+        session.DeleteOtherAiVariants(group, chosen);
+        Assert.Equal(2, group.AiVariants().Count);
+    }
+
+    [Fact]
+    public void EditingAnExpandedFolderPlacesVariantsBesideItWithoutChangingItsDisclosure()
+    {
+        var session = EditorSession.NewCanvas(32, 32, SKColors.White);
+        var source = Layer.Group("Photos");
+        session.Document.InsertAboveActive(source);
+        session.InsertAiOutput(AiTaskKind.GenerativeFill, [new("A", Pixels.NewColor(8, 8))], variants: true);
+        Assert.Empty(source.Children);
+        Assert.False(source.Collapsed);
+        Assert.Same(session.AiVariantGroup, session.Document.Layers[^1]);
+    }
+
+    [Fact]
     public void OlderLaykaProjectsRecoverRecognizableVariants()
     {
         var document = new Document(32, 32);

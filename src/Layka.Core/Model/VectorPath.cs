@@ -34,15 +34,16 @@ public sealed partial record VectorPath
         var nodes = Nodes.ToList(); nodes[segment] = a with { OutX = p.X, OutY = p.Y }; nodes[end] = b with { InX = r.X, InY = r.Y };
         nodes.Insert(segment + 1, new(center.X, center.Y, u.X, u.Y, v.X, v.Y)); return this with { Nodes = nodes.ToArray() };
     }
-    public SKPath Build(float width, float height, bool closedOnly = false)
+    public SKPath Build(float width, float height, bool closedOnly = false) => Build(width, height, closedOnly, false);
+    internal SKPath Build(float width, float height, bool closedOnly, bool straightEdges)
     {
         if (!closedOnly && Closed && !IsFullyClosed)
         {
-            var combined = Build(width, height, closedOnly: true);
+            var combined = Build(width, height, closedOnly: true, straightEdges);
             for (int contourStart = 0; contourStart < Nodes.Length;)
             {
                 var (_, end) = ContourRange(contourStart);
-                if (Nodes[contourStart].OpensContour) BuildGroup(combined, contourStart, end, width, height, closedOnly: false);
+                if (Nodes[contourStart].OpensContour) BuildGroup(combined, contourStart, end, width, height, closedOnly: false, straightEdges);
                 contourStart = end;
             }
             return combined;
@@ -53,11 +54,11 @@ public sealed partial record VectorPath
         {
             if (end != Nodes.Length && !Nodes[end].StartsUnion) continue;
             if (start == 0)
-                BuildGroup(path, start, end, width, height, closedOnly);
+                BuildGroup(path, start, end, width, height, closedOnly, straightEdges);
             else
             {
                 using var component = new SKPath { FillType = SKPathFillType.EvenOdd };
-                BuildGroup(component, start, end, width, height, closedOnly);
+                BuildGroup(component, start, end, width, height, closedOnly, straightEdges);
                 var combined = path.Op(component, SKPathOp.Union);
                 if (combined != null) { path.Dispose(); path = combined; }
             }
@@ -66,7 +67,7 @@ public sealed partial record VectorPath
         return path;
     }
 
-    private void BuildGroup(SKPath path, int start, int end, float width, float height, bool closedOnly)
+    private void BuildGroup(SKPath path, int start, int end, float width, float height, bool closedOnly, bool straightEdges)
     {
         bool skip = false;
         VectorCorner? fromCorner = null;
@@ -77,16 +78,17 @@ public sealed partial record VectorPath
             {
                 skip = closedOnly && (!Closed || from.OpensContour);
                 fromCorner = RoundedCorner(i, width, height);
-                if (!skip) path.MoveTo(fromCorner?.Exit ?? new SKPoint((float)from.X * width, (float)from.Y * height));
+                if (!skip) path.MoveTo(fromCorner?.Exit ?? new SKPoint((float)(from.X * width), (float)(from.Y * height)));
             }
             if (skip) continue;
             var next = SegmentEnd(i);
             if (next < 0) continue;
             var to = Nodes[next];
             var toCorner = RoundedCorner(next, width, height);
-            var endpoint = new SKPoint((float)to.X * width, (float)to.Y * height);
-            if (fromCorner != null || toCorner != null) path.LineTo(toCorner?.Entry ?? endpoint);
-            else path.CubicTo((float)from.OutX * width, (float)from.OutY * height, (float)to.InX * width, (float)to.InY * height,
+            var endpoint = new SKPoint((float)(to.X * width), (float)(to.Y * height));
+            if (fromCorner != null || toCorner != null || straightEdges && from.OutX == from.X && from.OutY == from.Y &&
+                to.InX == to.X && to.InY == to.Y) path.LineTo(toCorner?.Entry ?? endpoint);
+            else path.CubicTo((float)(from.OutX * width), (float)(from.OutY * height), (float)(to.InX * width), (float)(to.InY * height),
                 endpoint.X, endpoint.Y);
             if (toCorner is { } round) path.CubicTo(round.EntryControl, round.ExitControl, round.Exit);
             fromCorner = toCorner;

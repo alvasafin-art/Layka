@@ -25,7 +25,7 @@ public static partial class AbrImport
         {
             if (brushes.Count >= DocumentLimits.MaxBrushPresets) throw Invalid();
             if (string.IsNullOrWhiteSpace(name)) name = $"ABR {brushes.Count + 1}";
-            brushes.Add(new(name[..Math.Min(name.Length, 100)], brush.ForEditor()));
+            brushes.Add(new(name[..Math.Min(name.Length, 100)], brush.ForEditor() with { StampMode = true }));
         }
         if (version is 1 or 2)
         {
