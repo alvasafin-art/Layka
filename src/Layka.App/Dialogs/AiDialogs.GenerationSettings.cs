@@ -26,7 +26,7 @@ public static partial class AiDialogs
         var api = direct is { Route: ImageGenerationRoute.DirectApi, IsGemini: false } && !ImageOperationModels.IsUtility(task)
             ? direct.OptionsForTask : null;
         var options = direct?.NativeGeminiOptions(task, profile.ExpansionMode) ?? api;
-        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, options);
+        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, options, direct);
         var height = owner.Owner?.Bounds.Height ?? owner.Bounds.Height;
         var width = owner.Owner?.Bounds.Width ?? owner.Bounds.Width;
         var title = Locale.T(task.DisplayName());
@@ -76,7 +76,7 @@ public static partial class AiDialogs
     }
 
     private static Control GenerationFields(AiOperationSettings profile, AiTaskService? service, EngineProfile? engine, SavedWorkflow? workflow,
-        AiTaskKind task, bool paid, bool showImageSize, out Func<AiOperationSettings> read, ImageApiOptions? api = null)
+        AiTaskKind task, bool paid, bool showImageSize, out Func<AiOperationSettings> read, ImageApiOptions? api, DirectImageGenerator? direct)
     {
         var mp = ClosestMegapixels(profile.Megapixels);
         var original = profile.OriginalSize;
@@ -95,9 +95,11 @@ public static partial class AiDialogs
         var scene = profile.Scene.Normalized();
         var model = engine?.ApiModel;
         var gemini = engine?.Id == GeminiImageProfile.EngineId;
+        var protocol = direct?.Contract(task)?.Protocol;
+        var interactions = gemini && protocol is null or DirectImageProtocol.GeminiInteractions;
         var gateway = GeminiImageProfile.IsGatewayEngine(engine?.Id);
         var nano = NanoBanana.IsModel(model) || gateway;
-        var background = GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
+        var background = api != null || GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
             gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var rows = new List<(string, Control)>();
         var creativity = Math.Clamp(profile.KandinskyCreativity, 0, 8);
@@ -128,11 +130,18 @@ public static partial class AiDialogs
             AddApiOptions("Quality", api.Choices("quality"), apiQuality, value => apiQuality = value);
             if (api.ResolutionField != "size")
                 AddApiOptions("Aspect ratio", api.Choices("aspect_ratio"), apiAspect, value => apiAspect = value);
-            AddApiOptions("Output format", api.Choices("output_format"), apiFormat, value => apiFormat = value);
+            // Vector output is routed to Generate SVG and decoded as editable artwork.
+            if (task != AiTaskKind.GenerateSvg) AddApiOptions("Output format", api.Choices("output_format").Where(value => value != "svg").ToArray(), apiFormat, value => apiFormat = value);
             AddApiOptions("Background", api.Choices("background"), background, value => background = value);
-            foreach (var field in api.ProviderFields.Where(item => !item.Name.Equals("seed", StringComparison.OrdinalIgnoreCase) &&
-                item.Applies(task != AiTaskKind.GenerateImage, task == AiTaskKind.Upscale)))
-                AddProviderField(field);
+            if (protocol is { } selectedProtocol && direct != null)
+            {
+                var multipart = selectedProtocol == DirectImageProtocol.Images &&
+                    task is not (AiTaskKind.GenerateImage or AiTaskKind.GenerateSvg) && direct.Api.UsesMultipartEdits;
+                // Existing technical overrides (including seed) round-trip without adding controls.
+                foreach (var field in api.ProviderFields)
+                    if (ImageApiFields.ShowInEditor(field.Name) && DirectImageRequestOptions.Target(field, selectedProtocol, task, multipart) != null)
+                        AddProviderField(field);
+            }
             if (api.ReasoningField is { } reason)
             {
                 if (gateway && reason == "thinking_level")
@@ -149,7 +158,7 @@ public static partial class AiDialogs
             if (!options.Contains(quality)) quality = options[0];
             rows.Add((nano ? "Resolution" : "GPT quality", Ui.Combo(options, quality, Locale.T, value => quality = value, double.NaN)));
         }
-        if ((paid || gemini) && GeminiImageProfile.IsNanoBanana3Model(model) && task != AiTaskKind.Upscale)
+        if ((paid && !gemini || interactions) && GeminiImageProfile.IsNanoBanana3Model(model) && task != AiTaskKind.Upscale)
         {
             var levels = PartnerPricing.Choices(service?.ServerCapabilities, NanoBanana.Model3, "thinking_level");
             if (levels.Count == 0) levels = NanoBanana.ThinkingLevels;
@@ -165,7 +174,7 @@ public static partial class AiDialogs
             rows.Add(("Background", Ui.Combo(GeminiImageProfile.Backgrounds, background,
                 value => Locale.T(value switch { "transparent" => "Transparent", "opaque" => "Opaque", _ => "Auto" }),
                 value => background = value, double.NaN)));
-        if (gemini && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit)
+        if (interactions && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit)
         {
             rows.Add(("Google web search", Ui.Switch("", webSearch, value => webSearch = value)));
             rows.Add(("Google image search", Ui.Switch("", imageSearch, value => imageSearch = value)));
@@ -195,7 +204,8 @@ public static partial class AiDialogs
         var enabled = profile.LorasEnabled;
         var loras = profile.Loras.Take(3).Concat(Enumerable.Repeat(new AiLoraSetting(Enabled: false), 3)).Take(3).ToArray();
         var supportsLoras = engine?.Lora.Supported == true && (workflow == null || WorkflowExecution.LoraTarget(workflow.Graph) != null);
-        if (supportsLoras && service != null && engine != null)
+        if (supportsLoras && service != null && engine != null && (profile.Loras.Count != 0 ||
+            service.ServerCapabilities?.ModelChoices.GetValueOrDefault("LoraLoaderModelOnly.lora_name") is { Count: > 0 }))
         {
             var loraPanel = GenerationLoras(service, engine, loras, enabled, value => enabled = value);
             if (sections.Children.Count > 0) loraPanel.Margin = new Thickness(0, 30, 0, 0);
@@ -337,17 +347,29 @@ public static partial class AiDialogs
     {
         var names = service.ServerCapabilities?.ModelChoices.GetValueOrDefault("LoraLoaderModelOnly.lora_name") ?? [];
         var rows = new Grid { ColumnDefinitions = new ColumnDefinitions("66,30,*,92"), ColumnSpacing = 8, RowSpacing = 10, IsEnabled = enabled };
+        int limit = Math.Clamp(engine.Lora.Maximum, 1, loras.Length);
+        int visible = Math.Clamp(Array.FindLastIndex(loras, lora => lora.Name.Length > 0) + 1, 1, limit);
+        Button add = null!;
+        add = Ui.TextButton("Add LoRA", ShowNext);
+        void ShowNext()
+        {
+            visible = Math.Min(visible + 1, limit);
+            RefreshRows();
+        }
+        add.Name = "AddLora";
+        add.HorizontalAlignment = HorizontalAlignment.Left;
         var master = new ToggleSwitch { IsChecked = enabled, OnContent = Locale.T("On"), OffContent = Locale.T("Off") };
         master.IsCheckedChanged += (_, _) =>
         {
             rows.IsEnabled = master.IsChecked == true;
             changed(rows.IsEnabled);
+            RefreshRows();
         };
         Avalonia.Automation.AutomationProperties.SetName(master, Locale.T("Enable LoRAs"));
         rows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         Add(GenerationHelp("Model"), 2, 0);
         Add(GenerationHelp("Weight"), 3, 0);
-        for (var index = 0; index < Math.Clamp(engine.Lora.Maximum, 1, 3); index++)
+        for (var index = 0; index < limit; index++)
         {
             var slot = index;
             var name = $"LoRA {index + 1}";
@@ -355,12 +377,18 @@ public static partial class AiDialogs
             var selected = WorkflowModels.Resolve(draft.Name, names) ?? draft.Name;
             var options = new[] { "" }.Concat(names.Order(StringComparer.OrdinalIgnoreCase))
                 .Concat(selected.Length > 0 && !names.Contains(selected) ? [selected] : []).ToArray();
-            var combo = Ui.Combo(options, selected, value => value.Length == 0 ? Locale.T("None") : value,
-                value => loras[slot] = loras[slot] with { Name = value }, double.NaN);
+            var toggle = Ui.Switch("", draft.Enabled, value => loras[slot] = loras[slot] with { Enabled = value });
+            var combo = Ui.Combo(options, selected, value => value.Length == 0 ? Locale.T("None") :
+                names.Count > 0 && !names.Contains(value) ? $"{value} · {Locale.T("Unavailable")}" : value, value =>
+            {
+                if (loras[slot].Name.Length == 0 && value.Length > 0) toggle.IsChecked = true;
+                loras[slot] = loras[slot] with { Name = value, Enabled = value.Length > 0 && toggle.IsChecked == true };
+                if (value.Length == 0) toggle.IsChecked = false;
+                RefreshRows();
+            }, double.NaN);
             combo.IsEnabled = service.ConnectionState == ComfyConnectionState.Connected && names.Count > 0;
             StyleGenerationPicker(combo, name);
             combo.HorizontalAlignment = HorizontalAlignment.Stretch;
-            var toggle = Ui.Switch("", draft.Enabled, value => loras[slot] = loras[slot] with { Enabled = value });
             Avalonia.Automation.AutomationProperties.SetName(toggle, name);
             var strength = Ui.Number(draft.Strength, 0, 3, value => loras[slot] = loras[slot] with { Strength = value },
                 step: 0.01, format: "0.00", width: double.NaN);
@@ -381,9 +409,19 @@ public static partial class AiDialogs
         }
         var title = Heading("LoRA", 15);
         title.VerticalAlignment = VerticalAlignment.Center;
-        var panel = Ui.Column(13, Columns("*,Auto", title, master), rows);
+        var panel = Ui.Column(13, Columns("*,Auto", title, master), rows, add);
         if (names.Count == 0) panel.Children.Add(GenerationHelp("Connect / refresh models to read the server's LoRA list."));
+        RefreshRows();
         return panel;
+
+        void RefreshRows()
+        {
+            rows.IsVisible = rows.IsEnabled;
+            foreach (var control in rows.Children)
+                control.IsVisible = Grid.GetRow(control) <= visible;
+            add.IsVisible = rows.IsEnabled && visible < limit && names.Count > 0;
+            add.IsEnabled = loras.Take(visible).All(lora => lora.Name.Length != 0);
+        }
 
         void Add(Control control, int column, int row)
         {

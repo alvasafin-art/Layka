@@ -7,16 +7,11 @@ namespace Layka.App.AI;
 internal sealed record ImageApiField(string Name, string Label, string Type, string[] Values, decimal? Minimum,
     decimal? Maximum, decimal? Step, string? Default, string? Container, string[] Operations)
 {
-    internal bool Applies(bool edit, bool upscale) => Operations.Length == 0 ||
-        (upscale ? Operations.Contains("upscale") : edit
-            ? Operations.Any(value => value is "edit" or "image_edit")
-            : Operations.Any(value => value is "generate" or "generate_image"));
-
     internal JsonNode? Value(string text)
     {
-        if (text.Length == 0 || Values.Length > 0 && !Values.Contains(text)) return null;
+        if (text.Length is 0 or > 4096 || Values.Length > 0 && !Values.Contains(text)) return null;
         if (Type == "boolean") return bool.TryParse(text, out var flag) ? JsonValue.Create(flag) : null;
-        if (Type == "string") return text.Length <= 4096 ? JsonValue.Create(text) : null;
+        if (Type == "string") return JsonValue.Create(text);
         if (!decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) ||
             value < Minimum || value > Maximum || Step is > 0 && (value - (Minimum ?? 0)) % Step.Value != 0) return null;
         if (Type == "integer")
@@ -42,6 +37,9 @@ internal static class ImageApiFields
         ["upscale_factor"] = ("Upscale factor", "integer", 1, 16),
         ["watermark"] = ("Watermark", "boolean", null, null)
     };
+
+    // Catalog support controls serialization. Only user-facing choices belong in the editor.
+    internal static bool ShowInEditor(string name) => name is "strength" or "creativity" or "upscale_factor" or "watermark";
 
     internal static bool IsKnown(string field) => Allowed.ContainsKey(field);
 
@@ -74,6 +72,8 @@ internal static class ImageApiFields
             if (!Allowed.TryGetValue(name, out var rule) || spec.ValueKind == JsonValueKind.False ||
                 fields.Any(field => field.Name == name)) return;
             var specType = Scalar(Property(spec, "type"));
+            // Some catalogs describe integer options with the general JSON number type.
+            if (rule.Type == "integer" && specType == "number") specType = "integer";
             if (specType != null && specType != rule.Type && !(rule.Type == "number" && specType == "integer")) return;
             if (Property(spec, "supported").ValueKind == JsonValueKind.False) return;
             var values = spec.ValueKind == JsonValueKind.Array ? spec : Property(spec, "enum");
@@ -98,11 +98,11 @@ internal static class ImageApiFields
         {
             try
             {
-                if (json.Length <= 8192 && JsonSerializer.Deserialize<ImageApiField>(json) is { } spec &&
+                if (json.Length <= 8192 && JsonSerializer.Deserialize<ImageApiField>(json) is { Name: { Length: > 0 } } spec &&
                     Allowed.TryGetValue(spec.Name, out var rule) && spec.Container is null or "parameters" or "generation_config" &&
                     (spec.Type == rule.Type || spec.Type == "integer" && rule.Type == "number"))
                     if (!ImageApiOptions.IsDenied(advertised, spec.Name) && fields.All(field => field.Name != spec.Name))
-                        fields.Add(spec with { Label = rule.Label });
+                        fields.Add(spec with { Label = rule.Label, Values = spec.Values ?? [], Operations = spec.Operations ?? [] });
             }
             catch (JsonException) { }
         }
@@ -111,26 +111,6 @@ internal static class ImageApiFields
                 advertised.TryGetValue(name, out var values) && fields.All(field => field.Name != name))
                 fields.Add(new(name, rule.Label, rule.Type, values, rule.Min, rule.Max, null, null, null, []));
         return fields.ToArray();
-    }
-
-    internal static void Apply(JsonObject input, IReadOnlyDictionary<string, object?>? settings,
-        IReadOnlyDictionary<string, string[]>? advertised, bool edit)
-    {
-        if (settings?.GetValueOrDefault(Setting) is not IReadOnlyDictionary<string, string> selected) return;
-        bool upscale = settings.GetValueOrDefault("upscale_factor") is string;
-        foreach (var field in Read(advertised))
-        {
-            if (!field.Applies(edit, upscale) || !selected.TryGetValue(field.Name, out var text) ||
-                field.Value(text) is not { } value) continue;
-            var target = input;
-            if (field.Container != null)
-            {
-                if (input[field.Container] == null) input[field.Container] = new JsonObject();
-                if (input[field.Container] is not JsonObject nested) continue;
-                target = nested;
-            }
-            target.TryAdd(field.Name, value);
-        }
     }
 
     private static JsonElement Property(JsonElement node, string name) =>

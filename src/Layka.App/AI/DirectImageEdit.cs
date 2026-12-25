@@ -112,7 +112,8 @@ internal sealed class DirectImageEdit : IDisposable
         var selectedSize = request.Settings.Values.GetValueOrDefault(ImageApiOptions.ResolutionSetting) as string;
         var selectedAspect = fill ? request.Settings.Values.GetValueOrDefault(ImageApiOptions.AspectSetting) as string : null;
         var requestedAspect = gemini ? NanoBanana.Ratio(source.Width, source.Height)
-            : apiOptions?.Aspect(source.Width, source.Height, selectedAspect);
+            : apiOptions?.Aspect(source.Width, source.Height, selectedAspect) ??
+              (apiOptions != null ? generator!.Api.LayoutFor(generator.Model)?.Aspect(source.Width, source.Height) : null);
         SKSizeI? declaredSize = null;
         if (nativeFrame)
         {

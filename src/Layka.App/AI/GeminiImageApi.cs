@@ -25,6 +25,10 @@ internal static class GeminiImageProfile
     internal static readonly string[] UpscaleSizes = ["2K", "4K", "8K"];
     internal static readonly string[] MaskSizes = ["1K", "2K"];
 
+    internal static string[] ContentSizes(DirectImageContract contract, AiTaskKind task, bool masked) =>
+        masked || task == AiTaskKind.GenerateSvg ? MaskSizes : task == AiTaskKind.Upscale ? UpscaleSizes :
+        contract.Supports8K ? ["1K", "2K", "4K", "8K"] : ["1K", "2K", "4K"];
+
     internal static IReadOnlyList<string> AvailableUpscaleSizes(int width, int height) =>
         Math.Max(width, height) >= 4096 || ((width + 31L) / 32) * ((height + 31L) / 32) > 2048
             ? UpscaleSizes : UpscaleSizes[..2];
@@ -87,11 +91,10 @@ internal static class GeminiImageApi
         var output = new JsonObject
         {
             ["type"] = "image",
-            // svg_layering returns SVG markup. Asking for a PNG here makes providers
-            // rasterize the result instead of returning the editable source.
-            ["mime_type"] = svg ? "image/svg+xml" : "image/png",
             ["image_size"] = NanoBanana.Resolution(resolution, NanoBanana.Model3, width, height, available)
         };
+        // SVG layering returns both the editable source and a preview.
+        if (!svg) output["mime_type"] = "image/png";
         var config = new JsonObject();
         if (upscale) config["image_config"] = new JsonObject { ["task"] = "upscale" };
         else
@@ -134,14 +137,19 @@ internal static class GeminiImageApi
         var svg = task == AiTaskKind.GenerateSvg;
         if (masked && (!contract.Mask || files!.Images.Count == 0 || svg))
             throw new InvalidOperationException("The selected Gemini transport cannot combine these inputs with a native mask.");
-        var parts = new JsonArray(new JsonObject { ["text"] = prompt });
+        var upscale = task == AiTaskKind.Upscale;
+        if (upscale && (!contract.Upscale || files is not { Images.Count: > 0 } || masked))
+            throw new AiOperationUnavailableException("Upscaling requires a supported source image.");
+        var parts = new JsonArray();
+        if (!upscale) parts.Add(new JsonObject { ["text"] = prompt });
         if (files is { Images.Count: > 0 })
         {
             parts.Add(Part(files.Images[0], masked ? "BASE_IMAGE" : null));
             if (masked) parts.Add(Part(files.Mask!, "MASK"));
             foreach (var image in files.Images.Skip(1)) parts.Add(Part(image, null));
         }
-        var sizes = masked || svg ? GeminiImageProfile.MaskSizes : new[] { "1K", "2K", "4K" };
+        var sizes = upscale ? GeminiImageProfile.AvailableUpscaleSizes(width, height)
+            : GeminiImageProfile.ContentSizes(contract, task, masked);
         DirectImageRequestOptions.ValidateTier(settings, sizes);
         var selected = DirectImageRequestOptions.RequestedTier(settings);
         if (model.StartsWith("gemini-2.5-flash-image", StringComparison.Ordinal) && selected != null)
@@ -150,8 +158,10 @@ internal static class GeminiImageApi
         // Legacy Flash Image only accepts aspect ratio. Its output size is fixed.
         if (!model.StartsWith("gemini-2.5-flash-image", StringComparison.Ordinal))
             config["imageSize"] = NanoBanana.Resolution(selected, NanoBanana.Model3, width, height, sizes);
+        if (upscale) config.Remove("aspectRatio");
         if (svg) config["task"] = "SVG_LAYERING";
-        if (!GeminiImageProfile.IsLayered(task) && DirectImageRequestOptions.IsExplicit(settings, GeminiImageProfile.BackgroundSetting))
+        if (upscale) config["task"] = "UPSCALE";
+        if (!upscale && !GeminiImageProfile.IsLayered(task) && DirectImageRequestOptions.IsExplicit(settings, GeminiImageProfile.BackgroundSetting))
         {
             var background = (string)settings![GeminiImageProfile.BackgroundSetting]!;
             if (!contract.Transparent || !GeminiImageProfile.Backgrounds.Contains(background))
@@ -205,7 +215,7 @@ internal static class GeminiImageApi
                 config.Remove("imageSize");
             }
             if (DirectImageProtocols.Denied(advertised, "aspect_ratio")) config.Remove("aspectRatio");
-            else if (files?.Mask == null && settings?.GetValueOrDefault(ImageApiOptions.AspectSetting) is string chosen &&
+            else if (task is not (AiTaskKind.Upscale or AiTaskKind.GenerateSvg) && files?.Mask == null && settings?.GetValueOrDefault(ImageApiOptions.AspectSetting) is string chosen &&
                 NanoBanana.SupportsAspect(chosen) &&
                 (advertised?.GetValueOrDefault("aspect_ratio") is not { Length: > 0 } choices || choices.Contains(chosen)))
                 config["aspectRatio"] = chosen;
@@ -232,7 +242,7 @@ internal static class GeminiImageApi
         {
             Content = new MeasuredHttpContent(body, progress, "Waiting for Gemini…", singleUpload: true)
         };
-        request.Headers.Add("x-goog-api-key", DirectImageHttp.RequireKey(key));
+        DirectImageHttp.Authorize(request, key, gemini: true);
         if (native && betterToken) request.Headers.Add("X-BetterToken-Max-Images", task == AiTaskKind.DecomposeImage ? "6" : "1");
         if (!native) request.Headers.Add("Api-Revision", "2026-05-20");
         using var deadline = DirectImageHttp.StartDeadline(token, requestTimeout);

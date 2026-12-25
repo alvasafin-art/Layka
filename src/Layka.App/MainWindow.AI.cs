@@ -83,8 +83,18 @@ public sealed partial class MainWindow
         if (task == AiTaskKind.ObjectSelection) return current;
         // An explicit saved or drafted choice wins only while it is still offered. Keeping `current`
         // as the fallback when the picker is empty preserves reconnect and provider diagnostics.
-        return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, HasExplicitPanelChoice(task)) ?? current;
+        var choice = ImageOperationModels.PreferredChoice(task, PanelModels(task), current, HasExplicitPanelChoice(task));
+        if (choice != null) return choice;
+        // The picker cache may predate a settings change. Recheck a saved route
+        // against its own registration, independent of the currently rendered list.
+        return current?.Direct is { Route: ImageGenerationRoute.DirectApi } direct
+            ? current with { Available = RegisteredApiModel(current, direct) && direct.Availability(task) == null }
+            : current;
     }
+
+    private bool RegisteredApiModel(ImageModelChoice choice, DirectImageGenerator direct) =>
+        settings.ExternalModelsEnabled && !ImageOperationModels.IsHidden(aiTasks, settings, choice) &&
+        (direct.Connection is null or { Legacy: true } || ImageOperationModels.ApiCatalog(settings, direct).ContainsKey(direct.Model));
 
     private ImageModelChoice? ConfiguredPanelChoice(AiTaskKind task)
     {
@@ -224,15 +234,18 @@ public sealed partial class MainWindow
         if (!AiGenerationControls.IsOperationEnabled(task)) return new(task, false, "Unavailable");
         if (task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && PanelRoute(task) == ImageGenerationRoute.BuiltIn)
             return new(task, target != null && !localSelectionBusy, target == null ? "Open a document first." : null);
-        if (DirectImageFor(task) is { } direct)
+        if (PanelChoice(task) is { Direct: { } direct } choice)
         {
-            if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
+            if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.GenerateSvg or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
                 && ImageOperationModels.GenerationOnly(settings, direct)?.Contains(direct.Model) == true)
                 return new(task, false, "This API model generates images only. Choose an image editing model.");
             var references = ReferencesFor(target)?.Count ?? 0;
             var options = AiOptions(task, PanelEngine(task));
             var reason = direct.Availability(task, references, task == AiTaskKind.GenerativeExpand
                 ? options.ExpansionMode == AiExpansionMode.MaskedRegion : null);
+            if (reason == null && direct.Route == ImageGenerationRoute.DirectApi &&
+                !RegisteredApiModel(choice, direct))
+                reason = "Choose the image model in AI Settings → Image generation.";
             if (reason == null && direct.MaskResolutionUnavailable(task, options.ExpansionMode, options.ApiResolution, options.ApiQuality, references))
                 reason = MaskSizeWarning;
             return reason == null ? AiTaskAvailability.Resolve(target, direct.PromptProfile(), task, CropExpands)
@@ -689,15 +702,8 @@ public sealed partial class MainWindow
     {
         if (!NeedsNanoBananaLaunchCheck(task, choice)) return false;
         if (ImageOperationModels.IsHidden(aiTasks, settings, choice!)) return false;
-        if (choice!.Direct is { } direct)
-        {
-            // A Direct API route can arm the launch-time provider check only with an enabled
-            // connection that actually holds a key.
-            if (direct.Route != ImageGenerationRoute.DirectApi || direct.ConnectionDisabled) return false;
-            try { return !string.IsNullOrWhiteSpace(direct.ConnectionKey(direct.Api.CredentialEndpoint)); }
-            catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            { return false; }
-        }
+        // Direct choices already passed the operation contract. Do not resurrect a rejected model.
+        if (choice!.Direct != null) return false;
         // A connected ComfyUI with credits genuinely offers the paid Nano Banana utility. A saved
         // or drafted ComfyUI choice may also stay visible while it reconnects (an automatic default
         // may not), as long as external models and the ComfyUI address are configured.

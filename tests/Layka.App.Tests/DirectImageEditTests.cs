@@ -45,7 +45,8 @@ public sealed partial class DirectImageEditTests
 
         var compatible = DirectImageApi.Parse("https://api.selectel.ru/aig");
         Assert.Equal("https://api.selectel.ru/aig/v1/images/edits", compatible.Endpoint(edit: true).AbsoluteUri);
-        Assert.True(compatible.UsesNativeMask);
+        Assert.True(DirectImageProtocols.Resolve(compatible, "gpt-image-1", AiTaskKind.GenerativeFill, null, masked: true)?.Mask);
+        Assert.False(DirectImageProtocols.Resolve(compatible, "unlisted", AiTaskKind.GenerativeFill, null, masked: true)?.Mask);
     }
 
 
@@ -81,7 +82,7 @@ public sealed partial class DirectImageEditTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-        var api = DirectImageApi.Parse(origin + "/api/v1/media");
+        var api = DirectImageApi.Parse(origin + "/api/v1/media", ImageApiProvider.Polza);
         using var swatch = new SKBitmap(8, 8);
         swatch.Erase(SKColors.OrangeRed);
         var png = DirectImageEdit.EncodePng(swatch);

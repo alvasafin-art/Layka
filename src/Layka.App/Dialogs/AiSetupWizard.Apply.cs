@@ -121,6 +121,7 @@ internal sealed partial class AiSetupWizard
         if (imageConnection != null)
         {
             endpoint = imageConnection.Address;
+            protocolPreference = imageConnection.Protocol;
             apiName = imageConnection.Name;
             var generator = DirectImageGenerator.From(settings).OnConnection(imageConnection);
             var generation = ImageOperationModels.GenerationOnly(settings, generator);
@@ -237,14 +238,15 @@ internal sealed partial class AiSetupWizard
         existing.CanReuse(endpoint.Trim(), providerOverride ?? existing.Provider);
     private readonly string newConnectionId = Guid.NewGuid().ToString("N");
     private ImageApiProvider? providerOverride;
+    private ImageApiProtocol protocolPreference;
     private DirectImageApi ImageApi() => DirectImageApi.Parse(endpoint.Trim(),
-        providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic));
+        providerOverride ?? (ReusingApi ? imageConnection!.Provider : ImageApiProvider.Automatic), protocolPreference);
     private ImageApiConnection ApiConnection()
     {
         var name = string.IsNullOrWhiteSpace(apiName) ? ImageApi().CredentialEndpoint.IdnHost : apiName.Trim();
         return ReusingApi
-            ? imageConnection!.WithEndpoint(endpoint.Trim(), providerOverride ?? imageConnection.Provider) with { Name = name }
-            : new(newConnectionId, name, endpoint.Trim(), providerOverride ?? ImageApiProvider.Automatic);
+            ? imageConnection!.WithEndpoint(endpoint.Trim(), providerOverride ?? imageConnection.Provider) with { Name = name, Protocol = protocolPreference }
+            : new(newConnectionId, name, endpoint.Trim(), providerOverride ?? ImageApiProvider.Automatic) { Protocol = protocolPreference };
     }
 
     private Dictionary<string, string?> ValidateApi()
@@ -262,11 +264,15 @@ internal sealed partial class AiSetupWizard
         }
         var connection = ApiConnection();
         var endpoint = connection.Api.CredentialEndpoint;
-        if (apiKey.Trim() is { Length: > 0 } imageKey)
+        if (!entries.Any(entry => ImageModelCapabilities.Available(connection.Api, entry.Id,
+                discoveredImages.GetValueOrDefault(entry.Id)?.Parameters, entry.Roles) != ImageModelRoles.None))
+            throw new FormatException(T("Выберите модель хотя бы с одной доступной операцией.",
+                "Choose a model with at least one available operation."));
+        if (DirectImageHttp.NormalizeKey(apiKey) is { } imageKey)
         {
             changes[connection.KeyTarget(endpoint)] = imageKey;
         }
-        else if (string.IsNullOrWhiteSpace(connection.ReadKey(endpoint)))
+        else if (!connection.Api.HasAccess(connection.ReadKey(endpoint)))
             throw new FormatException(T("Введите ключ API.", "Enter an API key."));
         if (enhancePrompts)
         {
@@ -382,8 +388,8 @@ internal sealed partial class AiSetupWizard
             s.ImageApiConnectionsConfigured = true;
             if (!ReusingApi || providerOverride.HasValue)
             {
-                s.ImageApiProvider = api.Provider;
-                s.ImageModelFamily = ImageModelFamily.Automatic;
+                s.ImageApiProvider = connection.Provider;
+                s.ImageModelFamily = connection.ModelFamily;
             }
             s.ImageGenerationApiUrl = endpoint.Trim();
             s.ImageGenerationApiModel = "";
@@ -433,18 +439,10 @@ internal sealed partial class AiSetupWizard
                 var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
                 var alreadyAssigned = s.ImageOperationApiConnections.TryGetValue(task, out var assigned);
                 if (alreadyAssigned && assigned != connection.Id) continue;
+                var generator = DirectImageGenerator.From(s).OnConnection(connection) with
+                    { Route = ImageGenerationRoute.DirectApi, Task = task };
                 var entry = entries.Where(e => (!alreadyAssigned || e.Id == prior) &&
-                    (GeminiImageProfile.IsLayered(task) || ImageModelCapabilities.Supports(discoveredImages.GetValueOrDefault(e.Id)?.Parameters,
-                        connection.Api.Provider, ImageModelCapabilities.ForTask(task)) != false)).Where(e => task switch
-                    {
-                        AiTaskKind.ObjectSelection => e.RemovesBackground,
-                        AiTaskKind.Upscale => e.Scales,
-                        AiTaskKind.GenerateImage => e.Generates,
-                        _ when GeminiImageProfile.IsLayered(task) => (e.Edits || task == AiTaskKind.GenerateSvg && e.Generates) &&
-                            (DirectImageGenerator.From(s).OnConnection(connection) with
-                                { Route = ImageGenerationRoute.DirectApi, ApiModel = e.Id, Task = task }).Contract(task) != null,
-                        _ => e.Edits
-                    }).OrderByDescending(e => e.Id == prior)
+                    (generator with { ApiModel = e.Id }).Contract(task) != null).OrderByDescending(e => e.Id == prior)
                     .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();
                 if (entry == null)
                 {

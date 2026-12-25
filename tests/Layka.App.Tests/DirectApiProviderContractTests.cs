@@ -24,8 +24,6 @@ public sealed class DirectApiProviderContractTests
     [InlineData("SiliconFlow", "black-forest-labs/FLUX.1-schnell", "https://api.siliconflow.cn/v1/images/generations")]
     [InlineData("Selectel AI Router", "fixture/image-model", "https://api.selectel.ru/aig/v1/images/generations")]
     [InlineData("Polza AI", "openai/gpt-image-2", "https://polza.ai/api/v2/images/generations")]
-    [InlineData("ProxyAPI", "qwen/qwen-image-3", "https://api.proxyapi.ru/v1/images/generations")]
-    [InlineData("VseGPT", "dall-e-3", "https://api.vsegpt.ru/v1/images/generations")]
     public async Task Named_presets_send_the_image_contract_and_decode_a_fixture(string service, string model, string endpoint)
     {
         var preset = Assert.Single(ImageApiProviders.Services, item => item.Name == service);
@@ -79,6 +77,29 @@ public sealed class DirectApiProviderContractTests
         Assert.Equal(HttpMethod.Post, Assert.Single(requests));
     }
 
+    [Theory]
+    [InlineData("https://api.proxyapi.ru/v1", "qwen/qwen-image-3")]
+    [InlineData("https://api.vsegpt.ru/v1", "dall-e-3")]
+    public async Task Saved_compatible_profiles_continue_sending_images_without_a_preset(string url, string model)
+    {
+        var api = DirectImageApi.Parse(url);
+        var calls = 0;
+        using var client = new HttpClient(new Stub(async (request, token) =>
+        {
+            Assert.Equal(1, ++calls);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal(url + "/images/generations", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("Bearer fixture-only", request.Headers.Authorization!.ToString());
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Assert.Equal(model, body.RootElement.GetProperty("model").GetString());
+            Assert.Equal("A sample", body.RootElement.GetProperty("prompt").GetString());
+            return Json(JsonSerializer.Serialize(new { data = new[] { new { b64_json = Convert.ToBase64String(SamplePng()) } } }));
+        }));
+        using var image = await api.GenerateAsync("fixture-only", model, "A sample", 1024, 1024, null,
+            TestContext.Current.CancellationToken, advertised: ImageApiProviders.Describe(api, model), transport: client);
+        Assert.Equal(SKColors.Blue, image.GetPixel(0, 0));
+    }
+
     [Fact]
     public async Task Large_catalog_keeps_unknown_ids_and_recommends_only_a_small_supported_set()
     {
@@ -97,7 +118,7 @@ public sealed class DirectApiProviderContractTests
         Assert.Equal(302, found.Length);
         Assert.Null(found[0].ProducesImages);
         var engines = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
-        Assert.Equal("custom-image", Assert.Single(ImageApiModelPicker.Recommend(found, api.Provider, engines)).Id);
+        Assert.Equal("custom-image", Assert.Single(ImageApiModelPicker.Recommend(found, api, engines)).Id);
     }
 
     [Fact]

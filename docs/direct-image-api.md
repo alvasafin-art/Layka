@@ -34,7 +34,7 @@
 | --- | --- |
 | Каталог | Layka читает страницы доступного каталога. Подтверждённые графические модели могут попасть в рекомендации. Запись только с ID видна для ручного выбора. Текстовые модели исключаются из выбора. |
 | Возможности | Layka учитывает объявленные протоколы, графические вход и выход, операции, маски и форматы результата. Явный запрет имеет приоритет над рекомендацией и ролью. Успешный ответ каталога подтверждает чтение списка. Право ключа на конкретную платную операцию зависит от аккаунта провайдера. |
-| Настройки модели | Layka показывает поля, применимые к выбранному запросу, и их объявленные значения. Для числовых и перечислимых параметров проверяются тип, диапазон, шаг и допустимые варианты. Применимые настройки привязаны к профилю, модели и операции. |
+| Настройки модели | Layka показывает пользовательские параметры выбранной операции. Ранее сохранённые технические параметры остаются в профиле. Размер выбирается по области документа и ограничениям модели. Для числовых и перечислимых параметров проверяются тип, диапазон, шаг и допустимые варианты. Применимые настройки привязаны к профилю, модели и операции. |
 | Обновление | При сетевом сбое используется сохранённая информация о добавленных моделях. Ранее добавленная модель, которая пропала из успешно загруженного списка, сохраняет запись и получает отметку о недоступности. |
 
 ## Профили сервисов
@@ -55,8 +55,22 @@
 | SiliconFlow | `api.siliconflow.cn/v1`, Bearer, Images → `images[].url` | Графический ID из сервиса. Проверен ответ со ссылкой на том же узле; загрузка с других узлов зависит от правил транспорта. [Images](https://api-docs.siliconflow.cn/docs/api/images-generations-post). |
 | Selectel AI Router | `api.selectel.ru/aig/v1`, Bearer, Images | Selectel документирует путь генерации. Графический ID и доступ зависят от роутера. Заглушка использует синтетический ID и совместимый JSON. [Базовый URL и ключ](https://docs.selectel.ru/ai-router/quickstart/), [путь Images](https://docs.selectel.ru/ai-router/manage/data-masking/). |
 | Polza AI | `polza.ai/api/v1`, Bearer, Images и Media | Явный профиль Polza, точные ID по каталогу. [Генерация Images](https://polza.ai/docs/api-reference/images/generations.md), [каталог](https://polza.ai/collections/image). |
-| ProxyAPI | `api.proxyapi.ru/v1`, Bearer, Images → `data[].b64_json` | Например `qwen/qwen-image-3`. [Единый API](https://proxyapi.ru/docs/api-overview). |
-| VseGPT | `api.vsegpt.ru/v1`, Bearer, Images | ID из каталога, например `dall-e-3`. [Документация API](https://vsegpt.ru/Docs/API/Code). |
+| fal.ai | Очередь, ключ сервиса | [FLUX Schnell](https://fal.ai/models/fal-ai/flux/schnell/api) получает ширину и высоту внутри `image_size`. |
+| Replicate | Predictions | Для [FLUX Schnell](https://replicate.com/black-forest-labs/flux-schnell/api/schema) Layka выбирает ближайшие пропорции. |
+| Stability AI | Multipart | [Core и Ultra](https://platform.stability.ai/docs/api-reference/) получают пропорции кадра. |
+| Black Forest Labs | Асинхронная генерация | [FLUX.2 Pro Preview](https://docs.bfl.ai/flux_2/flux2_text_to_image) получает размеры и до восьми входных изображений. |
+| Ideogram | JSON или multipart с изображениями | [4.5](https://developer.ideogram.ai/api-reference/images/generate/ideogram-4-5) использует готовые размеры, [4.6](https://developer.ideogram.ai/api-reference/images/generate/ideogram-4-6) принимает шаг 32 пикселя. При правке сохраняется кадр исходника. |
+| Fireworks AI | Асинхронная генерация | [FLUX Kontext Pro](https://docs.fireworks.ai/api-reference/generate-or-edit-image-using-flux-kontext) принимает одно исходное изображение. |
+
+Модель, добавленная по ID вручную, не наследует параметры другой модели из примера. Для совместимого Images API Layka читает варианты из схемы входных полей. Если у ширины и высоты заданы одинаковые целочисленные границы и шаг, размер подбирается по этой сетке. Явный запрет сервиса учитывается при отправке.
+
+### Размер и стоимость
+
+Layka подбирает кадр по запрошенному размеру. Увеличение площади может повысить стоимость генерации. Ограничения зависят от выбранной операции и качества.
+
+- Для FLUX Schnell через fal.ai Layka читает размеры кадра и передаёт обе стороны по [схеме ImageSize](https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=fal-ai/flux/schnell). Для [FLUX.2 Pro Preview через BFL](https://docs.bfl.ai/flux_2/flux2_overview) допустимая площадь достигает 4 Мп. Широкий кадр может быть шире 2048 пикселей.
+- Для [Ideogram 4.5](https://developer.ideogram.ai/api-reference/images/generate/ideogram-4-5) применяются готовые размеры 1K и 2K с учётом обязательного шага. Качество `very_low` требует исходного изображения.
+- Для [Ideogram 4.6](https://developer.ideogram.ai/api-reference/images/generate/ideogram-4-6) допустима площадь до 4096 × 4096 и сторона до 8192 пикселей. Только при `very_low` действуют пределы 2048 × 2048 по площади и 4608 по стороне.
 
 ## Ключи и маски
 

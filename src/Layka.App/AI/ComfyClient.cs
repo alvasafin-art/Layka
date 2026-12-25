@@ -70,7 +70,7 @@ public sealed partial class ComfyClient : IComfyConnection
                  (node.Value.TryGetProperty("output", out var outputs) && outputs.ValueKind == JsonValueKind.Array))))
             throw new JsonException(InvalidNodes);
         var capabilities = ParseCapabilities(objects.RootElement) with { Version = info.Version };
-        if (!Address.IsCloud) await ReadModelFolders(capabilities, timeout.Token).ConfigureAwait(false);
+        await ReadModelFolders(capabilities, timeout.Token).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return (info, capabilities);
     }
@@ -92,7 +92,8 @@ public sealed partial class ComfyClient : IComfyConnection
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
         var requested = StockModelFolders.Where(group =>
-            group.Loaders.Any(loader => capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')]))).ToArray();
+            group.Loaders.Any(loader => capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')]) &&
+                (!Address.IsCloud || capabilities.ModelChoices.GetValueOrDefault(loader) is not { Count: > 0 }))).ToArray();
         var results = await Task.WhenAll(requested.Select(group => ReadFolder(group.Folder))).ConfigureAwait(false);
         for (var i = 0; i < requested.Length; i++)
         {
@@ -104,6 +105,7 @@ public sealed partial class ComfyClient : IComfyConnection
             foreach (var loader in loaders)
             {
                 if (!capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')])) continue;
+                if (Address.IsCloud && capabilities.ModelChoices.GetValueOrDefault(loader) is { Count: > 0 }) continue;
                 // A folder response can be partial. Preserve every choice the loader itself accepts.
                 var merged = (capabilities.ModelChoices.GetValueOrDefault(loader) ?? []).ToHashSet(StringComparer.Ordinal);
                 var paths = merged.Select(PathKey).ToHashSet(StringComparer.Ordinal);
@@ -119,10 +121,13 @@ public sealed partial class ComfyClient : IComfyConnection
         {
             try
             {
-                using var response = await GetJson("models/" + folder, deadline.Token).ConfigureAwait(false);
+                var path = Address.IsCloud ? "experiment/models/" : "models/";
+                using var response = await GetJson(path + folder, deadline.Token).ConfigureAwait(false);
                 return response.RootElement.ValueKind == JsonValueKind.Array
-                    ? response.RootElement.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
-                        .Select(item => item.GetString()!).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.Ordinal)
+                    ? response.RootElement.EnumerateArray().Select(item =>
+                            Address.IsCloud && item.ValueKind == JsonValueKind.Object && item.TryGetProperty("name", out var file)
+                                ? file : item)
+                        .Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.Ordinal)
                     : null;
             }
             catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException)

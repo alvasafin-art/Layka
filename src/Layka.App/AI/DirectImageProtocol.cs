@@ -2,11 +2,11 @@ using Layka.AI;
 
 namespace Layka.App.AI;
 
-internal enum DirectImageProtocol { Images, GeminiContent, GeminiInteractions, ImageChat, OpenRouterImages, Polza }
+internal enum DirectImageProtocol { Images, GeminiContent, GeminiInteractions, ImageChat, OpenRouterImages, Polza, Service }
 
 internal sealed record DirectImageContract(DirectImageProtocol Protocol, bool Edit = true, bool Mask = false,
     bool Transparent = false, bool Upscale = false, bool Layers = false, bool Svg = false,
-    bool References = true, string? MaskOutput = null, bool Generate = true)
+    bool References = true, string? MaskOutput = null, bool Generate = true, bool Supports8K = false)
 {
     internal bool IsGemini => Protocol is DirectImageProtocol.GeminiContent or DirectImageProtocol.GeminiInteractions;
 
@@ -27,7 +27,7 @@ internal static class DirectImageProtocols
     internal const string AdvertisedEndpoints = "supported_endpoint_types";
     internal const string Unsupported = "unsupported_image_parameters";
     internal const string MaskOutput = "mask_output";
-    internal static bool IsBetterToken(DirectImageApi api) => api.SharedService?.Name == "BetterToken";
+    internal static bool IsBetterToken(DirectImageApi api) => api.SharedService?.Kind == ImageServiceKind.BetterToken;
     internal static bool IsBetterTokenNano(DirectImageApi api, string model) =>
         IsBetterToken(api) && api.SharedService!.Generate.Contains(model, StringComparer.Ordinal);
 
@@ -56,9 +56,26 @@ internal static class DirectImageProtocols
 
         var acceptsInput = !Denied(advertised, "image_input");
         var references = !Denied(advertised, "input_references") && !Denied(advertised, "image[]");
+        // A mask delivered as an image consumes a slot in addition to the source.
+        bool CanFitMask(DirectImageContract candidate) => !masked || candidate.Mask ||
+            advertised?.GetValueOrDefault("reference_limit") is not [var limit] ||
+            !int.TryParse(limit, out var maximum) || maximum >= 2;
+        if (api.Adapter is { } adapter)
+        {
+            var contract = new DirectImageContract(DirectImageProtocol.Service,
+                Edit: acceptsInput && api.Service!.Edit?.Contains(model) == true, References: references,
+                Transparent: api.LayoutFor(model)?.Backgrounds != null && !Denied(advertised, "background") &&
+                    advertised?.GetValueOrDefault("background")?.Contains("transparent") != false);
+            return (!transparent || contract.Transparent) && api.RequiredProtocol == null && adapter.ValidModel(model) &&
+                CanFitMask(contract) && contract.Supports(task, hasInputs, masked) ? contract : null;
+        }
         var betterNano = IsBetterTokenNano(api, model);
         var betterNb3 = betterNano && model == api.SharedService?.NanoBanana3Id;
         var googleNb3 = GeminiImageProfile.IsNanoBanana3Model(model);
+        var nativeGoogle = googleNb3 && api.Host == GeminiImageProfile.Host;
+        var nativeContent = betterNb3 || nativeGoogle;
+        var svgOutput = Offered(advertised, "output_format") && advertised!["output_format"].Contains("svg");
+        if (svgOutput && advertised!["output_format"] is ["svg"] && task != AiTaskKind.GenerateSvg) return null;
         var candidates = new List<DirectImageContract>();
         var declared = advertised?.GetValueOrDefault(AdvertisedEndpoints)?.Select(Parse)
             .OfType<DirectImageProtocol>().ToHashSet();
@@ -76,10 +93,11 @@ internal static class DirectImageProtocols
 
         if (Permits(DirectImageProtocol.GeminiContent, betterNano || baseline == DirectImageProtocol.GeminiContent))
             candidates.Add(new(DirectImageProtocol.GeminiContent,
-                Mask: Mask(DirectImageProtocol.GeminiContent, betterNb3),
-                Transparent: Transparency(DirectImageProtocol.GeminiContent, betterNb3),
-                Layers: Feature("layers_protocols", DirectImageProtocol.GeminiContent, betterNb3),
-                Svg: Feature("svg_protocols", DirectImageProtocol.GeminiContent, betterNb3)));
+                Mask: Mask(DirectImageProtocol.GeminiContent, nativeContent),
+                Transparent: Transparency(DirectImageProtocol.GeminiContent, nativeContent),
+                Upscale: nativeGoogle && !Denied(advertised, "upscale_factor"), Supports8K: nativeGoogle,
+                Layers: Feature("layers_protocols", DirectImageProtocol.GeminiContent, nativeContent),
+                Svg: Feature("svg_protocols", DirectImageProtocol.GeminiContent, nativeContent)));
 
         if (Permits(DirectImageProtocol.GeminiInteractions, baseline == DirectImageProtocol.GeminiInteractions))
             candidates.Add(new(DirectImageProtocol.GeminiInteractions,
@@ -112,7 +130,7 @@ internal static class DirectImageProtocols
                 Layers: Feature("layers_protocols", DirectImageProtocol.Images, false),
                 Svg: Feature("svg_protocols", DirectImageProtocol.Images, false) ||
                     !Denied(advertised, "svg_protocols") && !Offered(advertised, "svg_protocols") &&
-                    Offered(advertised, "output_format") && advertised!["output_format"].Contains("svg"),
+                    svgOutput,
                 Upscale: Offered(advertised, "upscale_factor"), MaskOutput: separateMask));
         }
 
@@ -121,10 +139,12 @@ internal static class DirectImageProtocols
                 Edit: advertised == null || Offered(advertised, "input_references") ||
                     advertised.GetValueOrDefault("image_input")?.Contains("true") == true ||
                     advertised.Count == 1 && declared?.Contains(DirectImageProtocol.OpenRouterImages) == true,
-                Transparent: Transparency(DirectImageProtocol.OpenRouterImages, rgba), MaskOutput: separateMask));
+                Transparent: Transparency(DirectImageProtocol.OpenRouterImages, rgba),
+                Svg: Feature("svg_protocols", DirectImageProtocol.OpenRouterImages, svgOutput), MaskOutput: separateMask));
 
         if (Permits(DirectImageProtocol.Polza, baseline == DirectImageProtocol.Polza))
             candidates.Add(new(DirectImageProtocol.Polza,
+                Generate: PolzaMethod("polza-images") || PolzaMethod("polza-media"), Edit: PolzaMethod("polza-media"),
                 Transparent: Transparency(DirectImageProtocol.Polza, rgba),
                 Upscale: !Denied(advertised, "upscale_factor") &&
                     (model == "topaz/image-upscale" || Offered(advertised, "upscale_factor")),
@@ -139,7 +159,7 @@ internal static class DirectImageProtocols
                 References = references && !(candidate.Protocol == DirectImageProtocol.Images && model == "dall-e-2"),
                 MaskOutput = Feature("mask_output_protocols", candidate.Protocol, true) ? candidate.MaskOutput : null
             })
-            .Where(candidate => (!transparent || candidate.Transparent) && candidate.Supports(task, hasInputs, masked))
+            .Where(candidate => CanFitMask(candidate) && (!transparent || candidate.Transparent) && candidate.Supports(task, hasInputs, masked))
             .OrderByDescending(candidate => masked && candidate.Mask)
             .ThenByDescending(candidate => candidate.Protocol == baseline)
             .FirstOrDefault();
@@ -147,11 +167,14 @@ internal static class DirectImageProtocols
         bool AllowsOperation(string field) => !Denied(advertised, field) &&
             (advertised?.GetValueOrDefault(field) is not { } values ||
                 values.Select(Normalize).Select(OperationAlias).Any(value => value == Operation(task) ||
-                    task == AiTaskKind.GenerateSvg && (value is "svg" or "generate-svg" || value == "generate" && !hasInputs) ||
+                    task == AiTaskKind.GenerateSvg && (value is "svg" or "generate-svg" || value == "generate" &&
+                        (field == ImageApiCatalog.ConfiguredRoles || !hasInputs)) ||
                     task == AiTaskKind.DecomposeImage && value is "layers" or "decompose-image"));
         bool Permits(DirectImageProtocol protocol, bool fallback) =>
             (api.RequiredProtocol is not { } required || required == protocol) &&
             !Denied(advertised, AdvertisedEndpoints) && (declared == null ? fallback : declared.Contains(protocol));
+        bool PolzaMethod(string method) => advertised?.GetValueOrDefault(AdvertisedEndpoints) is not { } endpoints ||
+            endpoints.Any(endpoint => endpoint == method || endpoint == "polza" || Parse(endpoint) == DirectImageProtocol.Images);
         bool ImagesMethod(string operation) => advertised?.GetValueOrDefault(AdvertisedEndpoints) is not { } endpoints ||
             endpoints.Select(Normalize).Any(endpoint => Parse(endpoint) == DirectImageProtocol.Images &&
                 (!endpoint.Contains('/') || endpoint.EndsWith("/" + operation, StringComparison.Ordinal)));
@@ -180,11 +203,13 @@ internal static class DirectImageProtocols
     internal static DirectImageProtocol? Parse(string name) => Normalize(name) switch
     {
         "gemini" or "gemini-native" or "gemini-generate-content" or "google-gemini" or "gemini-generatecontent" or "generatecontent" => DirectImageProtocol.GeminiContent,
-        "interactions" or "gemini-interactions" => DirectImageProtocol.GeminiInteractions,
-        "openai-images" or "openai-image" or "image-generation" or "image" or "images" or "images/generations" or "images/edits" or "/v1/images/generations" or "/v1/images/edits" => DirectImageProtocol.Images,
-        "openai-chat" or "openai-chat-completions" or "chat-completions" or "image-chat" => DirectImageProtocol.ImageChat,
+        "interactions" or "gemini-interactions" or "/interactions" or "/v1beta/interactions" or "/v1/interactions" => DirectImageProtocol.GeminiInteractions,
+        "openai-images" or "openai-image" or "image-generation" or "image" or "images" or "images/generations" or "images/edits" or
+            "/images/generations" or "/images/edits" or "/v1/images/generations" or "/v1/images/edits" => DirectImageProtocol.Images,
+        "openai-chat" or "openai-chat-completions" or "chat-completions" or "image-chat" or
+            "chat/completions" or "/chat/completions" or "/v1/chat/completions" => DirectImageProtocol.ImageChat,
         "openrouter-images" => DirectImageProtocol.OpenRouterImages,
-        "polza" or "polza-media" => DirectImageProtocol.Polza,
+        "polza" or "polza-media" or "polza-images" => DirectImageProtocol.Polza,
         _ => null
     };
 }
