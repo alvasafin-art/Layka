@@ -89,7 +89,7 @@ public sealed partial class CanvasView
     }
 
     private bool brushOutsideArtboard;
-    private sealed record ArtboardOverlay(Action<SKCanvas> Backdrop, Action<SKCanvas> Labels, Action Release);
+    internal sealed record ArtboardOverlay(Action<SKCanvas> Backdrop, Action<SKCanvas> Labels, Action Release);
 
     internal void ArmArtboardDrawing()
     {
@@ -155,6 +155,7 @@ public sealed partial class CanvasView
     private void OnArtboardsChanged(SKPointI offset)
     {
         artboardDrawing = false;
+        activePromptRegion = null;
         ParkArtboardFrame();
         ClearArtboardCopy();
         ClearArtboardMove();
@@ -215,7 +216,7 @@ public sealed partial class CanvasView
             world.X < board.Bounds.Right && world.Y < board.Bounds.Bottom;
     }
 
-    private ArtboardOverlay CaptureArtboards(SKMatrix view, Size size)
+    internal ArtboardOverlay CaptureArtboards(SKMatrix view, Size size)
     {
         var active = session?.ActiveArtboard;
         var preview = CaptureArtboardPreview(drag == Drag.ArtboardMove ? PageView(DisplayOrigin) : view, size);

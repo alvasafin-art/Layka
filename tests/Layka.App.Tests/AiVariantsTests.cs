@@ -12,6 +12,33 @@ namespace Layka.App.Tests;
 public class AiVariantsTests
 {
     [Fact]
+    public async Task Artboard_generation_cannot_leak_to_another_page_and_duplicates_keep_independent_variants()
+    {
+        var session = EditorSession.NewCanvas(48, 32, SKColors.White);
+        session.ConvertToArtboards("First");
+        var first = session.ActiveArtboard!.Id;
+        session.AddArtboard("Second", SKRectI.Create(90, 0, 48, 32));
+        var second = session.ActiveArtboard!.Id;
+        session.SelectArtboard(first);
+        var history = session.History.CurrentId;
+        var request = new AiTaskRequest { Task = AiTaskKind.GenerateImage, CollectVariants = true };
+        var fake = new Connection { DuringExecute = () => session.SelectArtboard(second) };
+        await Assert.ThrowsAsync<AiArtboardChangedException>(() => Service(fake).RunAsync(
+            new EditorCommandService(session), request, TestContext.Current.CancellationToken));
+        Assert.Empty(session.Document.Layers);
+        Assert.Equal(history, session.History.CurrentId);
+        session.SelectArtboard(first);
+        await Service(new Connection()).RunAsync(new EditorCommandService(session), request, TestContext.Current.CancellationToken);
+        var generated = Assert.Single(session.AiVariantGroup!.AiVariants());
+        var budget = session.RemainingRasterBudget;
+        session.DuplicateArtboard("Copy", 190, 0);
+        var copy = Assert.Single(session.AiVariantGroup!.AiVariants());
+        Assert.NotEqual(generated.Id, copy.Id);
+        Assert.Equal(budget, session.RemainingRasterBudget);
+        Assert.Empty(session.Artboards.Single(board => board.Id == second).Contents.Layers);
+    }
+
+    [Fact]
     public async Task Factory_Klein_generation_preserves_steps_but_normalizes_sampler_on_the_wire()
     {
         var catalog = Service(new Connection()).Engines;

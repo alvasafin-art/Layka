@@ -33,6 +33,39 @@ internal sealed record PsdArtboard(SKRectI Bounds, SKColor? Background)
 public sealed partial class PsdImport
 {
     private Document? artboardProject;
+    private SKPointI artboardOrigin;
+
+    // Placing a PSD in an existing document needs ordinary editable groups. The raw
+    // Photoshop folders omit the artboard background and do not clip their children.
+    internal Document PlacementDocument(out SKRect frame)
+    {
+        frame = SKRect.Empty;
+        if (artboardProject == null) return ToLayerDocument();
+        var result = NewSurface(Width, Height);
+        frame = result.Bounds;
+        foreach (var board in artboardProject.Surfaces)
+        {
+            var x = board.X + artboardOrigin.X;
+            var y = board.Y + artboardOrigin.Y;
+            var layers = board.Contents.Layers.Select(layer => layer.Clone()).ToList();
+            foreach (var layer in Document.Flatten(layers)) layer.TranslateContent(x, y);
+            if (board.IsPasteboard)
+            {
+                result.Layers.AddRange(layers);
+                continue;
+            }
+            var group = Layer.Group(board.Name);
+            group.Blend = BlendMode.Normal;
+            group.Children.AddRange(layers);
+            // A constant plane with transparent outside coverage avoids a page-sized allocation.
+            group.Mask = Pixels.NewMask(1, 1, 255);
+            group.MaskDefault = 0;
+            group.MaskTransform = LayerTransform.Identity(1, 1) with
+                { X = x, Y = y, Width = board.Contents.Width, Height = board.Contents.Height };
+            result.Layers.Add(group);
+        }
+        return result;
+    }
 
     private void BuildArtboards(PsdFile file, Dictionary<Layer, PsdArtboard> artboards, List<PsdConversion> conversions)
     {
@@ -101,6 +134,7 @@ public sealed partial class PsdImport
         }
         AddOutside();
         project.ActiveArtboardId = project.Artboards[^1].Id;
+        artboardOrigin = new(offsetX, offsetY);
         artboardProject = project;
     }
 

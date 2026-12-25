@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Layka.AI;
 using Layka.Model;
 using Layka.Rendering;
 using SkiaSharp;
@@ -93,7 +94,11 @@ public sealed partial class EditorSession
         }
     }
 
-    private (bool Includes, long Units) ProjectRasterUsage(SKBitmap? shared = null, string? replacingChannel = null)
+    /// <summary>Space left across all pages, in four-byte pixel units shared with importers.</summary>
+    public long RemainingRasterBudget => Math.Max(0, DocumentLimits.DocumentPixelBudget - ProjectRasterUsage().Units);
+
+    private (bool Includes, long Units) ProjectRasterUsage(SKBitmap? shared = null, string? replacingChannel = null,
+        IEnumerable<SKBitmap>? incoming = null)
     {
         if (inactiveRasters == null && project?.Surfaces.Count > 1)
         {
@@ -106,6 +111,7 @@ public sealed partial class EditorSession
         }
         var active = new RasterInventory();
         document.CollectBitmaps(active.Bitmaps, active.Sources, includeSelection: false, replacingChannel: replacingChannel);
+        if (incoming != null) active.Bitmaps.UnionWith(incoming);
         active.Measure(inactiveRasters);
         return (shared != null && (active.Bitmaps.Contains(shared) || inactiveRasters?.Bitmaps.Contains(shared) == true), active.Units);
     }
@@ -289,6 +295,7 @@ public sealed partial class EditorSession
                 .ToDictionary(pair => pair.Item1, pair => pair.Item2);
             foreach (var layer in layers)
             {
+                SceneSource.RemapSource(layer, ids);
                 if (layer.ShadowOwner is { } owner && ids.TryGetValue(owner, out var clonedOwner))
                     layer.ShadowOwner = clonedOwner;
                 if (layer.SmartMockup is { } mockup && ids.TryGetValue(mockup.Receiver, out var clonedMockupReceiver))
@@ -459,6 +466,7 @@ public sealed partial class EditorSession
 
     private void ResetArtboardTargets()
     {
+        RevealedPromptRegion = null;
         composite = null;
         cloneSource = cloneOffset = lastStrokeEnd = null;
         editingMask = editingSmartFilterMask = false;

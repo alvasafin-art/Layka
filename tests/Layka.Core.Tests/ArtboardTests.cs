@@ -10,6 +10,26 @@ namespace Layka.Core.Tests;
 public class ArtboardTests
 {
     [Fact]
+    public void Creating_an_artboard_from_a_layer_preserves_its_outer_stroke_without_empty_source_padding()
+    {
+        var session = EditorSession.NewCanvas(120, 100);
+        session.ConvertToArtboards("First", -150, 50);
+        var pixels = Pixels.NewColor(120, 100);
+        pixels.Erase(SKColors.Coral, SKRectI.Create(40, 30, 20, 20));
+        var layer = session.AddImageLayer("Badge", pixels);
+        layer.Effects = new LayerEffects { Stroke = new StrokeEffect { Size = 4, Color = 0xff0000ff } };
+        session.MakeArtboardFromSelection("Badge");
+        var board = session.ActiveArtboard!;
+        Assert.Equal(SKRectI.Create(-114, 76, 28, 28), board.Bounds);
+        Assert.Equal(SKColors.Blue, session.Composite().GetPixel(2, 14));
+        Assert.Equal(SKColors.Coral, session.Composite().GetPixel(14, 14));
+        Assert.Same(pixels, session.Document.Find(layer.Id)!.Pixels);
+        session.Undo();
+        Assert.Single(session.Artboards);
+        Assert.Equal(SKColors.Blue, session.Composite().GetPixel(38, 40));
+    }
+
+    [Fact]
     public void Focusing_an_artboard_header_publishes_the_final_selection_once()
     {
         var editor = EditorSession.NewCanvas(80, 48, SKColors.Coral);

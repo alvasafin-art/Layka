@@ -255,16 +255,18 @@ public sealed partial record LayerEffects
     };
 
     /// <summary>How far the visible effects reach beyond the layer's pixels, in layer pixels.</summary>
-    public int Margin()
+    public int Margin() => Margin(renderPadding: 2);
+
+    internal int Margin(int renderPadding)
     {
-        if (Stack != null) return Stack.Items.Max(item => item.Margin());
+        if (Stack != null) return Stack.Items.Max(item => item.Margin(renderPadding));
         var visible = Visible();
         double margin = 0;
         if (visible.Stroke is { Inside: false } stroke && stroke.Opacity > 0) margin = Math.Max(margin, stroke.Size);
         if (visible.Shadow is { } shadow && shadow.Opacity > 0) margin = Math.Max(margin, shadow.Distance + shadow.Blur * 3);
         // The glow is a Gaussian of half the size; three sigmas out it has faded to nothing.
         if (visible.OuterGlow is { } glow && glow.Opacity > 0) margin = Math.Max(margin, glow.Size * 1.5);
-        return visible.IsEmpty ? 0 : (int)Math.Ceiling(margin) + 2;
+        return visible.IsEmpty ? 0 : (int)Math.Ceiling(margin) + renderPadding;
     }
 
     /// <summary>True when drawing the layer needs the effects renderer at all.</summary>

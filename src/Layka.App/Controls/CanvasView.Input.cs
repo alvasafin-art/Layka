@@ -734,9 +734,7 @@ public sealed partial class CanvasView
         if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
         {
             dragModifiers = e.KeyModifiers;
-            if (drag is Drag.ArtboardCopy or Drag.ArtboardMove)
-                UpdateArtboardOffset(currentDocument);
-            if (drag == Drag.ArtboardCopy) UpdateArtboardCopy();
+            if (drag is Drag.ArtboardCopy or Drag.ArtboardMove) UpdateArtboardTranslation();
             InvalidateCanvas();
             e.Handled = true;
             return;
@@ -1720,7 +1718,7 @@ public sealed partial class CanvasView
             if (flag == KeyModifiers.None) return;
             dragModifiers = down ? dragModifiers | flag : dragModifiers & ~flag;
             if (flag == KeyModifiers.Shift && !down) horizontalDrag = null;
-            if (drag is Drag.ArtboardMove or Drag.ArtboardCopy) UpdateArtboardOffset(currentDocument);
+            if (drag is Drag.ArtboardMove or Drag.ArtboardCopy) UpdateArtboardTranslation();
             if (drag == Drag.MoveSelection)
                 selectionOffset = SnappedSelectionOffset(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Control));
             if (drag == Drag.WarpNode && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)

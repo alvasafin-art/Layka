@@ -18,7 +18,7 @@ public sealed partial class CanvasView
         internal CancellationTokenSource? Cancellation;
     }
 
-    private sealed record ArtboardCopyOverlay(SKRect Bounds, string Name, ViewportImage? Image);
+    private sealed record ArtboardCopyOverlay(SKRect Bounds, string Name, ViewportImage? Image, SKColor Outline);
     internal event Action<Guid?>? ArtboardCopySourceChanged;
     private ArtboardCopyGesture? artboardCopy;
     internal bool ArtboardCopyPreviewReady => artboardCopy?.Preview != null;
@@ -46,6 +46,22 @@ public sealed partial class CanvasView
         copy.Visible = true;
         ArtboardCopySourceChanged?.Invoke(copy.Source.Id);
         StartArtboardCopyPreview(copy);
+    }
+
+    private void UpdateArtboardTranslation()
+    {
+        // Alt can arrive after mouse-down. Transfer the existing capture and keep copy mode
+        // through button-up, just as when Alt was held from the start.
+        if (drag == Drag.ArtboardMove && dragModifiers.HasFlag(KeyModifiers.Alt) &&
+            movingArtboardPointer is { } pointer && session?.ActiveArtboard is { IsPasteboard: false } source &&
+            movingArtboard?.Id == source.Id)
+        {
+            movingArtboardPointer = null;
+            movingArtboard = null;
+            BeginArtboardCopy(source, pointer);
+        }
+        UpdateArtboardOffset(currentDocument);
+        if (drag == Drag.ArtboardCopy) UpdateArtboardCopy();
     }
 
     private async void StartArtboardCopyPreview(ArtboardCopyGesture copy)
@@ -124,12 +140,13 @@ public sealed partial class CanvasView
         if (ArtboardCopyBounds(active) is not { } bounds || artboardCopy is not { } copy || active == null) return null;
         var screen = view.MapRect(bounds);
         copy.Preview?.Retain();
-        return new(screen, copy.Name, copy.Preview);
+        // Playback may run on the compositor thread, which cannot read Avalonia brushes.
+        return new(screen, copy.Name, copy.Preview, Palette.Pasteboard.Color.ToSkia());
     }
 
     private static void DrawArtboardCopy(SKCanvas target, ArtboardCopyOverlay copy, SKFont font, SKColor accent)
     {
-        var (bounds, title, image) = copy;
+        var (bounds, title, image, outline) = copy;
         if (image != null)
         {
             DrawCheckerboard(target, bounds);
@@ -139,7 +156,7 @@ public sealed partial class CanvasView
         using var paint = new SKPaint { Color = accent.WithAlpha(image == null ? (byte)112 : (byte)68), IsAntialias = true };
         target.DrawRect(bounds, paint);
         paint.Style = SKPaintStyle.Stroke;
-        paint.Color = Palette.Pasteboard.Color.ToSkia();
+        paint.Color = outline;
         paint.StrokeWidth = 3;
         target.DrawRect(bounds, paint);
         paint.Color = accent;

@@ -7,7 +7,18 @@ namespace Layka.AI;
 /// <summary>Identifies the immutable source and retires only its previous lighting/shadow results.</summary>
 public static class SceneSource
 {
-    public static string Tag(Guid id)=>"scene-source-"+id.ToString("N");
+    private const string SourcePrefix = "scene-source-";
+    public static string Tag(Guid id) => SourcePrefix + id.ToString("N");
+
+    internal static void RemapSource(Layer layer, IReadOnlyDictionary<Guid, Guid> ids)
+    {
+        foreach (var tag in layer.Tags.Where(t => t.StartsWith(SourcePrefix, StringComparison.Ordinal)).ToArray())
+            if (Guid.TryParseExact(tag.AsSpan(SourcePrefix.Length), "N", out var source) && ids.TryGetValue(source, out var copy))
+            {
+                layer.Tags.Remove(tag);
+                layer.Tags.Add(Tag(copy));
+            }
+    }
     public static IEnumerable<string> FrameTags(SKMatrix matrix)
     {
         var values=new[] {matrix.ScaleX,matrix.SkewX,matrix.TransX,matrix.SkewY,matrix.ScaleY,matrix.TransY,matrix.Persp0,matrix.Persp1,matrix.Persp2};
@@ -52,8 +63,8 @@ public static class SceneSource
     public static Layer? Original(Document document,Layer? selected)
     {
         if(selected==null) return null;
-        var tag=selected.Tags.FirstOrDefault(value=>value.StartsWith("scene-source-",StringComparison.Ordinal));
-        if(tag!=null&&Guid.TryParseExact(tag[13..],"N",out var id)&&document.Find(id) is {Pixels:not null} original) return original;
+        var tag=selected.Tags.FirstOrDefault(value=>value.StartsWith(SourcePrefix,StringComparison.Ordinal));
+        if(tag!=null&&Guid.TryParseExact(tag.AsSpan(SourcePrefix.Length),"N",out var id)&&document.Find(id) is {Pixels:not null} original) return original;
         // Compatibility with earlier releases: a result folder was inserted directly above its hidden source.
         if(selected.Tags.Contains("scene-object"))
         {
