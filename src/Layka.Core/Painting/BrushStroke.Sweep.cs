@@ -102,9 +102,13 @@ public sealed unsafe partial class BrushStroke
         }
         var extent = widest * profile!.Extent + 1;
         var area = (bounds.Width + 2 * extent) * (bounds.Height + 2 * extent);
+        // Keep the whole pressure range of a large nib on the worker. A
+        // lighter touch should not change where the next packet runs.
+        var diameter = 2 * (fullRadius * profile.Extent + 1);
+        if (varying && diameter * diameter >= ParallelBrushPixels) return false;
         return bounds.Width <= Math.Max(StrokeCoverage.TileSize, extent) &&
-            bounds.Height <= Math.Max(StrokeCoverage.TileSize, extent) && area <= 1_000_000 &&
-            (!varying || area * samples.Length <= 6_000_000);
+            bounds.Height <= Math.Max(StrokeCoverage.TileSize, extent) &&
+            area * (varying ? samples.Length : 1) <= 1_000_000;
     }
 
     internal SKRectI CalculateCoverage(BrushSample[] samples)
