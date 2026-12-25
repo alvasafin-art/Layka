@@ -1510,7 +1510,7 @@ public sealed partial class MainWindow : StudioWindow
         if (changingRegions && editorInToolbar) RefreshToolbarAi();
         if (tool == Tool.Artboard)
         {
-            if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection)
+            if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection && !session.HasMultipleArtboardsSelected)
                 session.FocusArtboard(board.Id);
             propertiesView.Offset = default;
         }
@@ -1603,7 +1603,7 @@ public sealed partial class MainWindow : StudioWindow
         Tool.RemoveObject => "Paint over the object · release to remove with AI · [ ] changes size",
         Tool.Bucket => "Click to fill connected pixels with the foreground color",
         Tool.Artboard when s.ActiveArtboard == null => "Choose a preset or drag to draw · Drag the title to move the canvas",
-        Tool.Artboard => "Drag outside to draw · Drag inside to move · Alt copies · Shift locks direction or proportions · Ctrl disables snapping",
+        Tool.Artboard => "Drag outside to draw · Drag inside to move · Shift+click selects multiple artboards · Alt copies · Shift locks direction or proportions · Ctrl disables snapping",
         Tool.Crop => "Drag to crop · Shift keeps proportions · Alt symmetric · Enter applies · Escape cancels",
         Tool.Brush or Tool.Eraser => (s.EraserMode ? "Drag to erase" : "Drag to paint · Alt-click picks a color") + " · Shift-click draws a line · [ ] size · { } hardness · 1–0 opacity",
         Tool.SpotHealing => "Drag over blemishes to heal · [ ] size",

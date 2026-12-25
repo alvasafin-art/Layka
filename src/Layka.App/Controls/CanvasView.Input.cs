@@ -425,10 +425,11 @@ public sealed partial class CanvasView
         var placesObject = session.Tool is Tool.Shape or Tool.Text or Tool.VerticalText or Tool.Pen;
         if (session.ActiveArtboard is { } activeBoard &&
             PickArtboard(point.Position, session.Tool == Tool.Move || placesObject, out var title,
-                includeActive: !activeBoard.IsPasteboard && EmptyArtboard(activeBoard)) is { } board)
+                includeActive: !activeBoard.IsPasteboard && (EmptyArtboard(activeBoard) || session.HasMultipleArtboardsSelected)) is { } board)
         {
             // An empty board has no layers to pick with Move. Let its surface act like the title.
-            var movePage = title || !placesObject && EmptyArtboard(board);
+            var movePage = title || !placesObject && (EmptyArtboard(board) ||
+                session.Tool == Tool.Move && session.HasMultipleArtboardsSelected && session.IsArtboardSelected(board.Id));
             if (movePage && alt)
             {
                 BeginArtboardCopy(board, e.Pointer);
@@ -2032,6 +2033,11 @@ public sealed partial class CanvasView
                 }
                 if (drag != Drag.None || polygon.Count > 0) { CancelInteraction(); return true; }
                 if (cropRect != null) { CancelCrop(); return true; }
+                if (session.HasMultipleArtboardsSelected)
+                {
+                    session.FocusArtboard(session.ActiveArtboard!.Id);
+                    return true;
+                }
                 if (session.Tool == Tool.Move && MoveGroupScope is { } scope)
                 {
                     moveGroupScope = session.Document.ParentOf(scope.Id)?.Id;
@@ -2061,7 +2067,9 @@ public sealed partial class CanvasView
             case Key.Left or Key.Right or Key.Up or Key.Down:
                 var step = shift ? 10 : 1;
                 int dx = e.Key == Key.Left ? -step : e.Key == Key.Right ? step : 0, dy = e.Key == Key.Up ? -step : e.Key == Key.Down ? step : 0;
-                if (session.Tool == Tool.Move) session.Nudge(dx, dy);
+                if (session.Tool is Tool.Artboard or Tool.Move && session.HasMultipleArtboardsSelected)
+                    session.MoveSelectedArtboards(dx, dy);
+                else if (session.Tool == Tool.Move) session.Nudge(dx, dy);
                 else if (session.Tool is Tool.Marquee or Tool.Lasso or Tool.Wand && session.Selection != null) session.MoveSelection(dx, dy);
                 else return false;
                 return true;

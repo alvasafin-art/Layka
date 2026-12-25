@@ -13,7 +13,7 @@ public sealed partial class CanvasView
 
     private (Artboard Board, TransformHandle Handle)? HitArtboardEdge(Point point)
     {
-        if (session?.ActiveArtboard is not { } active) return null;
+        if (session?.ActiveArtboard is not { } active || session.HasMultipleArtboardsSelected) return null;
         if (!active.IsPasteboard && Edge(active) is { } activeEdge) return (active, activeEdge);
         var local = ToDocument(point);
         var margin = (float)(7 / UnitsPerPixel);

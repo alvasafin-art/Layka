@@ -323,6 +323,7 @@ public sealed partial class EditorSession
                 foreach (var layer in source.Contents.AllLayers()) layer.PruneAiVariants();
         }
         History.Push(pendingName, pendingBefore, variantVisibility, promptRegionsOnly);
+        if (document.ActiveLayerId != null) additionalArtboards.Clear();
         if (!promptRegionsOnly) DepthSourceRevision++;
         pendingBefore = null;
         canvasPropertyEdit = false;
@@ -457,6 +458,8 @@ public sealed partial class EditorSession
         var regionsChanged = !document.PromptRegions.SequenceEqual(restored.PromptRegions);
         document = restored;
         if (before?.Id != ActiveArtboard?.Id) ResetArtboardTargets();
+        else if (document.ActiveLayerId != null) additionalArtboards.Clear();
+        else additionalArtboards.RemoveWhere(id => !Artboards.Any(board => board.Id == id));
         if (hadArtboards || project != null) NotifyArtboardChange(before);
         channelControls = null;
         if (editingAlphaChannel != null && !document.AlphaChannels.ContainsKey(editingAlphaChannel))

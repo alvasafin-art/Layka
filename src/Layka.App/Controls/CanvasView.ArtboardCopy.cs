@@ -53,8 +53,8 @@ public sealed partial class CanvasView
         // Alt can arrive after mouse-down. Transfer the existing capture and keep copy mode
         // through button-up, just as when Alt was held from the start.
         if (drag == Drag.ArtboardMove && dragModifiers.HasFlag(KeyModifiers.Alt) &&
-            movingArtboardPointer is { } pointer && session?.ActiveArtboard is { IsPasteboard: false } source &&
-            movingArtboard?.Id == source.Id)
+            movingArtboardPointer is { } pointer && movingArtboard is { IsPasteboard: false } source &&
+            session?.ActiveArtboard != null && session.IsArtboardSelected(source.Id))
         {
             movingArtboardPointer = null;
             movingArtboard = null;
@@ -174,11 +174,11 @@ public sealed partial class CanvasView
         target.DrawRect(SKRect.Create(rect.Left - 2, rect.Top - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Right - 2, rect.Top - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Left - 2, rect.Bottom - 2, 4, 4), paint);
+        target.DrawRect(SKRect.Create(rect.Right - 2, rect.Bottom - 2, 4, 4), paint);
         if (!edgeHandles) return;
         target.DrawRect(SKRect.Create(rect.MidX - 2, rect.Top - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.MidX - 2, rect.Bottom - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Left - 2, rect.MidY - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Right - 2, rect.MidY - 2, 4, 4), paint);
-        target.DrawRect(SKRect.Create(rect.Right - 2, rect.Bottom - 2, 4, 4), paint);
     }
 }

@@ -12,7 +12,17 @@ public sealed partial class EditorSession
 
     public IReadOnlyList<Artboard> Artboards => project?.Artboards ?? [];
     // A per-tab view choice. The layer tree, export and saved project always use the full list.
-    public bool HideOtherArtboards { get; set; }
+    public bool HideOtherArtboards
+    {
+        get;
+        set
+        {
+            field = value;
+            if (!value || additionalArtboards.Count == 0) return;
+            additionalArtboards.Clear();
+            LayersChanged?.Invoke();
+        }
+    }
     public IReadOnlyList<Artboard> VisibleArtboards => !HideOtherArtboards ? Artboards :
         ActiveArtboard is { IsPasteboard: false } active ? [active] : [];
     public Artboard? ActiveArtboard { get; private set; }
@@ -154,17 +164,32 @@ public sealed partial class EditorSession
     public bool SelectArtboard(Guid id) => SelectArtboard(id, clearLayerSelection: false);
 
     /// <summary>Targets the artboard itself when its title or header is selected.</summary>
-    public void FocusArtboard(Guid id)
+    public void FocusArtboard(Guid id, bool extend = false)
     {
+        if (extend && !HideOtherArtboards && ActiveArtboard is { IsPasteboard: false } active &&
+            IsArtboardSelected(active.Id) && Artboards.Any(b => b.Id == id))
+        {
+            if (id != active.Id)
+            {
+                if (!additionalArtboards.Add(id)) additionalArtboards.Remove(id);
+                LayersChanged?.Invoke();
+            }
+            else if (HasMultipleArtboardsSelected)
+            {
+                var next = Artboards.First(b => additionalArtboards.Contains(b.Id));
+                SelectArtboard(next.Id, clearLayerSelection: true, companions: additionalArtboards.Where(other => other != next.Id).ToArray());
+            }
+            return;
+        }
         if (ActiveArtboard?.Id == id)
         {
-            ClearLayerSelection();
             if (IsEditingChannel) ResetChannelTarget();
+            ClearLayerSelection();
         }
         else SelectArtboard(id, clearLayerSelection: true);
     }
 
-    private bool SelectArtboard(Guid id, bool clearLayerSelection)
+    private bool SelectArtboard(Guid id, bool clearLayerSelection, Guid[]? companions = null)
     {
         if (project == null || IsInTransaction || id == ActiveArtboard?.Id) return false;
         if (!project.ArtboardItems.Exists(artboard => artboard.Id == id)) return false;
@@ -178,6 +203,7 @@ public sealed partial class EditorSession
         project.ArtboardItems[index] = ActiveArtboard;
         document = ActiveArtboard.Contents;
         ResetArtboardTargets();
+        if (companions != null) additionalArtboards.UnionWith(companions);
         if (clearLayerSelection)
         {
             document.SetActive(null);
@@ -466,6 +492,7 @@ public sealed partial class EditorSession
 
     private void ResetArtboardTargets()
     {
+        additionalArtboards.Clear();
         RevealedPromptRegion = null;
         composite = null;
         cloneSource = cloneOffset = lastStrokeEnd = null;

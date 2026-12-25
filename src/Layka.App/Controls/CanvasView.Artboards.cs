@@ -12,6 +12,7 @@ public sealed partial class CanvasView
     private bool artboardDrawing;
     private Avalonia.Input.IPointer? movingArtboardPointer;
     private Artboard? movingArtboard;
+    private bool? artboardClickExtend;
 
     internal static string OriginalArtboardName(EditorSession editor)
     {
@@ -37,7 +38,15 @@ public sealed partial class CanvasView
 
     private void BeginArtboardMove(Artboard board, Avalonia.Input.IPointer pointer)
     {
-        if (session?.ActiveArtboard != null) session.FocusArtboard(board.Id);
+        artboardClickExtend = null;
+        if (session?.ActiveArtboard != null)
+        {
+            var extend = dragModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift);
+            // Defer removing a member until release. A drag should carry the entire selection.
+            if (session.HasMultipleArtboardsSelected && session.IsArtboardSelected(board.Id))
+                artboardClickExtend = extend;
+            else session.FocusArtboard(board.Id, extend);
+        }
         movingArtboard = board;
         BeginArtboardTranslation(board, duplicate: false);
         // Focus may change both the local document space and the canvas origin.
@@ -53,6 +62,7 @@ public sealed partial class CanvasView
         var pointer = movingArtboardPointer;
         movingArtboardPointer = null;
         movingArtboard = null;
+        artboardClickExtend = null;
         artboardSnaps = null;
         if (drag == Drag.ArtboardMove) drag = Drag.None;
         if (pointer?.Captured == this) pointer.Capture(null);
@@ -72,8 +82,14 @@ public sealed partial class CanvasView
     {
         var board = movingArtboard;
         var position = artboardPosition;
+        var extend = artboardClickExtend;
         ClearArtboardMove();
-        if (!moved || board == null || session == null) return;
+        if (board == null || session == null) return;
+        if (!moved)
+        {
+            if (extend.HasValue) session.FocusArtboard(board.Id, extend.Value);
+            return;
+        }
         try
         {
             if (session.ActiveArtboard == null)
@@ -81,6 +97,8 @@ public sealed partial class CanvasView
                 session.ConvertToArtboards(board.Name, position.X, position.Y);
                 if (session.ActiveArtboard is { } created) session.FocusArtboard(created.Id);
             }
+            else if (session.HasMultipleArtboardsSelected && session.IsArtboardSelected(board.Id))
+                session.MoveSelectedArtboards(position.X - board.X, position.Y - board.Y);
             else if (session.ActiveArtboard.Id == board.Id)
                 session.SetArtboard(board.Name, SKRectI.Create(position.X, position.Y, board.Contents.Width, board.Contents.Height), board.Background);
         }
@@ -224,6 +242,9 @@ public sealed partial class CanvasView
         var accent = Palette.Accent.Color.ToSkia();
         var selectedBoard = session?.ActiveLayer == null && active is { IsPasteboard: false } && artboardCopy is not { Visible: true } ? active.Id : (Guid?)null;
         var copy = CaptureArtboardCopy(view, active);
+        var group = session?.HasMultipleArtboardsSelected == true && active != null && copy == null
+            ? session.SelectedArtboards.ToDictionary(b => b.Id, b => view.MapRect(
+                SKRect.Create(b.X - active.X, b.Y - active.Y, b.Contents.Width, b.Contents.Height))) : null;
         var feedback = CaptureArtboardGuides(active, size);
         ViewportImage? detached = null;
         SKRect outside = default, page = default;
@@ -239,7 +260,7 @@ public sealed partial class CanvasView
         var moved = movingName == null ? SKRect.Empty : view.MapRect(session!.Document.Bounds);
         var draft = drag == Drag.Artboard ? view.MapRect(ArtboardDraft(pressDocument, currentDocument)) : (SKRect?)null;
         SKRect? resizeFrame = null;
-        if (session?.Tool == Tool.Artboard && active is { IsPasteboard: false } && copy == null && offset == default &&
+        if (session?.Tool == Tool.Artboard && active is { IsPasteboard: false } && group == null && copy == null && offset == default &&
             !artboardDrawing && drag != Drag.Artboard)
         {
             var bounds = artboardResize is { } resize ? ArtboardResizeBounds(resize, currentDocument) : active.Bounds;
@@ -264,16 +285,18 @@ public sealed partial class CanvasView
                 foreach (var (id, name, rect) in preview?.Names ?? [])
                 {
                     if (id == selectedBoard && offset != default) continue;
-                    paint.Color = id == selectedBoard ? accent : text;
+                    paint.Color = id == selectedBoard || group?.ContainsKey(id) == true ? accent : text;
                     target.DrawText(name, rect.Left, rect.Top - 5, SKTextAlign.Left, font, paint);
-                    if (id == selectedBoard && resizeFrame == null) DrawArtboardFrame(target, rect, accent);
+                    if (id == selectedBoard && resizeFrame == null && group == null) DrawArtboardFrame(target, rect, accent);
                 }
                 if (movingName != null)
                 {
                     paint.Color = offset == default ? text : accent;
                     target.DrawText(movingName, moved.Left, moved.Top - 5, SKTextAlign.Left, font, paint);
-                    if (offset != default) DrawArtboardFrame(target, moved, accent);
+                    if (offset != default && group == null) DrawArtboardFrame(target, moved, accent);
                 }
+                if (group != null)
+                    foreach (var rect in group.Values) DrawArtboardFrame(target, rect, accent);
                 paint.Color = text;
                 if (draft is { } value)
                 {

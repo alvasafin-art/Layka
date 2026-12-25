@@ -31,6 +31,7 @@ public sealed partial class EditorSession
         if (channels == RgbChannels.None || (channels & ~RgbChannels.All) != 0) throw new ArgumentException("Select at least one RGB channel.");
         FinishInteraction();
         if (editingAlphaChannel == null && !IsEditingMask && EditingRgbChannels == channels && (!changeView || VisibleRgbChannels == channels) && !AlphaChannelOverlay) return;
+        if (channels != RgbChannels.All) additionalArtboards.Clear();
         editingAlphaChannel = null; EditingMask = false; EditingRgbChannels = channels;
         if (changeView) VisibleRgbChannels = channels;
         AlphaChannelOverlay = false; NotifyCanvasChanged(null); ChannelsChanged?.Invoke(); LayersChanged?.Invoke();
@@ -41,6 +42,7 @@ public sealed partial class EditorSession
         if (!document.AlphaChannels.ContainsKey(name)) throw new ArgumentException("This alpha channel does not exist.");
         FinishInteraction();
         if (EditingAlphaChannel?.Equals(name, StringComparison.OrdinalIgnoreCase) == true && AlphaChannelOverlay == overlay) return;
+        additionalArtboards.Clear();
         EditingMask = false; editingAlphaChannel = name; EditingRgbChannels = RgbChannels.All;
         AlphaChannelOverlay = overlay; NotifyCanvasChanged(null); ChannelsChanged?.Invoke(); LayersChanged?.Invoke();
     }
