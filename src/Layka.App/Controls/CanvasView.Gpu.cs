@@ -16,7 +16,7 @@ public sealed partial class CanvasView
     private static readonly SKColorSpace ViewportSrgb = SKColorSpace.CreateSrgb();
     private DispatcherTimer? navigationPreview;
     private bool rescaleDuringNavigation, rescaledViewportVisible, scrolledReducedViewport;
-    internal bool IsNavigating => drag is Drag.Pan or Drag.ZoomScrub || navigationPreview?.IsEnabled == true;
+    internal bool IsNavigating => PanningDuringEdit || drag is Drag.Pan or Drag.ZoomScrub || navigationPreview?.IsEnabled == true;
 
     internal bool? HardwareViewportAvailable => (ViewportGraphics)Volatile.Read(ref viewportGraphics) switch
     {
