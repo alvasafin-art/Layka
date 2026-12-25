@@ -305,14 +305,16 @@ public sealed partial class CanvasView
                     DrawArtboardFrame(target, value, accent);
                 }
                 if (resizeFrame is { } border) DrawArtboardFrame(target, border, accent, edgeHandles: true);
-                if (copy != null) DrawArtboardCopy(target, copy, font, accent);
+                if (copy != null)
+                    foreach (var pageCopy in copy) DrawArtboardCopy(target, pageCopy, font, accent);
                 feedback?.Invoke(target);
             },
             () =>
             {
                 preview?.Release();
                 detached?.Release();
-                copy?.Image?.Release();
+                if (copy != null)
+                    foreach (var pageCopy in copy) pageCopy.Image?.Release();
             });
     }
 

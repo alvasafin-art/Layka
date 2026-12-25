@@ -106,6 +106,46 @@ public class ArtboardSelectionTests
     }
 
     [Fact]
+    public void Duplicate_copies_only_selected_artboards_and_remaps_layers_in_one_step()
+    {
+        var editor = Project();
+        var originals = editor.Artboards.ToArray();
+        editor.FocusArtboard(originals[2].Id, true);
+        var names = editor.SelectedArtboards.ToDictionary(b => b.Id, b => b.Name + " copy");
+        var history = editor.History.CurrentId;
+        editor.DuplicateArtboards(originals[2].Id, 11, 181, names);
+        Assert.Equal(5, editor.Artboards.Count);
+        var copies = editor.SelectedArtboards.ToArray();
+        Assert.Equal(new[] { "A copy", "C copy" }, copies.Select(b => b.Name));
+        Assert.Equal(SKRectI.Create(-180, 70, 40, 20), copies[0].Bounds);
+        Assert.Equal(SKRectI.Create(11, 181, 30, 30), copies[1].Bounds);
+        Assert.Same(editor.ActiveArtboard, copies[1]);
+        Assert.NotEqual(originals[0].Contents.Layers[0].Id, copies[0].Contents.Layers[0].Id);
+        Assert.Same(originals[0].Contents.Layers[0].Pixels, copies[0].Contents.Layers[0].Pixels);
+        Assert.Equal(5, editor.Artboards.Select(b => b.Id).Distinct().Count());
+        editor.Undo();
+        Assert.Equal(history, editor.History.CurrentId);
+        Assert.Equal(originals.Select(b => b.Id), editor.Artboards.Select(b => b.Id));
+        editor.Redo();
+        Assert.Equal(copies.Select(b => b.Id), editor.Artboards.Skip(3).Select(b => b.Id));
+    }
+
+    [Fact]
+    public void Invalid_group_copy_is_rejected_before_any_board_or_history_changes()
+    {
+        var editor = Project();
+        var first = editor.ActiveArtboard!;
+        editor.FocusArtboard(editor.Artboards[2].Id, true);
+        var names = editor.SelectedArtboards.ToDictionary(b => b.Id, b => b.Name);
+        var history = editor.History.CurrentId;
+        Assert.Throws<ArgumentException>(() => editor.DuplicateArtboards(first.Id, Artboard.MaxPosition, 0, names));
+        Assert.Equal(3, editor.Artboards.Count);
+        Assert.Equal(2, editor.SelectedArtboardCount);
+        Assert.Equal(history, editor.History.CurrentId);
+        Assert.False(editor.IsInteracting);
+    }
+
+    [Fact]
     public void Movement_is_atomic_even_when_only_a_neighbour_would_overflow()
     {
         var editor = Project();

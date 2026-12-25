@@ -304,42 +304,72 @@ public sealed partial class EditorSession
         if (ActiveArtboard is { } active) DuplicateArtboard(active.Id, name, x, y);
     }
 
-    public void DuplicateArtboard(Guid sourceId, string name, int x, int y, bool keepLayerSelection = true)
+    public void DuplicateArtboard(Guid sourceId, string name, int x, int y, bool keepLayerSelection = true) =>
+        DuplicateArtboards(sourceId, x, y, new Dictionary<Guid, string> { [sourceId] = name }, keepLayerSelection);
+
+    /// <summary>Translate the sources captured at pointer-down by one delta, with a single undo step.</summary>
+    public void DuplicateArtboards(Guid anchorId, int x, int y, IReadOnlyDictionary<Guid, string> names,
+        bool keepLayerSelection = false)
     {
-        if (ActiveArtboard is not { } before || Artboards.FirstOrDefault(board => board.Id == sourceId) is not { } sourceBoard)
-            return;
-        if (Artboards.Count >= Artboard.MaxCount) throw new InvalidOperationException("The project has too many artboards.");
-        var source = sourceBoard.Contents;
-        ValidateArtboardBounds(SKRectI.Create(x, y, source.Width, source.Height), source.WorkingDepth);
-        Apply("Duplicate Artboard", () =>
+        if (ActiveArtboard is not { } before || !names.ContainsKey(anchorId)) return;
+        var sources = Artboards.Where(b => names.ContainsKey(b.Id)).ToArray();
+        if (sources.Length != names.Count) return;
+        if (Artboards.Count + sources.Length > Artboard.MaxCount)
+            throw new InvalidOperationException("The project has too many artboards.");
+        var anchor = sources.First(b => b.Id == anchorId);
+        var dx = (long)x - anchor.X;
+        var dy = (long)y - anchor.Y;
+        // Check every destination before creating any copies or opening history.
+        var targets = sources.Select(board =>
         {
-            document = source.Clone();
-            document.Layers.Clear();
-            document.Layers.AddRange(source.Layers.Select(layer => layer.Clone(newIds: true)));
-            var layers = document.AllLayers().ToArray();
-            var ids = source.AllLayers().Zip(layers, (original, clone) => (original.Id, clone.Id))
-                .ToDictionary(pair => pair.Item1, pair => pair.Item2);
-            foreach (var layer in layers)
-            {
-                SceneSource.RemapSource(layer, ids);
-                if (layer.ShadowOwner is { } owner && ids.TryGetValue(owner, out var clonedOwner))
-                    layer.ShadowOwner = clonedOwner;
-                if (layer.SmartMockup is { } mockup && ids.TryGetValue(mockup.Receiver, out var clonedMockupReceiver))
-                    layer.SmartMockup = mockup with { Receiver = clonedMockupReceiver };
-                if (layer.GeometryHarmonize is { } lighting && ids.TryGetValue(lighting.Receiver, out var clonedLightingReceiver))
-                    layer.GeometryHarmonize = lighting with { Receiver = clonedLightingReceiver };
-                if (layer.SceneDepth is { Registration.SourceLayer: { } depthSource } depth && ids.TryGetValue(depthSource, out var clonedDepthSource))
-                    layer.SceneDepth = depth with { Registration = depth.Registration with { SourceLayer = clonedDepthSource } };
-            }
-            if (document.SceneCamera is { Settings.SubjectLayer: { } subject } camera && ids.TryGetValue(subject, out var clonedSubject))
-                document.SceneCamera = camera with { Settings = camera.Settings with { SubjectLayer = clonedSubject } };
-            document.SetActive(keepLayerSelection && source.ActiveLayerId is { } selected && ids.TryGetValue(selected, out var active) ? active : null);
-            var background = sourceBoard.BackgroundLayerId is { } originalBackground && ids.TryGetValue(originalBackground, out var copy) ? (Guid?)copy : null;
-            ActiveArtboard = new Artboard(Guid.NewGuid(), ValidateArtboardName(name), x, y, document, background);
-            project!.ArtboardItems.Add(ActiveArtboard);
+            var left = board.X + dx;
+            var top = board.Y + dy;
+            if (left is < -Artboard.MaxPosition or > Artboard.MaxPosition || top is < -Artboard.MaxPosition or > Artboard.MaxPosition)
+                throw new ArgumentException("The artboard position is outside the supported range.");
+            ValidateArtboardBounds(SKRectI.Create((int)left, (int)top, board.Contents.Width, board.Contents.Height), board.Contents.WorkingDepth);
+            return (Board: board, Name: ValidateArtboardName(names[board.Id]), X: (int)left, Y: (int)top);
+        }).ToArray();
+
+        Apply(targets.Length == 1 ? "Duplicate Artboard" : "Duplicate Artboards", () =>
+        {
+            var copies = targets.Select(t => CloneArtboard(t.Board, t.Name, t.X, t.Y,
+                keepLayerSelection && targets.Length == 1)).ToArray();
+            project!.ArtboardItems.AddRange(copies);
+            ActiveArtboard = copies[Array.IndexOf(sources, anchor)];
+            document = ActiveArtboard.Contents;
             ResetArtboardTargets();
+            foreach (var copy in copies)
+                if (copy.Id != ActiveArtboard.Id) additionalArtboards.Add(copy.Id);
         });
         FinishArtboardChange(before);
+    }
+
+    private static Artboard CloneArtboard(Artboard sourceBoard, string name, int x, int y, bool keepLayerSelection)
+    {
+        var source = sourceBoard.Contents;
+        var document = source.Clone();
+        document.Layers.Clear();
+        document.Layers.AddRange(source.Layers.Select(layer => layer.Clone(newIds: true)));
+        var layers = document.AllLayers().ToArray();
+        var ids = source.AllLayers().Zip(layers, (original, clone) => (original.Id, clone.Id))
+            .ToDictionary(pair => pair.Item1, pair => pair.Item2);
+        foreach (var layer in layers)
+        {
+            SceneSource.RemapSource(layer, ids);
+            if (layer.ShadowOwner is { } owner && ids.TryGetValue(owner, out var clonedOwner))
+                layer.ShadowOwner = clonedOwner;
+            if (layer.SmartMockup is { } mockup && ids.TryGetValue(mockup.Receiver, out var clonedMockupReceiver))
+                layer.SmartMockup = mockup with { Receiver = clonedMockupReceiver };
+            if (layer.GeometryHarmonize is { } lighting && ids.TryGetValue(lighting.Receiver, out var clonedLightingReceiver))
+                layer.GeometryHarmonize = lighting with { Receiver = clonedLightingReceiver };
+            if (layer.SceneDepth is { Registration.SourceLayer: { } depthSource } depth && ids.TryGetValue(depthSource, out var clonedDepthSource))
+                layer.SceneDepth = depth with { Registration = depth.Registration with { SourceLayer = clonedDepthSource } };
+        }
+        if (document.SceneCamera is { Settings.SubjectLayer: { } subject } camera && ids.TryGetValue(subject, out var clonedSubject))
+            document.SceneCamera = camera with { Settings = camera.Settings with { SubjectLayer = clonedSubject } };
+        document.SetActive(keepLayerSelection && source.ActiveLayerId is { } selected && ids.TryGetValue(selected, out var active) ? active : null);
+        var background = sourceBoard.BackgroundLayerId is { } originalBackground && ids.TryGetValue(originalBackground, out var copy) ? (Guid?)copy : null;
+        return new Artboard(Guid.NewGuid(), name, x, y, document, background);
     }
 
     public void MoveSelectedLayersToArtboard(Guid destination)

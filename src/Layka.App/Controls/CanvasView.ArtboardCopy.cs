@@ -8,43 +8,53 @@ namespace Layka.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private sealed class ArtboardCopyGesture(Artboard source, IPointer pointer, string name)
+    private sealed record CopyPage(Artboard Board, string Name)
+    {
+        internal ViewportImage? Preview;
+    }
+
+    private sealed class ArtboardCopyGesture(Artboard source, IPointer pointer, CopyPage[] pages)
     {
         internal Artboard Source { get; } = source;
         internal IPointer Pointer { get; } = pointer;
-        internal string Name { get; } = name;
+        internal CopyPage[] Pages { get; } = pages;
         internal bool Visible;
-        internal ViewportImage? Preview;
         internal CancellationTokenSource? Cancellation;
     }
 
     private sealed record ArtboardCopyOverlay(SKRect Bounds, string Name, ViewportImage? Image, SKColor Outline);
-    internal event Action<Guid?>? ArtboardCopySourceChanged;
+    internal event Action<IReadOnlySet<Guid>?>? ArtboardCopySourceChanged;
     private ArtboardCopyGesture? artboardCopy;
-    internal bool ArtboardCopyPreviewReady => artboardCopy?.Preview != null;
+    internal bool ArtboardCopyPreviewReady => artboardCopy?.Pages.All(p => p.Preview != null) == true;
     internal SKRect? ArtboardCopyPreviewBounds => ArtboardCopyBounds(session?.ActiveArtboard);
 
     private void BeginArtboardCopy(Artboard board, IPointer pointer)
     {
+        var sources = session?.HasMultipleArtboardsSelected == true && session.IsArtboardSelected(board.Id)
+            ? session.SelectedArtboards : [board];
         var suffix = " " + Locale.T("— copy");
-        var name = board.Name;
+        artboardCopy = new(board, pointer, sources.Select(b => new CopyPage(b, CopyName(b.Name, suffix))).ToArray());
+        BeginArtboardTranslation(board, duplicate: true);
+        drag = Drag.ArtboardCopy;
+        UpdateCursor();
+    }
+
+    private static string CopyName(string name, string suffix)
+    {
         if (name.Length + suffix.Length > Artboard.MaxNameLength)
         {
             var length = Artboard.MaxNameLength - suffix.Length;
             if (char.IsHighSurrogate(name[length - 1])) length--;
             name = name[..length].TrimEnd();
         }
-        artboardCopy = new(board, pointer, name + suffix);
-        BeginArtboardTranslation(board, duplicate: true);
-        drag = Drag.ArtboardCopy;
-        UpdateCursor();
+        return name + suffix;
     }
 
     private void UpdateArtboardCopy()
     {
         if (artboardCopy is not { Visible: false } copy || Distance(pressScreen, cursorScreen) <= 2) return;
         copy.Visible = true;
-        ArtboardCopySourceChanged?.Invoke(copy.Source.Id);
+        ArtboardCopySourceChanged?.Invoke(copy.Pages.Select(p => p.Board.Id).ToHashSet());
         StartArtboardCopyPreview(copy);
     }
 
@@ -66,30 +76,39 @@ public sealed partial class CanvasView
 
     private async void StartArtboardCopyPreview(ArtboardCopyGesture copy)
     {
-        SKBitmap? bitmap = null;
         using var cancellation = new CancellationTokenSource();
         copy.Cancellation = cancellation;
         try
         {
-            var snapshot = copy.Source.Contents.Clone();
             var profile = DisplayProfile;
-            bitmap = await Task.Run(() => RenderArtboardCopy(snapshot, profile, cancellation.Token), cancellation.Token);
-            if (artboardCopy != copy) return;
-            copy.Preview = new ViewportImage(bitmap, ownsPixels: true);
-            bitmap = null;
-            InvalidateCanvas();
+            // Bound the combined thumbnails to ~16 MiB and keep just one renderer in flight.
+            var side = Math.Min(512, (int)Math.Sqrt(4 * 1024 * 1024 / copy.Pages.Length));
+            foreach (var page in copy.Pages.OrderByDescending(p => p.Board.Id == copy.Source.Id))
+            {
+                SKBitmap? bitmap = null;
+                try
+                {
+                    var snapshot = page.Board.Contents.Clone();
+                    bitmap = await Task.Run(() => RenderArtboardCopy(snapshot, profile, cancellation.Token, side), cancellation.Token);
+                    if (artboardCopy != copy) return;
+                    page.Preview = new ViewportImage(bitmap, ownsPixels: true);
+                    bitmap = null;
+                    InvalidateCanvas();
+                }
+                catch (InvalidOperationException error) { System.Diagnostics.Trace.WriteLine(error); }
+                finally { bitmap?.Dispose(); }
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception error) when (error is InvalidOperationException or OutOfMemoryException)
+        catch (OutOfMemoryException error)
         {
             System.Diagnostics.Trace.WriteLine(error);
         }
-        finally { copy.Cancellation = null; bitmap?.Dispose(); }
+        finally { copy.Cancellation = null; }
     }
 
-    private static SKBitmap RenderArtboardCopy(Document document, RgbProfile profile, CancellationToken token)
+    private static SKBitmap RenderArtboardCopy(Document document, RgbProfile profile, CancellationToken token, int longestSide = 512)
     {
-        const int longestSide = 512;
         var scale = Math.Min(1f, longestSide / (float)Math.Max(document.Width, document.Height));
         var width = Math.Max(1, (int)Math.Ceiling(document.Width * (double)scale));
         var height = Math.Max(1, (int)Math.Ceiling(document.Height * (double)scale));
@@ -109,7 +128,11 @@ public sealed partial class CanvasView
         ClearArtboardCopy();
         if (copy != null && moved && session != null)
         {
-            try { session.DuplicateArtboard(copy.Source.Id, copy.Name, position.X, position.Y, keepLayerSelection: false); }
+            try
+            {
+                session.DuplicateArtboards(copy.Source.Id, position.X, position.Y,
+                    copy.Pages.ToDictionary(p => p.Board.Id, p => p.Name));
+            }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException)
             { Problem?.Invoke(Locale.Message(error.Message)); }
         }
@@ -123,7 +146,7 @@ public sealed partial class CanvasView
         if (copy.Visible) ArtboardCopySourceChanged?.Invoke(null);
         artboardSnaps = null;
         copy.Cancellation?.Cancel();
-        copy.Preview?.Release();
+        foreach (var page in copy.Pages) page.Preview?.Release();
         if (drag == Drag.ArtboardCopy) drag = Drag.None;
         if (copy.Pointer.Captured == this) copy.Pointer.Capture(null);
         UpdateCursor();
@@ -135,13 +158,21 @@ public sealed partial class CanvasView
         return SKRect.Create(artboardPosition.X - active.X, artboardPosition.Y - active.Y, copy.Source.Contents.Width, copy.Source.Contents.Height);
     }
 
-    private ArtboardCopyOverlay? CaptureArtboardCopy(SKMatrix view, Artboard? active)
+    private ArtboardCopyOverlay[]? CaptureArtboardCopy(SKMatrix view, Artboard? active)
     {
-        if (ArtboardCopyBounds(active) is not { } bounds || artboardCopy is not { } copy || active == null) return null;
-        var screen = view.MapRect(bounds);
-        copy.Preview?.Retain();
+        if (ArtboardCopyBounds(active) is not { } anchor || artboardCopy is not { } copy) return null;
         // Playback may run on the compositor thread, which cannot read Avalonia brushes.
-        return new(screen, copy.Name, copy.Preview, Palette.Pasteboard.Color.ToSkia());
+        var outline = Palette.Pasteboard.Color.ToSkia();
+        var overlays = new ArtboardCopyOverlay[copy.Pages.Length];
+        for (var i = 0; i < copy.Pages.Length; i++)
+        {
+            var page = copy.Pages[i];
+            var bounds = SKRect.Create(anchor.Left + (page.Board.X - copy.Source.X),
+                anchor.Top + (page.Board.Y - copy.Source.Y), page.Board.Contents.Width, page.Board.Contents.Height);
+            page.Preview?.Retain();
+            overlays[i] = new(view.MapRect(bounds), page.Name, page.Preview, outline);
+        }
+        return overlays;
     }
 
     private static void DrawArtboardCopy(SKCanvas target, ArtboardCopyOverlay copy, SKFont font, SKColor accent)

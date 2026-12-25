@@ -21,14 +21,15 @@ public sealed partial class LayersPanel
     private bool IsActiveBoard(Guid? id) => session?.ActiveArtboard?.Id == id;
 
     private sealed record ArtboardHeader(Border Row, Grid Grid, Button Toggle, TextBlock Name);
-    private Guid? artboardCopySource;
+    private IReadOnlySet<Guid>? artboardCopySources;
 
-    internal void ShowArtboardCopySource(Guid? id)
+    internal void ShowArtboardCopySource(IReadOnlySet<Guid>? ids)
     {
-        var previous = artboardCopySource;
-        artboardCopySource = id;
-        if ((id ?? previous) is { } board && artboardEntries.TryGetValue(board, out var entry) && entry.Host is { } host)
-            RefreshArtboardHeader(entry, host);
+        var previous = artboardCopySources;
+        artboardCopySources = ids;
+        foreach (var (board, entry) in artboardEntries)
+            if ((ids?.Contains(board) == true || previous?.Contains(board) == true) && entry.Host is { } host)
+                RefreshArtboardHeader(entry, host);
     }
 
     private void ArtboardTargetChanged(SKPointI _)
@@ -59,7 +60,7 @@ public sealed partial class LayersPanel
     {
         var board = entry.Board;
         if (board.IsPasteboard) board = board with { Name = Locale.T("Workspace") };
-        var copying = board.Id == artboardCopySource;
+        var copying = artboardCopySources?.Contains(board.Id) == true;
         var selected = session?.IsArtboardSelected(board.Id) == true;
         var expanded = ArtboardIsExpanded(board.Id);
         var state = (board.Name, expanded, copying, selected);
