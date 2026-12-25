@@ -62,9 +62,9 @@ public sealed partial class EditorSession
             document.Profile.Equals(display) && document.WorkingDepth == ColorDepth.Eight &&
             ReferenceEquals(owner.Pixels, current.Working) && document.Layers.Count == 1 &&
             ReferenceEquals(document.Layers[0], owner) && owner is { FilterSource: null, SceneDepth: null, SmartObject: null } &&
-            DocumentRenderer.TryRasterSource(document, regions.Aggregate(Geometry.Union), view, out var origin))
+            regions.Aggregate(Geometry.Union) is var all &&
+            DocumentRenderer.TryRasterSource(document, all, view, out var origin))
         {
-            var all = regions.Aggregate(Geometry.Union);
             var local = pixels.CaptureViewport(current.Working, regions, new(origin.X - all.Left, origin.Y - all.Top));
             return local == null ? null : new(snapshot, local, null);
         }
@@ -91,6 +91,7 @@ public sealed partial class EditorSession
 
         public EditorSession Snapshot { get; }
         public bool IsStroke => update != null;
+        public bool IsNativeViewport => update != null && setPlane == null;
         internal long PatchedBytes => update?.PatchedBytes ?? 0;
 
         // A commit can end the stroke without replacing the Document.
@@ -114,7 +115,8 @@ public sealed partial class EditorSession
                 ReferenceEquals(layer.Pixels, effect.Pixels) && layer.Matrix == effect.Matrix)
                 LayerEffectsRenderer.CacheStroke(layer, effect.Basis);
             if (update == null) return;
-            setPlane!(update.Apply());
+            if (setPlane == null) throw new InvalidOperationException("Use CopyNativeViewport for a viewport-only capture.");
+            setPlane(update.Apply());
             Snapshot.strokeEffectGrid = update.Owner.EffectGrid;
         }
 
@@ -219,9 +221,12 @@ public sealed partial class EditorSession
             internal void CopyViewportTo(SKBitmap target)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
+                if (target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul)
+                    throw new ArgumentException("Expected premultiplied RGBA pixels.", nameof(target));
                 var output = target.GetPixelSpan();
                 foreach (var (area, bytes) in patches)
                 {
+                    if (!target.Info.Rect.Contains(area)) throw new ArgumentOutOfRangeException(nameof(target));
                     var stride = area.Width * 4;
                     for (int y = 0; y < area.Height; y++)
                         bytes.AsSpan(y * stride, stride).CopyTo(output.Slice((area.Top + y) * target.RowBytes + area.Left * 4, stride));

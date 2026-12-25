@@ -159,16 +159,21 @@ public class ToolInputTests
         Assert.True(Screenshots.Save(window, "large-brush-outline-after"));
         using var first = SKBitmap.Decode(Path.Combine(Screenshots.Folder, "large-brush-outline-before.png"));
         using var second = SKBitmap.Decode(Path.Combine(Screenshots.Folder, "large-brush-outline-after.png"));
-        Assert.True(HasRing(first, before, 63));
-        Assert.False(HasRing(second, before, 63));
-        Assert.True(HasRing(second, after, 63));
-        Assert.False(HasRing(second, after, 90));
+        // Continuous paint uses its half-opacity contour and full support.
+        // Retouch tools still apply the discrete tip.
+        var paint = tool is Tool.Brush or Tool.Eraser;
+        var normalRadius = paint ? 77 : 63;
+        var fullRadius = paint ? 131 : 90;
+        Assert.True(HasRing(first, before, normalRadius));
+        Assert.False(HasRing(second, before, normalRadius));
+        Assert.True(HasRing(second, after, normalRadius));
+        Assert.False(HasRing(second, after, fullRadius));
         session.Brush = session.Brush with { FullCursor = true };
         window.Canvas.InvalidateBrushCursor();
         Assert.True(Screenshots.Save(window, "large-brush-outline-full"));
         using var full = SKBitmap.Decode(Path.Combine(Screenshots.Folder, "large-brush-outline-full.png"));
-        Assert.True(HasRing(full, after, 90));
-        Assert.False(HasRing(full, after, 63));
+        Assert.True(HasRing(full, after, fullRadius));
+        Assert.False(HasRing(full, after, normalRadius));
         Assert.Equal(revision, session.Revision);
 
         static bool HasRing(SKBitmap bitmap, Point center, int radius) => Enumerable.Range(radius - 2, 5)

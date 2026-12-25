@@ -10,7 +10,7 @@ public sealed partial class EditorSession
     // No worker reads controls, session state or a live layer bitmap.
     private readonly List<BrushSample> pendingSamples = [];
     private Task<SKRectI>? coverageJob;
-    public bool BrushInputPending => coverageJob != null;
+    public bool BrushInputPending => coverageJob != null || pendingSamples.Count != 0;
 
     public void QueueBrushSamples(ReadOnlySpan<BrushSample> points, Action<Action> dispatch)
     {
@@ -19,13 +19,20 @@ public sealed partial class EditorSession
             ContinueBrushSamples(points);
             return;
         }
+        var idle = !BrushInputPending;
         foreach (var point in points)
         {
             if (!FilterInput(point)) continue;
             lastStrokeEnd = strokeInput.Current.Position;
             pendingSamples.Add(ToLayerSample(lastStrokeEnd.Value));
         }
-        if (coverageJob == null && pendingSamples.Count > 0) StartCoverage(current, dispatch);
+        // Drain one input burst together. Cursor feedback above stays synchronous.
+        if (idle && pendingSamples.Count > 0)
+            dispatch(() =>
+            {
+                if (stroke == current && coverageJob == null && pendingSamples.Count > 0)
+                    StartCoverage(current, dispatch);
+            });
     }
 
     private void StartCoverage(BrushStroke current, Action<Action> dispatch)
@@ -56,8 +63,8 @@ public sealed partial class EditorSession
     // callback is needed to complete a job, even on immediate button-up.
     private void FlushBrushInput()
     {
-        if (stroke is not { } current || coverageJob == null) return;
-        FinishCoverage(current);
+        if (stroke is not { } current || !BrushInputPending) return;
+        if (coverageJob != null) FinishCoverage(current);
         if (stroke != current || pendingSamples.Count == 0) return;
         var samples = pendingSamples.ToArray();
         pendingSamples.Clear();

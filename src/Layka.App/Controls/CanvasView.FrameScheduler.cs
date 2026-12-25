@@ -363,7 +363,11 @@ public sealed partial class CanvasView
             var work = new FrameWork(capture, session!, session!.Document, plan, frameVersion, frameEpoch, frameInputAt, baseline, target, copy);
             frameWork = work;
             var gate = BeforeFrameRender;
-            if (preparing && gate == null && plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan))
+            // Native rows are already composited. Bound the copy, including
+            // repairs, to the same viewport budget as synchronous RGB8 updates.
+            var local = plan.StrokeTiles is { } tiles ? tiles.Scratch.CanRenderLocally(plan) :
+                capture.IsNativeViewport && plan.Regions.Concat(copy).Sum(r => (long)r.Width * r.Height) <= 1_000_000;
+            if (preparing && gate == null && local)
                 SubmitLocalStroke(work);
             else _ = CompleteCanvasFrame(new(this), this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
         }
@@ -379,7 +383,7 @@ public sealed partial class CanvasView
         try { output = RenderCanvasFrame(work, null); }
         catch (OperationCanceledException) { }
         catch (Exception failure) { error = failure; }
-        FinishCanvasFrame(work, output, error);
+        FinishCanvasFrame(work, output, error, local: true);
     }
 
     private static FrameOutput RenderCanvasFrame(FrameWork work, Action? before)
@@ -578,7 +582,7 @@ public sealed partial class CanvasView
         }, DispatcherPriority.Render);
     }
 
-    private void FinishCanvasFrame(FrameWork work, FrameOutput? output, Exception? error)
+    private void FinishCanvasFrame(FrameWork work, FrameOutput? output, Exception? error, bool local = false)
     {
         if (ReferenceEquals(frameWork, work)) frameWork = null;
         var compatible = !frameDetached && !work.Cancellation.IsCancellationRequested && work.Epoch == frameEpoch &&
@@ -626,7 +630,8 @@ public sealed partial class CanvasView
             reusableStrokeVersion = frameVersion;
             verifyCommittedStroke = work.VerifyFinishedStroke;
         }
-        if (tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
+        // PrepareRequestedFrame already owns invalidation on inline completion.
+        if (local || tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
         if (!frameDetached && session != null)
         {
             // Submit the latest pending state before painting this coherent prefix.

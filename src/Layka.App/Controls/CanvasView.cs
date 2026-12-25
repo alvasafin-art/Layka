@@ -211,6 +211,7 @@ public sealed partial class CanvasView : Decorator
             if (session != null)
             {
                 EditorSession.WarmBrushInputInBackground();
+                PreparePointerHandlers();
                 session.ViewportInvalidated += OnCanvasChanged;
                 session.SelectionChanged += OnSelectionChanged;
                 session.PromptRegionsChanged += OnPromptRegionsChanged;

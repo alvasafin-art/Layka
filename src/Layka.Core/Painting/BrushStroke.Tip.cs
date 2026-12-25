@@ -10,7 +10,8 @@ public sealed unsafe partial class BrushStroke
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(side, 5);
         using var blank = Pixels.NewColor(side, side);
-        using var sample = new BrushStroke(blank, settings with { Size = Math.Clamp(settings.Size, 1, side - 4) },
+        var extent = settings.Sweeps ? RadialProfile.SupportRadius(settings.Hardness) : 1;
+        using var sample = new BrushStroke(blank, settings with { Size = Math.Clamp(settings.Size, 1, Math.Min(side - 4, (side - 2) / extent)) },
             BrushMode.Paint, ink ?? SKColors.White);
         var center = new SKPoint(side / 2f, side / 2f);
         if (sample.profile != null || sample.material || sample.dynamics)

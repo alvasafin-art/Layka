@@ -51,6 +51,39 @@ public class ContinuousBrushTests
     }
 
     [Fact]
+    public void Diagonal_crossing_outside_the_canvas_never_publishes_negative_scanlines()
+    {
+        using var source = Pixels.NewColor(171, 129);
+        using var stroke = new BrushStroke(source, new() { Size = 10 }, BrushMode.Paint, SKColors.Black);
+        using var result = stroke.Working;
+        stroke.AddPoint(new(-300, -30));
+        var damage = stroke.AddPoint(new(500, 160));
+        Assert.True(source.Info.Rect.Contains(damage));
+        Assert.Equal(255, result.GetPixel(100, 65).Alpha);
+    }
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(1d)]
+    public void Curved_batches_preserve_caps_turns_and_clipped_tile_edges(double hardness)
+    {
+        using var source = Pixels.NewColor(351, 266);
+        var settings = BrushSettings.PaintDefaults with { Size = 140, Hardness = hardness, Opacity = .85 };
+        using var batch = new BrushStroke(source, settings, BrushMode.Paint, SKColors.Red);
+        using var split = new BrushStroke(source, settings, BrushMode.Paint, SKColors.Red);
+        using var actual = batch.Working;
+        using var expected = split.Working;
+        batch.AddPoint(new(295, 155));
+        split.AddPoint(new(295, 155));
+        var path = Enumerable.Range(1, 26).Select(i => new BrushSample(new(295 + 45 * MathF.Sin(.2f * i), 155 + 2 * i))).ToArray();
+        batch.AddPoints(path);
+        foreach (var step in path) split.AddSample(step);
+        var a = actual.GetPixelSpan();
+        var b = expected.GetPixelSpan();
+        for (int i = 0; i < a.Length; i++) Assert.InRange(Math.Abs(a[i] - b[i]), 0, 1);
+    }
+
+    [Fact]
     public void Explicit_stamp_mode_preserves_gaps()
     {
         using var source = Pixels.NewColor(240, 90);
@@ -75,13 +108,16 @@ public class ContinuousBrushTests
         Assert.True(session.BeginStroke(start, out _, backgroundFrames: true));
         session.QueueBrushSamples([new(new(421, 80))], callbacks.Add);
         Assert.True(session.BrushInputPending);
+        callbacks.Take()(); // Start the queued worker, then retire it before publication.
         session.CancelStroke();
         Assert.Same(original, session.ActiveLayer.Pixels);
         Assert.True(session.BeginStroke(start, out _, backgroundFrames: true));
         Assert.True(callbacks.TryTake(out var stale, TimeSpan.FromSeconds(5)));
         stale();
         var path = Enumerable.Range(1, 80).Select(i => new BrushSample(new(50 + i * 5, 110 + 50 * MathF.Sin(.1f * i)), .55f + i / 200f)).ToArray();
-        foreach (var sample in path) session.QueueBrushSamples([sample], callbacks.Add);
+        session.QueueBrushSamples([path[0]], callbacks.Add);
+        callbacks.Take()();
+        foreach (var sample in path.Skip(1)) session.QueueBrushSamples([sample], callbacks.Add);
         session.EndStroke();
         Assert.False(session.BrushInputPending);
         Assert.True(callbacks.TryTake(out var late, TimeSpan.FromSeconds(5)));

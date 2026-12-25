@@ -33,7 +33,7 @@ public sealed partial class MainWindow
                 flyout.Closed -= Persist;
                 if (target.Brush != original) RememberToolSettings();
             }
-            var stamps = Ui.Switch("Separate stamps", target.Brush.StampMode ?? target.Brush.Spacing > .25, v =>
+            var stamps = Ui.Switch("Separate stamps", target.Brush.SeparateStamps, v =>
             {
                 target.Brush = target.Brush with { StampMode = v };
                 canvas.InvalidateBrushCursor();

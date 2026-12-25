@@ -119,11 +119,38 @@ public sealed unsafe partial class BrushStroke
         }
         return changed;
     }
+    // Blend in exactly the scalar operation order, including normalized
+    // coverage and round-half-up for each premultiplied channel.
+    private static void BlendVectors(ReadOnlySpan<ushort> row, byte* input, byte* output,
+        float red, float green, float blue, float alpha, float opacity)
+    {
+        var ink = Vector256.Create(red, green, blue, alpha, red, green, blue, alpha);
+        var order = Vector256.Create(0, 0, 0, 0, 1, 1, 1, 1);
+        var step = Vector256.Create(2);
+        ref var first = ref MemoryMarshal.GetReference(row);
+        for (int i = 0; i < row.Length; i += 8)
+        {
+            var c = Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i));
+            if (Avx.TestZ(c, c)) continue;
+            var a = Avx.ConvertToVector256Single(c) / Vector256.Create(257f) / Vector256.Create(255f) * Vector256.Create(opacity);
+            var pair = order;
+            for (int j = 0; j < 8; j += 2, pair += step)
+            {
+                var weight = Avx2.PermuteVar8x32(a, pair);
+                var values = Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(input + 4 * (i + j)));
+                var mixed = values * (Vector256.Create(1f) - weight) + ink * weight;
+                var bytes = Avx.ConvertToVector256Int32WithTruncation(mixed + Vector256.Create(.5f));
+                var words = Sse2.PackSignedSaturate(bytes.GetLower(), bytes.GetUpper());
+                Sse2.StoreScalar((long*)(output + 4 * (i + j)), Sse2.PackUnsignedSaturate(words, words).AsInt64());
+            }
+        }
+    }
+
     // Eight independent pixels of the circular, uniform, full-flow sweep.
     // Scalar and vector paths round the two endpoint masks before composing.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     private static void SweepVector(Span<ushort> row, int left, ref int firstX, ref int lastX, float centerX, float y, float vx, float vy, float inverseLength,
-        float size2, RadialProfile profile, bool hard)
+        float size2, RadialProfile profile, bool hard, bool endpoint = false)
     {
         var zero = Vector256<float>.Zero;
         var one = Vector256.Create(1f);
@@ -145,7 +172,7 @@ public sealed unsafe partial class BrushStroke
             if (inverseLength > 0 && Avx.MoveMask(Avx.CompareGreaterThan(dot, zero)) == 0) continue;
             var old = Avx.ConvertToVector256Single(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref first, (nuint)i)));
             if (Avx.MoveMask(Avx.CompareEqual(old, full)) == 255) continue;
-            var t = Avx.Min(one, Avx.Max(zero, dot * Vector256.Create(inverseLength)));
+            var t = endpoint ? one : Avx.Min(one, Avx.Max(zero, dot * Vector256.Create(inverseLength)));
             var a = u - t * dx;
             var b = v - t * dy;
             var next = Mask(table, a * a + b * b, hard, edge, r2, scale, end);

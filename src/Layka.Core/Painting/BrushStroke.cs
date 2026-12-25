@@ -34,8 +34,9 @@ public sealed partial record BrushSettings
     [JsonIgnore]
     public double TipAngle => double.IsFinite(Angle) ? Math.IEEERemainder(Angle, 360) : 0;
     public double PressureRadius(double pressure) => PressureSize ? MinimumSize + (1 - MinimumSize) * (SizeResponse?.Evaluate(pressure) ?? Response(Math.Clamp(pressure, 0, 1), PressureCurve)) : 1;
-    public double CursorRadius(double pressure = 1) => Size / 2 * PressureRadius(pressure) *
-        (Tip != null ? 1 : FullCursor ? Sweeps ? RadialProfile.For((float)Math.Clamp(Hardness, 0, 1)).Extent : 1 : OutlineScale);
+    public double CursorRadius(double pressure = 1, bool paint = true) => Size / 2 * PressureRadius(pressure) *
+        (Tip != null ? 1 : paint && Sweeps ? FullCursor ? RadialProfile.SupportRadius(Hardness) : RadialProfile.HalfWidth(Hardness)
+            : FullCursor ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
     public const double DefaultStampSpacing = 0.08;
     public const double DefaultPaintSpacing = 0.01;
     /// <summary>Distance between dabs as a fraction of the diameter.</summary>
@@ -780,6 +781,13 @@ public sealed unsafe partial class BrushStroke : IDisposable
                 var row = coverage.ReadRowSegment(x, y, end - x);
                 var index = x * 4;
                 x = end;
+                if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && !healing && row.Length >= 8)
+                {
+                    var n = row.Length & ~7;
+                    BlendVectors(row[..n], input + index, output + index, red, green, blue, alpha, opacity);
+                    index += n * 4;
+                    row = row[n..];
+                }
                 foreach (var value in row)
                 {
                     if (value != 0)
