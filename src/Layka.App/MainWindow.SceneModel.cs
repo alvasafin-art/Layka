@@ -1,7 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Layka.App.Controls;
 using Layka.App.Dialogs;
 using Layka.ColorManagement;
@@ -42,22 +41,6 @@ public sealed partial class MainWindow
         VisibleCamera == null && VisibleDepthEdit == null && VisibleMockup == null;
     private bool CanPlaceSceneModel => CanOpenModel && VisibleSceneModel == null && !IsDragging;
     private static bool IsSceneModelPath(string path) => Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
-
-    private async Task PickSceneModel()
-    {
-        if (!CanPlaceSceneModel || session is not { } owner) return;
-        try
-        {
-            var picker = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = Locale.T("Place 3D Model…"),
-                AllowMultiple = false,
-                FileTypeFilter = [new FilePickerFileType("Binary glTF") { Patterns = ["*.glb"] }]
-            });
-            if (session == owner && picker.FirstOrDefault()?.TryGetLocalPath() is { } path) await PlaceSceneModelPath(path);
-        }
-        catch (Exception error) { ShowProblem(error.Message); }
-    }
 
     private async Task PlaceSceneModelPath(string path)
     {

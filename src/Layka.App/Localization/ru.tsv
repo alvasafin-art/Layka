@@ -2851,7 +2851,6 @@ Edit surface handles	Править ручки поверхности
 Drag the diamonds onto the shared edge.	Перетащите ромбы на общее ребро.
 Align the round supports with the top and bottom of the cylinder axis.	Совместите круглые опоры с верхом и низом оси цилиндра.
 Align the round supports with the folds while keeping the mesh open.	Поставьте круглые опоры на складки, избегая пересечений сетки.
-Place 3D Model…	Поместить 3D-модель…
 Open a document before placing a 3D model.	Откройте документ, прежде чем поместить 3D-модель.
 Finish the current edit before placing a 3D model.	Завершите текущее редактирование, прежде чем поместить 3D-модель.
 Edit 3D Model…	Редактировать 3D-модель…
@@ -3858,8 +3857,6 @@ Subject selection	Выделение объектов
 Object selection	Выделение объектов
 MIT + DINOv3 · conditions apply	MIT + DINOv3 · с ограничениями
 Layka projects	Проекты Layka
-Support Development…	Поддержать разработку…
-Support is voluntary and does not affect access to features.	Поддержка добровольная и не влияет на доступ к функциям.
 A layer-based image editor for compositing and retouching.	Редактор изображений со слоями для композитинга и ретуши.
 Created by {0}	Автор — {0}
 Replace existing project?	Заменить существующий проект?

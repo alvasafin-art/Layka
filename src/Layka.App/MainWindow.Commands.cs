@@ -94,7 +94,6 @@ public sealed partial class MainWindow
             Item("Open…", () => _ = Open(), Key.O, ctrl, needsDocument: false),
             recentMenu = Sub("Open Recent"),
             Item("Place Images as Layers…", () => _ = PlaceImages()),
-            Item("Place 3D Model…", () => _ = PickSceneModel(), enabled: () => CanPlaceSceneModel, viewOnly: true),
             Item("Place Linked Smart Object…", () => _ = ChooseSmartObjectFile(true)),
             Item("Place Embedded Smart Object…", () => _ = ChooseSmartObjectFile(false)),
             Line(),
@@ -449,7 +448,6 @@ public sealed partial class MainWindow
             Line(),
             aiControl,
             Line(),
-            Item("Support Development…", () => _ = SupportDevelopment(), needsDocument: false, viewOnly: true),
             Item("About Layka", () => _ = Prompts.Alert(this, "About Layka",
                 $"{AppInfo.Name} {AppInfo.Version}\n\nA layer-based image editor for compositing and retouching.\n\n" +
                 $"Created by {AppInfo.Author} · MIT"), needsDocument: false));
@@ -457,9 +455,6 @@ public sealed partial class MainWindow
         ApplyShortcutOverrides();
         return menu;
     }
-
-    private Task SupportDevelopment() => Prompts.Alert(this, "Support Development…",
-        "Support is voluntary and does not affect access to features.");
 
     // The keys of tools that come in groups, named once for the table and for the groups the tool rail opens. Each is also the
     // id a rebound key is saved under, so the spelling must not change.
