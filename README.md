@@ -42,12 +42,6 @@ Open a photograph with **Ctrl+O** or create a canvas with **Ctrl+N**. Drag anoth
 
 MobileSAM INT8 selects the highest-scoring mask from a click or box. ViTMatte Small D646 refines its edges. The local tool offers **Normal**, **Hair and fur**, and **Fine details and text**. **Remove Background** combines BiRefNet V1 Lite Matting with ViTMatte and foreground colour recovery. **Refine openings** uses BiRefNet V2 Lite DIS5K FP16. Install the weights in **Settings → Models** or choose a model pack on first launch. [Object selection guide](https://github.com/alvasafin-art/Layka/blob/main/docs/object-selection-models.md)
 
-**Calligraphy.** Both cutouts below started with the same click on a white stroke of the Cyrillic letter *Б*. The burgundy background shows where Studio 17.3 preserved the openings inside its loops.
-
-
-**Fine hair.** In the horse's mane, more of the new background shows through the gaps between strands in Studio 17.3. Some translucent hairs still carry a tint from the sky or foliage.
-
-
 ## Generative tools and the assistant
 
 Choose an executor for each operation in **Settings → Operations**. ComfyUI uses the model and workflow assigned to that operation. A direct image connection can use a locally signed-in Codex CLI with access to image generation, an OpenAI Images-compatible endpoint, OpenRouter, or Polza AI, depending on the model and operation. Enter your own API URL, model ID, and key when using a direct API. Real-ESRGAN and Polza Topaz are available for ×2 or ×4 upscaling. Object Selection and Select Subject can also use rembg or the fal BiRefNet API.
@@ -63,7 +57,7 @@ Use `--batch-cards` to produce editable `.lk` projects and PNGs from one templat
 
 ## Interface design
 
-For UI changes and mockups, start with the [Layka style guide](docs/design/ui-style/README.md) and the [screen and component references](docs/design/ui-style/surfaces.md). Both guides are in Russian.
+For UI changes and mockups, start with the [Layka style guide](docs/design/ui-style/README.md) and the [screen and component references](docs/design/ui-style/surfaces.md).
 
 ## Building from source
 
